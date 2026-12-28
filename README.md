@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/art/hero.png" alt="Andaime: many AI agents build one product together, on machines of your own" width="100%">
+<p><img src="docs/art/hero.png" alt="Andaime: many AI agents build one product together, on machines of your own" width="100%"></p>
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1F9D6B" alt="MIT license"></a>
