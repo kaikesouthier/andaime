@@ -378,14 +378,15 @@ async fn agents_are_placed_only_on_workers_that_can_run_their_sandbox() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("andaime.db")).await.unwrap();
     let ctx = ctx_on(dir.path(), store.clone(), Arc::new(TestModels::default()), settings("build", "builders")).await;
-    // An older worker, one without the egress proxy, one with no Docker, and one that can.
+    // An older worker, one without the egress proxy, one with no Docker, one with somebody else's image,
+    // and one that can.
     let unready = SandboxCaps { problem: Some("docker is not installed".into()), ..caps(false, false) };
-    let old_image = SandboxCaps { image: "andaime-sandbox:0.0.1".into(), ..caps(true, true) };
+    let other_image = SandboxCaps { image: "python:3.13".into(), ..caps(true, true) };
     let link = FakeLink::new(&[
         ("w-old", SandboxCaps::default()),
         ("w-plain", caps(true, false)),
         ("w-nodocker", unready.clone()),
-        ("w-stale", old_image.clone()),
+        ("w-other", other_image.clone()),
         ("w-good", caps(true, true)),
     ]);
     let link_dyn = Arc::clone(&link) as Arc<dyn WorkerLink>;
@@ -395,12 +396,12 @@ async fn agents_are_placed_only_on_workers_that_can_run_their_sandbox() {
     assert_eq!(store.agent("builder-01").await.unwrap().unwrap().worker_id.as_deref(), Some("w-good"));
 
     // The only worker that could goes away: the agent waits, off any worker, and says why.
-    link.set(&[("w-plain", caps(true, false)), ("w-nodocker", unready), ("w-stale", old_image)]);
+    link.set(&[("w-plain", caps(true, false)), ("w-nodocker", unready), ("w-other", other_image)]);
     assert!(supervisor.place().await.unwrap().is_empty());
     let a = store.agent("builder-01").await.unwrap().unwrap();
     assert_eq!(a.worker_id, None);
     assert!(a.doing.starts_with("waiting for a worker that can run its sandbox"), "{}", a.doing);
-    for why in ["w-plain", "egress proxy", "docker is not installed", "andaime-sandbox:0.0.1"] {
+    for why in ["w-plain", "egress proxy", "docker is not installed", "python:3.13"] {
         assert!(a.doing.contains(why), "{why} in {}", a.doing);
     }
     assert_eq!(link.removed(), [("w-good".to_owned(), "builder-01".to_owned())]);
