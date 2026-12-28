@@ -1,0 +1,5 @@
+# The Rust build embeds these files byte for byte, and `npm run verify` compares dist/ with a
+# fresh build, so line endings must not change on checkout.
+* text=auto eol=lf
+*.woff2 binary
+dist/*.js -diff linguist-generated

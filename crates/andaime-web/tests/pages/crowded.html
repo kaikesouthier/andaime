@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A page with no room to breathe</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+nav { background: #eef2f6; } nav a { display: inline-block; padding: 14px 24px; }
+.tabs, .pay { display: flex; list-style: none; padding: 0; } .tabs button { padding: 8px 0; background: none; color: inherit; border: 0; border-bottom: 1px solid transparent; }
+.box { border: 1px solid #c9d1db; border-radius: 8px; } .box h2 { margin: 0; }
+.wrap { overflow-x: auto; } .wrap table { width: 560px; border-collapse: collapse; } .wrap th, .wrap td { padding: 8px 12px; text-align: left; }
+.facts { display: grid; grid-template-columns: 200px 48px; } .facts dd { margin: 0; overflow-wrap: anywhere; } .sums dt { margin-top: 8px; }
+.plan h3 { font-size: inherit; font-weight: inherit; margin: 0; }
+.buy { display: block; padding: 0; line-height: 18px; text-align: center; }
+.note { max-width: 260px; } .note a { display: inline-flex; min-height: 44px; align-items: center; }
+.brand { font-family: "Tidebook Sans", sans-serif; }
+</style>
+</head>
+<body>
+<header><a href="good">Rackworks</a></header>
+<nav aria-label="Main"><a href="good">Dashboard</a><a href="good">Servers</a><a href="good">Billing</a><a href="good">Sites</a><a href="good">Support</a><a href="good">Account</a><a href="good">Security</a></nav>
+<main>
+<h1 class="brand">Your own rack</h1>
+<div class="tabs"><button type="button">Servers</button><button type="button">Research Servers</button><button type="button">Site Hosting</button></div>
+<ul class="pay"><li>Debit card</li><li>iDEAL</li><li>Pix</li></ul>
+<div class="box"><h2>Invoices</h2>
+<div class="wrap" tabindex="0"><table><tr><th>Invoice number</th><th>Amount</th><th>Issued on</th><th>Status</th></tr><tr><td>INV-2026-001</td><td>32.00</td><td>20 December</td><td>Paid</td></tr></table></div>
+</div>
+<dl class="facts"><dt>Address</dt><dd>198.51.100.42</dd></dl>
+<dl class="sums"><dt>Spent so far</dt><dd>32.00</dd></dl>
+<section class="plan"><h2>Plans</h2><h3>Growth</h3><p>Four processors and eight gigabytes of memory for a shop that is getting busy.</p><a class="button buy" href="good">Choose this plan</a></section>
+<p class="note">Plain servers may not scan other networks. Sending spam and attacks of any kind are banned on every plan. <a href="good">Read the policy</a></p>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

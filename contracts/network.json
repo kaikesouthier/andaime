@@ -1,0 +1,58 @@
+{
+  "always_blocked": [
+    "loopback and the worker's own addresses"
+  ],
+  "blocked": [
+    {
+      "agent": "builder-01",
+      "at": 1797599940000,
+      "host": "example.com",
+      "id": "exec-1:1",
+      "port": 443,
+      "profile": "builders"
+    }
+  ],
+  "clusters": [
+    {
+      "agents": 2,
+      "id": "store",
+      "name": "Storefront",
+      "profile": "builders"
+    }
+  ],
+  "enforced": true,
+  "profiles": [
+    {
+      "agents": 2,
+      "blocked_hour": 3,
+      "clusters": [
+        "store"
+      ],
+      "description": "",
+      "hosts": [
+        "pypi.org",
+        "registry.npmjs.org"
+      ],
+      "kind": "allowlist",
+      "name": "builders"
+    },
+    {
+      "agents": 0,
+      "blocked_hour": 0,
+      "clusters": [],
+      "description": "the worker's own connection, unfiltered",
+      "hosts": [],
+      "kind": "direct",
+      "name": "direct"
+    },
+    {
+      "agents": 0,
+      "blocked_hour": 0,
+      "clusters": [],
+      "description": "no network at all",
+      "hosts": [],
+      "kind": "offline",
+      "name": "offline"
+    }
+  ]
+}

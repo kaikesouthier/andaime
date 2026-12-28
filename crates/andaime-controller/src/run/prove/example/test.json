@@ -1,0 +1,20 @@
+{
+  "run": "python3 \"$PROOF/roman_test.py\"",
+  "secs": 60,
+  "names": [
+    ["Module `roman` in the folder `lib`", "`roman.to_number(text)` gives the number as an int"],
+    ["`roman.to_number(text)` raises ValueError for what is no number"]
+  ],
+  "not_here": [],
+  "through": [],
+  "pretend": {
+    "start": "sh \"$PROOF/library.sh\"",
+    "ready": "test -s \"$LIBRARY/roman.py\"",
+    "env": {"LIBRARY": "$RUN/lib"},
+    "faults": [
+      {"name": "always-ten", "step": 1, "says": "every number is ten"},
+      {"name": "only-adds", "step": 1, "says": "IV is six"},
+      {"name": "takes-anything", "step": 2, "says": "a word that is no number is nought"}
+    ]
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "outcomes": {
+    "OPEN": {
+      "rank": 1, "kind": "journey", "says": "A visitor finds the pots on the site",
+      "from": [1, 2, 3], "quotes": ["on a small website of my own", "People see all pots with a picture, the price and how many are left."],
+      "steps": [
+        {"says": "The front page lists the pots, each with a picture, its price and how many are left"},
+        {"says": "The page of one pot shows the same price and the same number"},
+        {"says": "Both pages show the same after a restart", "after_restart": true}
+      ]
+    },
+    "ADMIN": {
+      "rank": 2, "kind": "journey", "says": "The potter signs in, adds a pot and changes its price", "needs": ["OPEN"],
+      "from": [8, 9], "quotes": ["I sign in and add a pot with a picture, or change its price."],
+      "steps": [
+        {"says": "The potter signs in with their password"},
+        {"says": "They add a pot with a picture, a price and a number, and visitors see it"},
+        {"says": "They change its price, and visitors see the new one"},
+        {"says": "The pot and its picture are still there after a restart", "after_restart": true}
+      ]
+    },
+    "GUARD": {
+      "rank": 3, "kind": "guard", "says": "Nobody but the potter gets into the potter's part", "needs": ["ADMIN"],
+      "from": [11], "quotes": ["Nobody else gets into this part."],
+      "steps": [
+        {"says": "A visitor who opens the page for adding a pot is sent to the sign-in"},
+        {"says": "A wrong password signs nobody in"},
+        {"says": "A change of a price that is sent without being signed in changes nothing"}
+      ]
+    },
+    "BUY": {
+      "rank": 4, "kind": "journey", "says": "A visitor buys a pot by card and gets a mail about it", "needs": ["ADMIN"],
+      "from": ["4-5"], "quotes": ["They put one in a basket and pay by card.", "After paying they get a mail"],
+      "steps": [
+        {"says": "The visitor puts a pot in the basket, which shows it with its price"},
+        {"says": "They pay by card and see that the order is placed"},
+        {"says": "The card was charged exactly that amount, once", "behind": true},
+        {"says": "A mail to them lists what they bought and what it cost", "behind": true},
+        {"says": "One pot less is left"},
+        {"says": "The order is still there after a restart", "after_restart": true}
+      ],
+      "stand_ins": ["card payments", "mail"], "not_here": ["That real money arrives"]
+    },
+    "SOLDOUT": {
+      "rank": 5, "kind": "guard", "says": "A pot that is sold out cannot be bought", "needs": ["BUY"],
+      "from": [6], "quotes": ["A pot that is sold out cannot be bought."],
+      "steps": [
+        {"says": "After the last one is bought, the pot is shown as sold out"},
+        {"says": "Two visitors with the last pot in their baskets: one gets it, the other is told and pays nothing"}
+      ],
+      "stand_ins": ["card payments", "mail"]
+    },
+    "SEND": {
+      "rank": 6, "kind": "journey", "says": "The potter marks an order as sent and the buyer hears of it", "needs": ["BUY"],
+      "from": ["9-10"], "quotes": ["I see the orders and mark one as sent."],
+      "steps": [
+        {"says": "The potter sees the order with the pot, the address and the amount"},
+        {"says": "They mark it as sent, and it is shown so"},
+        {"says": "The buyer gets one mail that says so", "behind": true}
+      ],
+      "stand_ins": ["card payments", "mail"]
+    },
+    "LOOKS": {
+      "rank": 7, "kind": "approval", "says": "The shop looks calm and warm and is easy to use on a phone",
+      "from": [12], "quotes": ["It should look calm and warm"],
+      "steps": [
+        {"says": "Pictures of the front page, a pot and the basket look calm and warm"},
+        {"says": "The same pages on a phone need no sideways scrolling, and the buttons are easy to hit"}
+      ]
+    }
+  },
+  "rest": {
+    "aside": [
+      {"lines": [7], "why": "Introduces the list below it"},
+      {"lines": [13], "why": "About how it is made: the auditor of every change sees to it"},
+      {"lines": [15], "why": "The owner says it comes later"}
+    ],
+    "questions": [
+      {
+        "asks": "Do you ship outside the country?", "lines": [14], "outcomes": ["BUY"],
+        "options": [
+          {"label": "Only inside", "means": "The form takes addresses in your country only"},
+          {"label": "Everywhere", "means": "The form asks for the country, and shipping costs more abroad"}
+        ]
+      }
+    ]
+  }
+}

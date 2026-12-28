@@ -1,0 +1,1 @@
+{"total_count":2,"incomplete_results":false,"items":[{"id":1,"name":"proxmox-backup-client","full_name":"example/proxmox-backup-client","html_url":"https://github.com/example/proxmox-backup-client","description":"A client for Proxmox Backup Server","stargazers_count":321,"language":"Rust"},{"id":2,"full_name":"example/no-url","description":"broken"}]}

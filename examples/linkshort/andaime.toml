@@ -1,0 +1,129 @@
+# Settings for linkshort, a small link shortener for agents to build (see README.md). They need two providers
+# of your own; a try without any is in ../tryout.
+# Unknown keys are refused, so a typo fails at start instead of being ignored.
+# Keys and endpoints come from the environment (--env-file, see .env.example), never from here.
+
+[controller]
+data_dir = "/var/lib/andaime"
+panel_listen = "0.0.0.0:7300"
+worker_listen = "0.0.0.0:7301"
+
+[project]
+name = "linkshort"
+description = "a small link shortener, built by the agents end to end"
+goal = """
+Build linkshort, an HTTP service started with `python3 -m linkshort --port PORT --db PATH`,
+Python 3.11+ standard library only. It stores links in SQLite at PATH (created if missing) and
+serves JSON:
+- POST /api/links with {"url": ..., "alias": ...?}: 201 and the link. url must be an absolute
+  http or https URL, else 400. alias (optional) is 3-32 letters, digits, - or _; a taken alias
+  is 409. Without an alias, a random 7-character code.
+- GET /api/links: 200, every link, newest first.
+- GET /api/links/<code>: 200 and the link, or 404.
+- DELETE /api/links/<code>: 204, or 404.
+- GET /<code>: 302 with Location: <url>, and the link's clicks goes up by one; 404 if unknown.
+A link is {"code", "url", "clicks", "created_at"} (created_at in ISO 8601, UTC). Errors are
+{"error": "<message>"} with the status above. Links survive a restart.
+Unit tests go in tests/. Never edit acceptance/: it is the done-test.
+"""
+done_test = "python3 -m unittest discover -s acceptance -t ."
+exclude_workers = ["w-01"]     # for when the first worker runs beside the controller and its keys: no agent works
+                               # there. With one machine only, take this line out
+max_send_backs = 3             # then the overseer decides
+review_every_mins = 15         # the overseer reviews this often, when something changed
+max_turns = 200                # good turns before a session gives up
+compact_at_pct = 60            # compact past this share of the context window
+
+# The merge gate runs these in order on the merged tree, then the done-test.
+[[project.checks]]
+name = "unit"
+command = "python3 -m unittest discover -s tests -t ."
+timeout_secs = 300
+
+[[project.checks]]
+name = "acceptance-unchanged"
+command = "git diff --quiet $(git rev-list --max-parents=0 HEAD) HEAD -- acceptance/"
+timeout_secs = 30
+
+# Clusters: `agents` agents of one role. A playbook is a file next to this one; none means the
+# built-in default playbook.
+[[clusters]]
+id = "build"
+name = "Build"
+master = "build"
+role = "builder"
+agents = 6
+
+# Agent sandboxes (off here). With them on, every call of an agent runs in its own container on
+# its worker, and only workers that report sandboxes ready take agents. linkshort needs no
+# network, so give the cluster `network_profile = "offline"` too.
+# [sandbox]
+# enabled = true
+# cpus = 2
+# memory_mb = 4096
+# pids = 512
+#
+# A profile for a project that installs packages: only these hosts, through the worker's proxy.
+# [network.profiles.packages]
+# kind = "allowlist"
+# hosts = ["pypi.org", "files.pythonhosted.org"]
+
+# The provider of the worker agents only. Here its account allows 2 request starts a second.
+[providers.bulk]
+base_url_env = "BULK_BASE_URL"
+api_key_env = "BULK_API_KEY"
+model = "big-model"
+lane = "bulk"
+accepts_images = true
+streams = 24                  # the scheduler's pool: more agents than this wait in its queue
+context_window = 50000
+max_tokens = 8192
+
+[providers.bulk.limits]
+max_rps = 2
+burst = 1
+max_concurrency = 64
+reserve_for_control = 4
+
+# The paid provider: the overseer, the masters and the watchdogs. It has a daily budget.
+[providers.deepseek]
+base_url_env = "DEEPSEEK_BASE_URL"
+api_key_env = "DEEPSEEK_API_KEY"
+model = "deepseek-flash"
+fast_model = "deepseek-flash"
+lane = "control"
+streams = 4
+context_window = 128000       # the model takes 1M; kept smaller so turns stay cheap
+max_tokens = 8192
+
+[providers.deepseek.limits]
+max_rps = 2
+max_concurrency = 8
+
+# Dollars per million tokens, as your provider asks them (these are an example). Take its highest rates, and
+# the budget is an upper bound.
+[providers.deepseek.prices]
+input_cache_hit = 0.006
+input_cache_miss = 0.30
+output = 1.20
+
+# About $2 a day, at most $5 (UTC days). Past the target the panel warns; at the cap the masters
+# move to the worker model, the watchdogs leave it to the rules in code, and the overseer waits.
+[budget.deepseek]
+target_dollars_per_day = 2.0
+cap_dollars_per_day = 5.0
+balance_url = "/user/balance"   # added to DEEPSEEK_BASE_URL; read at start and once a day
+# What is spent is counted from the usage each answer reports, not from the balance. Below this balance
+# the panel and `andaime status` warn; 0 turns the alarm off.
+balance_floor = 15.0
+
+# Which provider and model serves each kind of session.
+[roles]
+overseer = { provider = "deepseek", model = "deepseek-flash" }
+master = { provider = "deepseek", model = "deepseek-flash" }
+watchdog = { provider = "deepseek", model = "deepseek-flash" }
+
+[roles.worker]
+provider = "bulk"
+model = "big-model"
+fallback = { provider = "bulk", model = "second-model" }    # while the main model is over its usage limit

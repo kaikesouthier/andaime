@@ -1,0 +1,46 @@
+# cargo-deny: licenses, advisories, banned crates and sources. Run by scripts/check.sh:
+#
+#     cargo deny check
+#
+# The advisory database is fetched over the network, so run it whenever Cargo.lock changes.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+unmaintained = "all"
+# Every accepted advisory needs an id and a written reason. None so far.
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Permissive licenses only: Andaime is MIT and must stay redistributable as one binary.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "OpenSSL",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between the workspace crates carry no version; allowed because none is published.
+allow-wildcard-paths = true
+# The Codado crates must never become a dependency: Andaime copies what it needs.
+deny = [{ name = "codado-core" }, { name = "codado-tools" }, { name = "codado-provider" }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

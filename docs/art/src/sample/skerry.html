@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Skerry: the pages of the made-up product</title>
+<!-- "Skerry" is made up for the pictures of the panel: tickets and timetables for small ferries. These
+     are the pages its agents "built", as the panel shows them. ?page=home|sailings|islands|crew|office|ticket -->
+<link rel="stylesheet" href="../art.css">
+<style>
+  :root { --ink: #10303d; --soft: #55707b; --sea: #1f7a8c; --sand: #f8f3ea; --card: #ffffff; --line: #e3dccd; --coral: #e4573d; --ok: #1d7a52; }
+  body { background: var(--sand); color: var(--ink); width: 1280px; min-height: 800px; }
+  header { display: flex; align-items: center; gap: 34px; padding: 26px 56px; font-weight: 600; font-size: 17px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 25px; letter-spacing: -.03em; margin-right: auto; }
+  header a { color: var(--soft); } header a.on { color: var(--ink); box-shadow: 0 3px 0 var(--coral); }
+  .btn { background: var(--coral); color: #fff; border-radius: 12px; padding: 15px 26px; font-weight: 700; font-size: 18px; }
+  h1 { font-size: 60px; line-height: 1.03; letter-spacing: -.035em; }
+  .hero { position: relative; height: 420px; margin: 0 32px; border-radius: 26px; overflow: hidden; background: linear-gradient(#f9d9b4, #f7bfa1 45%, #6fb1ba 45.2%, #1f7a8c); }
+  .hero svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .hero h1 { position: absolute; left: 48px; top: 44px; }
+  .find { position: relative; z-index: 2; margin: -58px 80px 0; background: var(--card); border-radius: 20px; padding: 22px; display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 14px; box-shadow: 0 20px 50px rgb(16 48 61 / .16); }
+  .f { border: 1.5px solid var(--line); border-radius: 12px; padding: 11px 16px; } .f small { display: block; color: var(--soft); font-size: 13px; font-weight: 500; } .f b { font-size: 19px; }
+  .find .btn { display: grid; place-items: center; }
+  .next { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; padding: 34px 80px; }
+  .card { background: var(--card); border: 1.5px solid var(--line); border-radius: 18px; padding: 22px 24px; } .card b.t { font-size: 32px; letter-spacing: -.03em; } .card p { color: var(--soft); margin-top: 4px; font-size: 16px; }
+  .tag { display: inline-block; border-radius: 99px; padding: 4px 12px; font-weight: 600; font-size: 14px; background: #dff2e8; color: var(--ok); } .tag.w { background: #fdebd0; color: #8a4b08; } .tag.b { background: #fde0da; color: #a5301b; }
+  main { padding: 26px 80px; } main h1 { font-size: 46px; margin-bottom: 8px; } main > p { color: var(--soft); font-size: 19px; margin-bottom: 26px; }
+  .row { display: grid; align-items: center; background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; padding: 17px 26px; margin-bottom: 11px; font-size: 18px; }
+  .s .row { grid-template-columns: 110px 1fr 200px 190px 110px; } .s .row b { font-size: 27px; letter-spacing: -.02em; } .r { text-align: right; font-weight: 700; } .m { color: var(--soft); }
+  .c .row { grid-template-columns: 54px 1fr 240px 150px; padding: 13px 24px; } .who { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; }
+  .bar { height: 14px; border-radius: 9px; background: #e8e0d0; overflow: hidden; margin: 6px 0 26px; } .bar i { display: block; height: 100%; width: 79%; background: var(--sea); }
+</style>
+</head>
+<body>
+<script>
+  const page = new URLSearchParams(location.search).get('page') ?? 'home';
+  const logo = '<svg width="34" height="34" viewBox="0 0 34 34"><circle cx="17" cy="17" r="17" fill="#1f7a8c"/><path d="M4 21c4 0 4-2.4 8.600-2.400S17 21 21 21s4.400-2.400 9-2.400V22a13.500 13.500 0 01-26 0z" fill="#fff"/><path d="M9 17l5-7 3 4 3-3 5 6z" fill="#f7bfa1"/></svg>';
+  const nav = (on) => `<header><span class="logo">${logo}skerry</span>${['Sailings', 'Islands', 'My tickets', 'Help'].map((t) => `<a class="${t === on ? 'on' : ''}">${t}</a>`).join('')}</header>`;
+  const boat = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})"><path d="M-70 0H78L58 28H-50z" fill="#fff"/><path d="M-70 0H78l-6 9H-64z" fill="#e4573d"/><path d="M-34-26H40V0h-74z" fill="#fff"/><path d="M-26-19h12v10h-12zM-8-19H4v10H-8zM10-19h12v10H10z" fill="#1f7a8c"/><path d="M12-48h14v22H12z" fill="#10303d"/></g>`;
+  const P = {
+    home: () => `${nav('')}<div class="hero"><svg viewBox="0 0 1216 420" preserveAspectRatio="none"><circle cx="930" cy="150" r="46" fill="#fff3dc"/><path d="M640 190c60-70 120-86 170-50 40-46 110-60 150-12 60-26 130 0 256 62z" fill="#3b6f76"/><path d="M820 190c40-34 90-40 130-14 60-30 120-18 266 14z" fill="#2c5860"/><path d="M0 250c200-14 380 12 600 0s420-10 616 4v166H0z" fill="#1f7a8c" opacity=".35"/>${boat(560, 214, 1.25)}</svg><h1>The islands,<br>one ticket away.</h1></div>
+      <div class="find"><div class="f"><small>From</small><b>Port Ellery</b></div><div class="f"><small>To</small><b>North Skerry</b></div><div class="f"><small>When</small><b>Today, 2 people</b></div><div class="btn">Find a sailing</div></div>
+      <div class="next">${[['14:20', 'North Skerry', '', 'On time'], ['15:05', 'Gull Island', 'w', 'Leaves 10 min later'], ['16:40', 'Saint Brannoc', '', 'On time']].map(([t, to, c, s]) => `<div class="card"><b class="t">${t}</b> <span class="tag ${c}">${s}</span><p>Port Ellery to ${to}</p></div>`).join('')}</div>`,
+    sailings: () => `${nav('Sailings')}<main class="s"><h1>Today from Port Ellery</h1><p>High water at 13:52. Two sailings wait for the tide.</p>${[['12:10', 'Saint Brannoc', 'MV Kittiwake', '', 'Sailed', '9.40'], ['14:20', 'North Skerry', 'MV Puffin', '', 'On time', '7.20'], ['15:05', 'Gull Island', 'MV Kittiwake', 'w', '10 min later', '6.80'], ['16:40', 'Saint Brannoc', 'MV Puffin', '', 'On time', '9.40'], ['18:15', 'North Skerry', 'MV Puffin', 'b', 'Cancelled, wind', '7.20']].map(([t, to, b, c, s, p]) => `<div class="row"><b>${t}</b><span><strong>${to}</strong></span><span class="m">${b}</span><span><span class="tag ${c}">${s}</span></span><span class="r">€${p}</span></div>`).join('')}</main>`,
+    crew: () => `${nav('')}<main class="c"><h1>14:20 to North Skerry</h1><p>31 of 39 on board. Casting off in 6 minutes.</p><div class="bar"><i></i></div>${[['#1f7a8c', 'IM', 'Ines Marrow', '2 people, 1 car', '', 'On board'], ['#e4573d', 'TB', 'Tomas Birk', '1 person, bicycle', '', 'On board'], ['#6a7f3a', 'LO', 'Lena Osei', '4 people', 'w', 'At the gate'], ['#7b5ea7', 'RH', 'Rory Hale', '1 person', 'w', 'Not here yet'], ['#b0752b', 'AS', 'Ada Silva', '3 people, 1 car', '', 'On board']].map(([c, i, n, w, k, s]) => `<div class="row"><span class="who" style="background:${c}">${i}</span><strong>${n}</strong><span class="m">${w}</span><span><span class="tag ${k}">${s}</span></span></div>`).join('')}</main>`,
+    islands: () => `${nav('Islands')}<main><h1>Five islands, one afternoon</h1><p>Where the ferries go, and what waits at the pier.</p><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:20px">${[['North Skerry', 'The lighthouse and its seals', '#f7bfa1', '#3b6f76'], ['Gull Island', 'Nobody lives here. 4,000 birds do.', '#f9d9b4', '#6a7f3a'], ['Saint Brannoc', 'A bakery, a chapel, one road', '#bfe0e2', '#2c5860'], ['Little Ore', 'Low tide opens the causeway', '#f3c7b8', '#7a5a3c'], ['The Anvil', 'For those who like it steep', '#cfd9ea', '#475569'], ['Port Ellery', 'Where every ferry starts', '#f8e3b6', '#1f7a8c']].map(([n, t, sky, land], i) => `<div class="card" style="padding:0;overflow:hidden"><svg viewBox="0 0 360 150" width="100%" style="display:block"><rect width="360" height="150" fill="${sky}"/><circle cx="${80 + i * 38}" cy="48" r="20" fill="#fff" opacity=".7"/><path d="M${20 + i * 9} 112c${40 + i * 4}-${50 + (i % 3) * 14} ${80 - i * 3}-60 ${130 + i * 6}-34 40-${20 + (i % 2) * 24} 90-18 ${150 - i * 8} 34z" fill="${land}"/><path d="M0 108c90-7 180 7 360 0v42H0z" fill="#1f7a8c"/></svg><div style="padding:16px 22px 20px"><b style="font-size:22px;letter-spacing:-.02em">${n}</b><p>${t}</p></div></div>`).join('')}</div></main>`,
+    office: () => `${nav('')}<main><h1>Cancel the 18:15 to North Skerry?</h1><p>Wind 9 from the west. 26 tickets are sold.</p><div style="display:grid;grid-template-columns:1.15fr 1fr;gap:22px"><div class="card" style="padding:30px"><b style="font-size:22px">What happens then</b>${['26 people get an e-mail at once', 'Each picks another sailing, or their money', 'The home page says it, too'].map((t, i) => `<p style="font-size:19px;color:var(--ink);margin-top:20px"><span class="tag" style="margin-right:12px">${i + 1}</span>${t}</p>`).join('')}<div style="display:flex;gap:12px;margin-top:34px"><span class="btn">Cancel the sailing</span><span class="btn" style="background:#eee6d6;color:var(--ink)">Keep it</span></div></div><div class="card" style="padding:30px"><b style="font-size:22px">Wind tonight</b><svg viewBox="0 0 400 220" width="100%" style="margin-top:18px"><path d="M0 60H400" stroke="#e4573d" stroke-width="2" stroke-dasharray="7 7"/><path d="M0 176C60 170 90 150 140 132s80-66 140-90 80-14 120-20" fill="none" stroke="#1f7a8c" stroke-width="7" stroke-linecap="round"/><circle cx="280" cy="42" r="11" fill="#e4573d"/><text x="0" y="48" font-size="17" font-weight="600" fill="#a5301b">No sailing above this</text><text x="0" y="214" font-size="16" fill="#55707b">15:00</text><text x="258" y="214" font-size="16" fill="#55707b">18:15</text><text x="356" y="214" font-size="16" fill="#55707b">21:00</text></svg></div></div></main>`,
+    ticket: () => {
+      let seed = 5; const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+      const cells = []; for (let y = 0; y < 17; y++) for (let x = 0; x < 9; x++) if (rnd() > 0.48) { cells.push([x, y]); if (x < 8) cells.push([16 - x, y]); }
+      return `<style>body{width:390px;min-height:780px;background:#1f7a8c}.t{margin:24px 20px;background:#fff;border-radius:26px;padding:26px}.t h1{font-size:34px}.t p{color:var(--soft);font-size:16px;margin-top:6px}.g{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0;font-size:15px;color:var(--soft)}.g b{display:block;font-size:20px;color:var(--ink)}.n{color:#fff;font-weight:600;text-align:center;font-size:16px}</style><header style="padding:22px 24px 0;color:#fff"><span class="logo">${logo}skerry</span></header><div class="t"><span class="tag">Ready to board</span><h1 style="margin-top:12px">North Skerry</h1><p>From Port Ellery, pier 2</p><div class="g"><span>Sails at<b>14:20</b></span><span>Today<b>2 people</b></span></div><svg viewBox="0 0 17 17" width="100%" shape-rendering="crispEdges">${cells.map(([x, y]) => `<rect x="${x}" y="${y}" width="1" height="1" fill="#10303d"/>`).join('')}</svg></div><p class="n">Works with no signal, too.</p>`;
+    },
+  };
+  document.body.innerHTML = P[page]();
+</script>
+</body>
+</html>

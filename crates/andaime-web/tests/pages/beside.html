@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headings beside their cards</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.offers, .story, .pair { display: grid; gap: 16px; } .story { margin-top: 48px; }
+.offers h2, .story h2 { margin: 0; }
+@media (min-width: 768px) { .offers, .pair { grid-template-columns: 1fr 1fr; } .story { grid-template-columns: 1fr 3fr; } }
+.box { padding: 16px; border: 1px solid #c9d1db; border-radius: 6px; } .box h3, .box p { margin: 0 0 8px; }
+</style>
+</head>
+<body>
+<header><a href="good">Rackworks</a></header>
+<main>
+<h1>Pay for what you use</h1>
+<section class="offers"><h2>Offers</h2><div class="pair">
+<article class="box"><h3>Spring</h3><p>One month less</p><p>Until the end of May</p></article>
+<article class="box"><h3>Summer</h3><p>Two months less</p><p>Until the end of August</p></article>
+<article class="box"><h3>Autumn</h3><p>One month less</p><p>Until the end of November</p></article>
+<article class="box"><h3>Winter</h3><p>Two months less</p><p>Until the end of February</p></article>
+</div></section>
+<section class="story"><h2>Story</h2><div class="pair">
+<article class="box"><h3>First year</h3><p>One rack</p><p>In a shed by the sea</p></article>
+<article class="box"><h3>Second year</h3><p>Three racks</p><p>In a hall by the road</p></article>
+<article class="box"><h3>Third year</h3><p>Nine racks</p><p>In a house of their own</p></article>
+<article class="box"><h3>Fourth year</h3><p>Thirty racks</p><p>In two countries</p></article>
+</div></section>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

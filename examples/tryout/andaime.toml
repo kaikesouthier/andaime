@@ -1,0 +1,43 @@
+# Settings for a first try of Andaime that costs nothing: a scripted, pretend model provider answers in
+# the place of a real one. docs/QUICKSTART.md says how to start it. It is for one computer: every port is
+# open on this computer only, and there are no sandboxes, because the only commands that run are the ones
+# in script.toml.
+
+[controller]
+panel_listen = "127.0.0.1:7300"
+panel_tls = false                    # plain HTTP is allowed on this computer's own address only
+worker_listen = "127.0.0.1:7301"
+
+[project]
+name = "linkshort"
+description = "two small Python files, written by a scripted model"
+goal = "Two small Python files for a link shortener: store.py keeps links, codes.py turns numbers into short codes."
+done_test = "python3 -m unittest store codes"
+
+# The merge gate runs this on every change, before the done-test.
+[[project.checks]]
+name = "syntax"
+command = "python3 -m py_compile *.py"
+timeout_secs = 60
+
+[[clusters]]
+id = "build"
+name = "Build"
+master = "build"
+agents = 2
+
+# The pretend provider: `andaime fake-provider` with script.toml. FAKE_KEY can be any word.
+[providers.fake]
+base_url = "http://127.0.0.1:8099/v1"
+api_key_env = "FAKE_KEY"
+model = "fake-large"
+fast_model = "fake-small"
+
+[roles]
+overseer = { provider = "fake", model = "fake-large" }
+master = { provider = "fake", model = "fake-large" }
+watchdog = { provider = "fake", model = "fake-small" }
+worker = { provider = "fake", model = "fake-large", fallback = { provider = "fake", model = "fake-small" } }
+
+[desk]
+enabled = false                      # nobody has to be asked anything here

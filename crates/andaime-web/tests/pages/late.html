@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orders that come after the page</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>.skeleton { height: 48px; margin: 12px 0; border-radius: 8px; background: var(--line); }</style>
+</head>
+<body>
+<main>
+<h1>Orders</h1>
+<div id="orders" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div></div>
+</main>
+<script>
+// With ?never the answer does not come, as from an API that is down.
+if (location.search !== "?never") setTimeout(() => {
+  const orders = document.getElementById("orders");
+  orders.removeAttribute("aria-busy");
+  orders.innerHTML = "<p>Order 1 left the harbour.</p><p>Order 2 arrived.</p>";
+}, 3000);
+</script>
+</body>
+</html>

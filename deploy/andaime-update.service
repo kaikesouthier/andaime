@@ -1,0 +1,52 @@
+# Installs the release the worker has staged, if the owner signed it, and undoes it if the new
+# version does not reach the controller. Started by andaime-update.path; by hand, `systemctl start
+# andaime-update` does nothing when nothing is staged.
+#
+# It runs /usr/local/lib/andaime/updater, a copy of the last version that proved itself, and never
+# the installed binary: a new version too broken to start could not undo itself.
+[Unit]
+Description=Installs a signed Andaime release on this worker
+# A run that fails before it can clear what started it would be started again at once: after ten
+# in a minute it stays down. No real sequence of updates is that fast.
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/andaime/updater apply-update
+Restart=no
+# Stopping two versions of the worker, three minutes for the new one to connect and one for the old
+# one to come back all fit in. Cut short here or by a shutdown, the next run finishes the job.
+TimeoutStartSec=15min
+Environment=RUST_LOG=info
+UMask=0077
+# The journal and the lock are root's own; the worker reads the result.
+StateDirectory=andaime-update
+StateDirectoryMode=0755
+
+# This process may ask systemd to restart units, which is as good as being root, so the limits below
+# contain mistakes in it rather than an attacker who runs code in it.
+NoNewPrivileges=true
+# Reads and clears the worker's owner-only folder. Everything else it touches is root's.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /usr/local/lib/andaime /var/lib/andaime-worker
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+# systemd is reached over a local socket; nothing here uses the network.
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

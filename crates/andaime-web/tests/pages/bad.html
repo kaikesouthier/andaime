@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plans</title>
+<link rel="stylesheet" href="gone.css">
+<style>
+body { margin: 0; padding: 16px; font: 16px/1.5 Verdana, sans-serif; background: #fff; }
+.table { width: 900px; background: #dde; }
+.pale { color: #aaa; }
+.tight { height: 30px; overflow: hidden; }
+.over { position: relative; }
+.over b { position: absolute; left: 4px; top: 4px; font-size: 18px; }
+.over p { margin: 0; }
+.legal { font-size: 9px; }
+.long { width: 1300px; max-width: none; }
+.icon { width: 16px; height: 16px; padding: 0; border: 0; background: #1d4ed8; }
+.plain a { color: #14213d; outline: none; }
+.crossed button { border: 0; background: #1d4ed8; color: #fff; padding: 12px; }
+.crossed button + button { margin-left: -30px; }
+</style>
+</head>
+<body>
+<div id="late"></div>
+<nav class="plain"><a href="#">Start</a> <a href="good">Tide tables</a> <a href="missing-page">Pricing</a></nav>
+<h1>Plans</h1><h1>Pricing for undefined</h1>
+<h3>Skipped a level</h3>
+<div class="table">This is wider than a phone</div>
+<p class="pale">Pale grey words on white</p>
+<div class="tight"><p style="margin:0">The first line fits in the box but<br>the second one does not</p></div>
+<div class="over"><p>Words that are under other words</p><b>Words on top of them</b></div>
+<img src="no-such-picture.png" width="120" height="60">
+<p>Lorem ipsum dolor sit amet, and so on.</p>
+<p>It costs [CONFIRM the price] a month.</p>
+<button>Buy now</button> <select><option>Monthly</option></select>
+<a href="good">A link nobody styled</a>
+<span><button class="icon"></button><button class="icon"></button></span>
+<div class="crossed"><button>First button</button><button>Second button</button></div>
+<input style="border:1px solid #333;padding:8px">
+<p class="legal">The small print that tells you what it really costs in the end.</p>
+<p class="long">This paragraph runs from one end of a wide screen to the other, so that the eye loses its way back to the start of the next line, which is why books are not printed this way and why pages should not be either, however tempting it is to fill the room.</p>
+<script>
+console.error("could not read the plans", { status: 500 });
+setTimeout(() => { document.getElementById("late").style.height = "300px"; }, 250);
+setTimeout(() => { plans.sort(); }, 10);
+</script>
+</body>
+</html>

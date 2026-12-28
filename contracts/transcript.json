@@ -1,0 +1,91 @@
+{
+  "agent": "builder-01",
+  "doing": "Running the suite (0m 05s)",
+  "ended": "",
+  "entries": [
+    {
+      "at": null,
+      "call_id": null,
+      "calls": [],
+      "folded": true,
+      "pictures": [],
+      "reasoning": null,
+      "role": "system",
+      "seq": -1,
+      "text": "You are a builder.",
+      "title": "System prompt",
+      "tool": null
+    },
+    {
+      "at": 1797599700000,
+      "call_id": null,
+      "calls": [],
+      "folded": true,
+      "pictures": [],
+      "reasoning": null,
+      "role": "user",
+      "seq": 0,
+      "text": "Build the checkout page.",
+      "title": "Task packet",
+      "tool": null
+    },
+    {
+      "at": 1797599705000,
+      "call_id": null,
+      "calls": [
+        {
+          "arguments": "{\"command\":\"pwd\"}",
+          "id": "c1",
+          "name": "shell"
+        }
+      ],
+      "folded": false,
+      "pictures": [],
+      "reasoning": "Read the test first.",
+      "role": "assistant",
+      "seq": 1,
+      "text": "Let me check.",
+      "title": "",
+      "tool": null
+    },
+    {
+      "at": 1797599706000,
+      "call_id": "c1",
+      "calls": [],
+      "folded": false,
+      "pictures": [
+        {
+          "file": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a.jpg",
+          "label": "/checkout at 375 px, light"
+        }
+      ],
+      "reasoning": null,
+      "role": "tool",
+      "seq": 2,
+      "text": "/workspace/task",
+      "title": "",
+      "tool": "shell"
+    }
+  ],
+  "kind": "task",
+  "live": {
+    "calls": [
+      {
+        "arguments": "{\"command\":\"cargo test\"}",
+        "id": "c2",
+        "name": "shell"
+      }
+    ],
+    "reasoning": "Checking the failing test.",
+    "started_at": 1797599998000,
+    "text": "Running the suite.",
+    "trimmed": 0
+  },
+  "mid_turn": true,
+  "role": "Builder",
+  "session": 2,
+  "skipped": 0,
+  "started_at": 1797599700000,
+  "state": "thinking",
+  "task": "T-001"
+}

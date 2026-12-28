@@ -1,0 +1,29 @@
+{
+  "agents": [
+    {
+      "cluster": "Storefront",
+      "cluster_id": "store",
+      "doing": "cargo test -p demo (0m 12s)",
+      "id": "builder-01",
+      "network": "direct",
+      "role": "Builder",
+      "state": "tool",
+      "task": "T-001",
+      "turns": 14,
+      "worker": "w-01"
+    }
+  ],
+  "counts": {
+    "all": 1,
+    "idle": 0,
+    "paused": 0,
+    "queued": 0,
+    "thinking": 0,
+    "tool": 1
+  },
+  "streams": {
+    "in_use": 1,
+    "total": 4
+  },
+  "workers": 1
+}

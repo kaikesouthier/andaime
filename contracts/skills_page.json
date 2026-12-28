@@ -1,0 +1,43 @@
+{
+  "at": 1797599970000,
+  "projects": 2,
+  "skills": [
+    {
+      "about": "Tables, migrations and queries. For any change to what is stored.",
+      "comes": "files",
+      "name": "databases",
+      "own": false,
+      "parts": [
+        "locks"
+      ],
+      "patterns": [
+        "*.sql",
+        "db/**"
+      ],
+      "version": "0a1b2c3d",
+      "went": {
+        "landed": 31,
+        "last_at": 1797599400000,
+        "opened": 6,
+        "sent_back": 12,
+        "tasks": 44
+      }
+    },
+    {
+      "about": "How this project counts.",
+      "comes": "asked",
+      "name": "ledgers",
+      "own": true,
+      "parts": [],
+      "patterns": [],
+      "version": "4e5f6a7b",
+      "went": {
+        "landed": 0,
+        "last_at": null,
+        "opened": 0,
+        "sent_back": 0,
+        "tasks": 0
+      }
+    }
+  ]
+}

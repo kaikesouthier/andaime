@@ -1,0 +1,88 @@
+{
+  "commit": "demo",
+  "faults": 1,
+  "groups": [
+    {
+      "count": 1,
+      "name": "Checkout"
+    }
+  ],
+  "list": [
+    {
+      "asked": 1,
+      "at": "2026-12-12T10:00Z",
+      "claimed": true,
+      "file": "docs/findings/a.jsonl",
+      "how": [],
+      "id": "c",
+      "line": 3,
+      "links": [],
+      "seen": {
+        "at": "2026-12-11",
+        "count": 7,
+        "of": "model",
+        "query": "stock"
+      },
+      "state": "found",
+      "title": "Stock below zero"
+    },
+    {
+      "asked": 1,
+      "at": "2026-12-11",
+      "file": "docs/findings/a.jsonl",
+      "group": "Checkout",
+      "how": [
+        "tried twice"
+      ],
+      "id": "b",
+      "line": 2,
+      "links": [
+        "https://example.org/b"
+      ],
+      "proof": "0.995 becomes 1.00",
+      "result": "wrong",
+      "seen": {
+        "at": "2026-12-11",
+        "count": 1200,
+        "link": "https://search.example.org/?q=1",
+        "noun": "shops",
+        "of": "version",
+        "query": "shop 1.2"
+      },
+      "state": "confirmed",
+      "title": "Prices round up"
+    },
+    {
+      "at": "2026-12-10",
+      "file": "docs/findings/a.jsonl",
+      "how": [],
+      "id": "a",
+      "line": 1,
+      "links": [],
+      "state": "found",
+      "title": "The cart forgets"
+    }
+  ],
+  "matching": 3,
+  "offset": 0,
+  "results": [
+    {
+      "count": 1,
+      "name": "wrong"
+    }
+  ],
+  "states": {
+    "confirmed": 1,
+    "disputed": 0,
+    "found": 2,
+    "withdrawn": 0
+  },
+  "told": [
+    {
+      "file": "docs/findings/a.jsonl",
+      "line": 4,
+      "why": "missing field `title`"
+    }
+  ],
+  "total": 3
+}

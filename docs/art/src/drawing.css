@@ -1,0 +1,72 @@
+/* The three drawings (journey, machines, gate) share this: the panel's colors, cards that stand on
+   planks between poles, couplers with arrows on them, and small figures at work. */
+:root {
+  --bg: linear-gradient(170deg, #0a1a13, #071009 70%);
+  --edge: #22332a;
+  --card: #111f18;
+  --card-2: #0b1711;
+  --line: #2a3f34;
+  --text: #eaf3ed;
+  --muted: #a9beb2;
+  --accent: #3ddc97;
+  --accent-soft: #123a28;
+  --on-accent: #04140d;
+  --pole: #3b5a4b;
+  --plank: #f3dda3;
+  --plank-edge: #a98645;
+  --warm: #ffb547;
+  --warm-soft: #3a2611;
+  --warm-text: #ffc98a;
+  --body: #f1f7f2;
+  --block: #3ddc97;
+  --shadow: 0 10px 26px rgb(0 0 0 / 0.35);
+}
+[data-theme='light'] {
+  --bg: linear-gradient(170deg, #f7faf8, #edf4f0 80%);
+  --edge: #d3dfd8;
+  --card: #ffffff;
+  --card-2: #f3f7f5;
+  --line: #d5e0da;
+  --text: #0f1f17;
+  --muted: #4b5f54;
+  --accent: #00794d;
+  --accent-soft: #d9f4e6;
+  --on-accent: #ffffff;
+  --pole: #a9bfb3;
+  --plank: #efcf8a;
+  --plank-edge: #b98d3b;
+  --warm: #d97706;
+  --warm-soft: #ffeed8;
+  --warm-text: #93420c;
+  --body: #14432f;
+  --block: #15a870;
+  --shadow: 0 10px 24px rgb(15 50 33 / 0.09);
+}
+.canvas { width: 1000px; background: var(--bg); color: var(--text); font-size: 16px; line-height: 1.42; box-shadow: inset 0 0 0 1.5px var(--edge); }
+.canvas > * { position: absolute; }
+h1 { left: 34px; top: 30px; font-size: 36px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; margin: 0; }
+.lede { left: 34px; top: 78px; width: 900px; color: var(--muted); font-size: 18.5px; margin: 0; }
+h2 { font-size: 20px; line-height: 1.22; font-weight: 700; letter-spacing: -0.018em; margin: 0; display: flex; gap: 10px; }
+p { margin: 0; }
+.no { flex: none; width: 25px; height: 25px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 600 14.5px/25px var(--sans); text-align: center; letter-spacing: 0; }
+.card { background: var(--card); border: 1.5px solid var(--line); border-radius: 14px 14px 5px 5px; padding: 17px 18px; box-shadow: var(--shadow); }
+.card > p { color: var(--muted); margin-top: 7px; }
+.pole { width: 7px; border-radius: 4px; background: var(--pole); }
+.plank { z-index: 1; height: 11px; border-radius: 3px; background: var(--plank); box-shadow: inset 0 -3.5px 0 var(--plank-edge); }
+.foot { width: 25px; height: 6px; border-radius: 3px; background: var(--pole); }
+.go { z-index: 2; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; box-shadow: 0 0 0 5px var(--ring, #0a1811); }
+[data-theme='light'] .go { --ring: #f2f7f4; }
+.go.warm { background: var(--warm); color: #2a1600; }
+[data-theme='light'] .go.warm { color: #fff; }
+.go svg { width: 19px; height: 19px; }
+.say { color: var(--text); font-size: 15.5px; font-weight: 500; white-space: nowrap; }
+.say small { font-size: inherit; font-weight: 400; color: var(--muted); }
+.mini { background: var(--card-2); border: 1.5px solid var(--line); border-radius: 9px; }
+.tick { display: flex; gap: 9px; align-items: flex-start; font-size: 15px; line-height: 1.32; }
+.tick svg { flex: none; width: 17px; height: 17px; margin-top: 1.5px; color: var(--accent); }
+.warm-t { color: var(--warm-text); }
+.btn { display: inline-block; border-radius: 8px; padding: 6px 12px; font-size: 14.5px; font-weight: 600; border: 1.5px solid var(--line); background: var(--card); white-space: nowrap; }
+.btn.first { background: var(--text); border-color: var(--text); color: var(--card); }
+.mono { font-family: var(--mono); font-size: 14px; letter-spacing: -0.02em; }
+.fig { overflow: visible; }
+path.b { fill: none; stroke: var(--body); stroke-linecap: round; stroke-linejoin: round; }

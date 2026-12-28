@@ -1,0 +1,378 @@
+{
+  "agents": {
+    "paused": 0,
+    "queued": 1,
+    "thinking": 2,
+    "tools": 1,
+    "total": 4
+  },
+  "attention": [
+    {
+      "at": 1797599940000,
+      "detail": "$4.20 of $3.00 target, cap $5.00.",
+      "level": "warn",
+      "links": [
+        {
+          "href": "/providers",
+          "label": "Open"
+        }
+      ],
+      "title": "deepseek spend is past its daily target"
+    }
+  ],
+  "brief": {
+    "since": 1797599880000,
+    "state": "again",
+    "task": "T-009"
+  },
+  "chart": {
+    "bands": [
+      {
+        "from": 0.0,
+        "label": "Build",
+        "to": 1.0
+      }
+    ],
+    "defined": 50,
+    "hours": 1.0,
+    "points": [
+      [
+        0.0,
+        0
+      ],
+      [
+        0.5,
+        21
+      ],
+      [
+        1.0,
+        42
+      ]
+    ]
+  },
+  "clusters": [
+    {
+      "id": "store",
+      "master": 2,
+      "master_label": "Build",
+      "n": 2,
+      "name": "Storefront",
+      "p": 0,
+      "playbook": "build-web",
+      "profile": "direct",
+      "q": 0,
+      "t": 1,
+      "tasks": [
+        "Checkout page"
+      ],
+      "w": 1,
+      "workers": "w-01"
+    }
+  ],
+  "controller": {
+    "cores": 4,
+    "db": "SQLite",
+    "healthy": true,
+    "mem_gb": 8,
+    "signed_in": "owner · token",
+    "version": "0.1.0"
+  },
+  "demo": false,
+  "desk": {
+    "decisions": [
+      {
+        "at": 1797599880000,
+        "details": "M0's checks passed on main.",
+        "from": "desk",
+        "id": 7,
+        "kind": "decision",
+        "matter": "scope",
+        "options": [
+          {
+            "consequence": "Planning starts on M1.",
+            "does": "Tells the overseer: Go on into M1.",
+            "key": "a",
+            "label": "Go on",
+            "recommended": true
+          },
+          {
+            "consequence": "The run winds down.",
+            "does": "Tells the overseer: Stop.",
+            "key": "b",
+            "label": "Stop",
+            "recommended": false,
+            "words": true
+          }
+        ],
+        "shots": [
+          {
+            "agent": "builder-01",
+            "at": 1797599940000,
+            "page": "/pricing",
+            "pictures": [
+              {
+                "file": "ab12.jpg",
+                "label": "/en/pricing at 1440 px, light"
+              }
+            ],
+            "task": "T-7"
+          }
+        ],
+        "title": "Go on into M1?",
+        "waiting": "Planning M1 waits."
+      }
+    ],
+    "machine": 2,
+    "machine_items": [],
+    "statuses": [
+      {
+        "at": 1797599820000,
+        "covered": [
+          {
+            "at": 1797599940000,
+            "detail": "$4.20 of $3.00 target, cap $5.00.",
+            "level": "warn",
+            "links": [
+              {
+                "href": "/providers",
+                "label": "Open"
+              }
+            ],
+            "title": "deepseek spend is past its daily target"
+          }
+        ],
+        "from": "desk",
+        "id": 6,
+        "kind": "status",
+        "line": "$4.20 of the $5.00 cap.",
+        "matter": "spend",
+        "title": "Spend is past today's target"
+      }
+    ]
+  },
+  "elapsed_ms": 3600000,
+  "gate": {
+    "merged": 5,
+    "sent_back": 1,
+    "waiting": 1
+  },
+  "limit": {
+    "detail": "Every bulk stream is in use; 1 agent waits.",
+    "link": "/providers",
+    "title": "Limit right now: concurrency."
+  },
+  "mesh": {
+    "agents": [
+      {
+        "cluster_id": "store",
+        "id": "builder-01",
+        "state": "tool",
+        "task": "T-001",
+        "worker": "w-01"
+      }
+    ],
+    "workers": [
+      "w-01"
+    ]
+  },
+  "outcomes": {
+    "list": [
+      {
+        "asks": false,
+        "at": 1797599400000,
+        "commit": "0123456",
+        "current": true,
+        "detail": "",
+        "faults": 6,
+        "id": "A1",
+        "log": "",
+        "look": false,
+        "result": "green",
+        "says": "A visitor makes an account",
+        "slice": null,
+        "stand_ins": [],
+        "state": "works",
+        "steps": [
+          {
+            "ok": true,
+            "says": "Signing up lands on the dashboard"
+          }
+        ],
+        "tries": 0,
+        "why": "",
+        "writing": null
+      },
+      {
+        "asks": false,
+        "at": 1797599460000,
+        "commit": "0123456",
+        "current": true,
+        "detail": "There is no button to pay.",
+        "faults": 0,
+        "id": "A2",
+        "log": "--- web ---\nGET /cart 200",
+        "look": false,
+        "result": "could_not_act",
+        "says": "A customer pays for a cart",
+        "slice": {
+          "agent": "builder-01",
+          "id": "T-003",
+          "state": "running",
+          "title": "Connect the cart to the bills"
+        },
+        "stand_ins": [
+          "Stripe"
+        ],
+        "state": "stuck",
+        "steps": [
+          {
+            "ok": true,
+            "says": "The cart opens"
+          },
+          {
+            "ok": false,
+            "says": "Paying confirms the order"
+          },
+          {
+            "ok": null,
+            "says": "The order is listed"
+          }
+        ],
+        "tries": 6,
+        "why": "2 approaches did not make step 2 work",
+        "writing": {
+          "agent": null,
+          "id": "T-004",
+          "state": "ready",
+          "title": "Mend the test of A2: A customer pays for a cart"
+        }
+      }
+    ],
+    "looks": 0,
+    "resting": false,
+    "running": {
+      "id": "A2",
+      "since": 1797599970000
+    },
+    "total": 2,
+    "works": 1
+  },
+  "phases": [
+    {
+      "id": "discover",
+      "label": "Discover",
+      "state": "done"
+    },
+    {
+      "id": "build",
+      "label": "Build",
+      "state": "current"
+    },
+    {
+      "id": "harden",
+      "label": "Harden",
+      "state": "next"
+    }
+  ],
+  "planning": {
+    "done": 14,
+    "holds": true,
+    "line": "planning: 14 of 20 documents",
+    "since": 1797599880000,
+    "state": "documents",
+    "task": "T-030",
+    "total": 20
+  },
+  "project": {
+    "chip": "demo · run 2",
+    "name": "demo",
+    "paused": false,
+    "run": 2,
+    "started_at": 1797596400000,
+    "subtitle": "demo · a small shop · run 2"
+  },
+  "recent": [
+    {
+      "at": 1797599970000,
+      "detail": "All checks passed.",
+      "id": 12,
+      "kind": "gate",
+      "level": "info",
+      "link": "tasks",
+      "subject": "T-002",
+      "title": "The merge gate merged T-002"
+    }
+  ],
+  "results": {
+    "findings": "c04e",
+    "progress": "5f3a"
+  },
+  "reviews": [
+    {
+      "at": 1797599700000,
+      "text": "No change; storefront ahead of plan."
+    }
+  ],
+  "seats": {
+    "fault": true,
+    "free": 3,
+    "total": 4,
+    "why": "1 goal is being built, 2 parts wait for the critic",
+    "working": 1
+  },
+  "selected": "store",
+  "services": [
+    {
+      "allowed": 412,
+      "env": "TEST_PROXMOX_URL",
+      "failed": 1,
+      "last_at": 1797599955000,
+      "last_by": "builder-01",
+      "name": "proxmox",
+      "per_day": 2000,
+      "places": 2,
+      "places_taken": 1,
+      "refused": 3,
+      "today": 57
+    }
+  ],
+  "shots": [
+    {
+      "agent": "builder-01",
+      "at": 1797599940000,
+      "page": "/pricing",
+      "pictures": [
+        {
+          "file": "ab12.jpg",
+          "label": "/en/pricing at 1440 px, light"
+        }
+      ],
+      "task": "T-7"
+    }
+  ],
+  "slots": {
+    "bulk_in_use": 2,
+    "bulk_total": 4,
+    "control_in_use": 1,
+    "control_total": 4,
+    "in_use": 3,
+    "providers": 1,
+    "total": 8
+  },
+  "tests": {
+    "defined": 50,
+    "last_hour": 7,
+    "passing": 42
+  },
+  "throughput": {
+    "cache_hit_pct": 72,
+    "tokens_per_min": 120000,
+    "turns_per_min": 30
+  },
+  "workers": {
+    "draining": 0,
+    "enrolled": 1,
+    "online": 1,
+    "slots_free": 2
+  }
+}

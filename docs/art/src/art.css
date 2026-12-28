@@ -1,0 +1,18 @@
+/* Shared look of the README artwork: the panel's colours (panel/app.css) and its two fonts, as the
+   panel's build packs them. Render with `node docs/art/src/render.mjs` (see that file). */
+
+@font-face { font-family: 'Schibsted Grotesk'; font-weight: 400; src: url('../../../panel/dist/fonts/schibsted-grotesk-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Schibsted Grotesk'; font-weight: 500; src: url('../../../panel/dist/fonts/schibsted-grotesk-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Schibsted Grotesk'; font-weight: 600; src: url('../../../panel/dist/fonts/schibsted-grotesk-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Schibsted Grotesk'; font-weight: 700; src: url('../../../panel/dist/fonts/schibsted-grotesk-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 400; src: url('../../../panel/dist/fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 500; src: url('../../../panel/dist/fonts/jetbrains-mono-latin-500-normal.woff2') format('woff2'); }
+
+:root {
+  --sans: 'Schibsted Grotesk', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: transparent; }
+body { font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+.canvas { position: relative; overflow: hidden; border-radius: 22px; }

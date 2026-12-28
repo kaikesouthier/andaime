@@ -1,0 +1,72 @@
+{
+  "bad_turns": {
+    "fixed": 1,
+    "kinds": [
+      {
+        "label": "empty reply",
+        "n": 2
+      }
+    ],
+    "parked": 0,
+    "today": 2
+  },
+  "cluster": "Storefront",
+  "cluster_id": "store",
+  "context_window": 128000,
+  "doing": "cargo test -p demo (0m 12s)",
+  "id": "builder-01",
+  "last_call": {
+    "at": 1797599995000,
+    "command": "cargo test -p demo",
+    "exit_code": 101,
+    "is_error": true,
+    "output": "test result: FAILED. 12 passed; 1 failed",
+    "running": false,
+    "tool": "shell",
+    "worker": "w-01"
+  },
+  "layers": [
+    {
+      "name": "charter",
+      "note": "always",
+      "tokens": 900
+    },
+    {
+      "name": "role",
+      "note": "always",
+      "tokens": 700
+    },
+    {
+      "name": "playbook",
+      "note": "project",
+      "tokens": 300
+    },
+    {
+      "name": "packet",
+      "note": "task",
+      "tokens": 400
+    },
+    {
+      "name": "live",
+      "note": "session",
+      "tokens": 2100
+    }
+  ],
+  "model": "qwen-3.8-max",
+  "network": "direct",
+  "network_detail": "direct: the worker's own connection",
+  "paused_reason": "",
+  "role": "Builder",
+  "state": "tool",
+  "status": {
+    "blockers": "",
+    "confidence": "medium",
+    "done": "cart and pricing",
+    "next": "receipts",
+    "summary": "the checkout page",
+    "tests": "12 passed, 1 failed"
+  },
+  "task": "T-001",
+  "turns": 14,
+  "worker": "w-01"
+}

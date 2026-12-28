@@ -1,0 +1,53 @@
+{
+  "actual_files": [
+    "src/receipts/a.py"
+  ],
+  "base_sha": "1a2b3c4d5e6f",
+  "cluster": "Storefront",
+  "cluster_short": "store",
+  "contract": "A receipt lists items and tax.",
+  "deps": [
+    "T-001"
+  ],
+  "description": "Receipts, well",
+  "done_test": "cargo test -p demo receipts",
+  "exclusive": [
+    "resource:db"
+  ],
+  "files": [
+    "src/receipts/**"
+  ],
+  "helpers": [],
+  "history": [
+    {
+      "at": 1797599640000,
+      "text": "Claimed by builder-01."
+    }
+  ],
+  "id": "T-002",
+  "kind": "build",
+  "lease_mode": "serial",
+  "lease_rev": 1,
+  "owner": "builder-01",
+  "parent": "",
+  "priority": "normal",
+  "reads": [
+    "docs/billing.md"
+  ],
+  "result": {
+    "blockers": "one failing test",
+    "confidence": "high",
+    "done": "the page",
+    "next": "none",
+    "summary": "receipts",
+    "tests": "12 passed, 1 failed"
+  },
+  "state": "gate",
+  "tests": {
+    "failed": 1,
+    "passed": 12
+  },
+  "title": "Receipts",
+  "unblocks": 2,
+  "worktree": "task/T-002 on w-01"
+}

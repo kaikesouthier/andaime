@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What only looks like a problem</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.skip { position: absolute; left: -999px; } .skip:focus { left: 8px; top: 8px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.scroll { overflow-x: auto; } .scroll table { width: 1200px; }
+.one-line { max-width: 200px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.two-lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 260px; }
+.strip { overflow: hidden; } .strip > div { display: flex; width: 3000px; } .strip p { width: 300px; flex: none; }
+.big { font-size: 56px; line-height: .9; margin: 24px 0; }
+.photo { position: relative; } .photo img { display: block; width: 100%; height: 160px; } .photo p { position: absolute; inset: auto 0 0 16px; color: #ddd; }
+.shine { background: linear-gradient(90deg, #1d4ed8, #b91c1c); background-clip: text; -webkit-background-clip: text; color: transparent; font-size: 32px; }
+.night { background: linear-gradient(#0b1020, #1d2b4f); color: #fff; padding: 24px; }
+.whole { position: relative; padding: 24px; border: 1px solid var(--line); } .whole > a::after { content: ""; position: absolute; inset: 0; } .whole button { position: relative; }
+.search { position: relative; max-width: 320px; } .search input { padding-right: 56px; } .search button { position: absolute; right: 4px; top: 4px; padding: 8px; }
+.drawer { position: fixed; inset: 0 0 0 auto; width: 280px; transform: translateX(100%); background: #fff; }
+.closed { height: 0; overflow: hidden; } .ghost { opacity: 0; }
+.grown { position: relative; width: 18px; height: 18px; padding: 0; background: none; color: inherit; } .grown::after { content: ""; position: absolute; inset: -14px; }
+.agree { display: flex; gap: 8px; align-items: center; padding: 8px 0; font-weight: 400; } .agree input { width: 16px; height: 16px; }
+.off { background: #ddd; color: #aaa; }
+.spin { animation: spin 2s linear infinite; width: 24px; height: 24px; border: 3px solid var(--main); border-top-color: transparent; border-radius: 50%; } @keyframes spin { to { transform: rotate(1turn); } }
+.modern { color: oklch(0.35 0.1 260); background: oklch(0.97 0.01 260); } .half { background: rgb(0 0 0 / 60%); color: #fff; padding: 8px; }
+pre { overflow-x: auto; }
+.offer { position: relative; border: 1px solid var(--line); padding: 16px; max-width: 280px; } .offer b { position: absolute; right: -10px; top: -10px; background: #14213d; color: #fff; padding: 2px 8px; white-space: nowrap; }
+.pulled { border: 1px solid var(--line); padding: 0 16px 16px; } .pulled h3 { margin: -14px 0 0; display: inline-block; background: #fff; padding: 0 8px; }
+.wide { overflow-x: auto; margin: 0 calc(50% - 50vw); } .wide table { width: 1500px; border-collapse: collapse; } .wide td { padding: 8px 0; }
+.group { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.slides { overflow: hidden; } .slides > div { display: flex; gap: 12px; } .slides p { flex: none; width: 82%; margin: 0; } .slides.moved > div { transform: translateX(-20%); }
+.ticker { overflow: hidden; white-space: nowrap; } .ticker p { display: inline-block; animation: pass 20s linear infinite; } @keyframes pass { to { transform: translateX(-100%); } }
+.name { display: flex; } .parts { display: flex; } .parts > * { padding: 6px 10px; border: 1px solid var(--line); } .parts > * + * { border-left: 0; }
+.cells { border-collapse: collapse; } .cells td { border: 1px solid var(--line); padding: 6px 8px; } .mark { background: #fff3bf; }
+.tag { display: inline-block; background: #d0ebff; font-size: 13px; } .hyphens { width: 90px; hyphens: auto; } .hash { width: 150px; overflow-wrap: anywhere; }
+.caps { font-size: inherit; font-weight: inherit; text-transform: uppercase; letter-spacing: .05em; } .values dd { margin: 0; }
+.fading { overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 60%, transparent); mask-image: linear-gradient(90deg, #000 60%, transparent); } .fading p { width: 1500px; }
+.mosaic { display: grid; gap: 12px; } .mosaic > article, .mosaic > li { padding: 12px; border: 1px solid #5c677d; min-height: 64px; } .mosaic h2, .mosaic p { margin: 0; } ul.mosaic { list-style: none; padding: 0; }
+@media (min-width: 700px) { .mosaic { grid-template-columns: repeat(3, 1fr); } .mosaic .row { grid-column: 1 / -1; } }
+.middle { text-align: center; } .column { display: flex; flex-direction: column; align-items: center; }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Saltar al contenido</a>
+<header><a href="good">Mareas</a> <span class="sr">Solo para lectores de pantalla</span></header>
+<main id="content">
+<h1>Lo que solo parece un problema</h1>
+<p>VER TODO el catálogo. Un enlace <a href="good">dentro de una frase</a> no necesita ser grande. E = mc<sup>2</sup></p>
+<h2 class="big">Dos líneas muy juntas de letras grandes que no se tocan</h2>
+<div class="scroll" tabindex="0"><table><tr><td>Una tabla ancha se desplaza dentro de su caja</td></tr></table></div>
+<p class="one-line">Un título que termina en puntos suspensivos a propósito</p>
+<p class="two-lines">Un resumen que se corta a las dos líneas porque así lo quiere quien hizo la página, con puntos al final.</p>
+<div class="strip"><div><p>Uno</p><p>Dos</p><p>Tres</p><p>Cuatro</p><p>Cinco</p><p>Seis</p></div></div>
+<div class="slides"><div><p>La primera de tres opiniones, que se lee entera porque cabe en la pantalla.</p><p>La segunda asoma por el borde para que se vea que hay más que leer.</p><p>La tercera aún no se ve.</p></div></div>
+<div class="slides moved"><div><p>La primera ya casi ha salido por la izquierda, pues alguien pasó a la siguiente.</p><p>La segunda se lee ahora, y sigue un poco más allá del borde de la caja.</p></div></div>
+<div class="ticker"><p>Marea alta a las 6:12 en Santander, a las 6:40 en Bilbao, a las 7:05 en San Sebastián, a las 7:20 en Hendaya y a las 7:55 en Bayona; marea baja seis horas después en todos los puertos de la costa.</p></div>
+<div class="fading"><p>Una línea que se desvanece a propósito hacia la derecha, donde una caja más ancha que la pantalla sigue con palabras que nadie tiene que leer para entender lo demás de la página.</p></div>
+<div class="photo"><img src="icon.svg" alt="Un puerto"><p>Texto sobre una foto</p></div>
+<p class="shine">Letras de colores</p>
+<p><button type="button" aria-busy="true"><span class="spinner spin" style="display: inline-block"></span> Guardando</button></p>
+<div class="night"><p>Blanco sobre un degradado oscuro</p></div>
+<div class="whole"><a href="good">La tarjeta entera es un enlace</a><p>Y dentro hay un botón.</p><button type="button">Guardar</button></div>
+<div class="search"><label for="q">Buscar</label><div style="position:relative"><input id="q" type="search"><button type="button" aria-label="Buscar"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor"/></svg></button></div></div>
+<div class="offer"><b>Más vendido</b>Una etiqueta que asoma por la esquina a propósito.</div>
+<div class="pulled"><h3>Un título sobre el borde</h3><p>Así se ve en los formularios de siempre.</p></div>
+<div class="wide" tabindex="0"><table><tr><td>Una tabla que llega de lado a lado y se desplaza</td></tr></table></div>
+<fieldset class="group"><legend>Un grupo con estilo propio</legend><label class="agree"><input type="radio" name="g"> Uno</label></fieldset>
+<svg width="280" height="120" viewBox="0 0 280 120" role="img" aria-label="Mareas por hora"><rect x="1" y="1" width="278" height="118" fill="none" stroke="#5c677d"/><rect x="10" y="20" width="60" height="20" fill="#d0ebff"/><text x="14" y="35" font-size="12" fill="#14213d">Una barra corta con su nombre</text><text x="12" y="100" font-size="12" fill="#14213d">Cabe en su marco</text><text x="270" y="60" font-size="12" text-anchor="end" fill="#14213d">6:12</text><text transform="translate(262 110) rotate(-45)" font-size="12" fill="#14213d">lunes</text></svg>
+<p><a class="name" href="good"><span>Marea</span><span>Libro</span></a></p>
+<div class="parts"><button type="button">Día</button><button type="button">Semana</button></div>
+<p class="name"><span>730</span><span>h</span></p>
+<table class="cells"><tr><td>Santander</td><td>Bilbao</td></tr><tr><td>6:12</td><td>6:40</td></tr></table>
+<p>Una frase con <span class="mark">palabras marcadas</span> y <span class="tag">una etiqueta</span>, que da más de una línea en un teléfono y aun así tiene todas sus líneas a la misma distancia.</p>
+<p class="hyphens" lang="es">Internacionalización</p><p class="hash">9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822c</p>
+<h3 class="caps">Datos del puerto</h3><dl class="values"><dt>Puerto</dt><dd>San-Vicente-de-la-Barquera</dd></dl>
+<div class="drawer"><a href="good">Cerrado, fuera de la pantalla</a></div>
+<div class="closed"><p>Una respuesta plegada</p></div>
+<div class="ghost">Un aviso que aún no se ve</div>
+<p><button class="grown" type="button" aria-label="Ayuda">?</button></p>
+<label class="agree"><input type="checkbox"> Acepto</label>
+<button class="off" type="button" disabled>No disponible</button>
+<div class="spin" role="img" aria-label="Cargando"></div>
+<p class="modern">Un color escrito en oklch</p><p class="half">Blanco sobre negro translúcido</p>
+<pre><code>const x = undefined; // TODO: {{ name }}</code></pre>
+<section class="mosaic"><h2>Un título en su propia casilla</h2><article><p>Faro</p></article><article><p>Muelle</p></article><article><p>Lonja</p></article><article><p>Dique</p></article><article><p>Boya</p></article></section>
+<section class="mosaic"><h2 class="row">Un título encima de todas</h2><article><p>Norte</p></article><article><p>Sur</p></article><article><p>Este</p></article></section>
+<ul class="mosaic middle"><li><p>Corto</p></li><li><p>Un texto centrado a propósito que da más de una línea en cada una de las tres tarjetas de esta fila</p></li><li><p>Otro</p></li></ul>
+<ul class="mosaic"><li class="column"><p>Barca</p></li><li class="column"><p>Velero</p></li><li class="column"><p>Remolcador</p></li></ul>
+<div><template shadowrootmode="open"><style>a { display: inline-block; padding: 12px; color: #1d4ed8; }</style><a href="good">Faros</a> <a href="crowded">Muelles</a></template></div>
+<p><a href="#">Volver arriba, al top</a></p>
+</main>
+</body>
+</html>

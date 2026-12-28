@@ -1,0 +1,149 @@
+{
+  "accounts": [
+    {
+      "burst": 2,
+      "history": [
+        {
+          "at": 1797600000000,
+          "rate_limited": 0,
+          "rps": 4.0,
+          "used_rps": 3.2
+        }
+      ],
+      "id": "deepseek",
+      "limiter": {
+        "bound": "concurrency",
+        "in_use": 2,
+        "in_use_control": 1,
+        "last_cut": {
+          "from_rps": 8.0,
+          "secs_ago": 30.0,
+          "to_rps": 4.0
+        },
+        "max_concurrency": 4,
+        "max_rps": 8.0,
+        "max_tpm": 500000,
+        "paused_ms": 0,
+        "provider": "deepseek",
+        "queued_bulk": 1,
+        "queued_control": 0,
+        "rate_limited": 2,
+        "requests": 120,
+        "reserve_for_control": 1,
+        "rps": 4.0,
+        "tokens_used": 90000,
+        "tpm_available": 50000.0
+      },
+      "pool": {
+        "in_use": 1,
+        "longest_wait_ms": 1500,
+        "total": 4,
+        "waiting": {
+          "control": 0,
+          "improve": 1,
+          "normal": 0,
+          "path": 1
+        }
+      },
+      "providers": [
+        "deepseek"
+      ]
+    }
+  ],
+  "bad_turns": {
+    "fixed": 1,
+    "kinds": [
+      {
+        "label": "empty reply",
+        "n": 2
+      }
+    ],
+    "parked": 0,
+    "today": 2
+  },
+  "breaker": {
+    "min_turns": 10,
+    "probe_every_secs": 60,
+    "threshold": 0.5,
+    "window_secs": 300
+  },
+  "ladder": {
+    "filter_streak": 3,
+    "max_retries": 5
+  },
+  "oversight": {
+    "lenses": [
+      "progress",
+      "quality"
+    ],
+    "review_every_mins": 60,
+    "rules": {
+      "repeats": 3,
+      "stall_mins": 25
+    },
+    "today": {
+      "flags": 4,
+      "pauses": 1
+    },
+    "votes_to_pause": 2
+  },
+  "providers": [
+    {
+      "account": "deepseek",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "breaker": {
+        "bad": 3,
+        "open": false,
+        "provider": "deepseek",
+        "turns": 100
+      },
+      "context_window": 128000,
+      "fast_model": null,
+      "host": "api.deepseek.com",
+      "id": "deepseek",
+      "lane": "bulk",
+      "max_tokens": 4096,
+      "model": "deepseek-chat",
+      "ready": true
+    }
+  ],
+  "roles": [
+    {
+      "fallback": null,
+      "main": {
+        "model": "deepseek-chat",
+        "provider": "deepseek"
+      },
+      "rescue": null,
+      "role": "overseer",
+      "state": "ok"
+    },
+    {
+      "fallback": null,
+      "main": {
+        "model": "deepseek-chat",
+        "provider": "deepseek"
+      },
+      "rescue": {
+        "model": "deepseek-reasoner",
+        "provider": "deepseek"
+      },
+      "role": "worker",
+      "state": "moved"
+    }
+  ],
+  "spend": [
+    {
+      "balance": 20.0,
+      "balance_checked_at": 1797599990000,
+      "balance_floor": 15.0,
+      "balance_shared": true,
+      "cap": 5.0,
+      "day": "2026-12-20",
+      "dollars": 4.2,
+      "provider": "deepseek",
+      "state": "warn",
+      "target": 3.0
+    }
+  ]
+}

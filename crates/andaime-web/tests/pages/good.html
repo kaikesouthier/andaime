@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tide tables you can read</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+</head>
+<body>
+<header>
+  <a href="good" aria-label="Tidebook, home"><img src="icon.svg" alt="" width="32" height="32"></a>
+  <nav aria-label="Main"><ul><li><a href="good">Tables</a></li><li><a href="traps">Harbours</a></li></ul></nav>
+</header>
+<main>
+  <h1>Tide tables you can read</h1>
+  <p class="lead">High and low water for every harbour on the coast, on one page, in the time zone you are standing in. Nothing to install and nothing to pay.</p>
+  <p><a class="button" href="#harbours">Find your harbour</a></p>
+  <section class="cards" id="harbours">
+    <article class="card"><h2>Port Isaac</h2><p>High water at 14:20, low water at 20:35.</p></article>
+    <article class="card"><h2>St Ives</h2><p>High water at 14:05, low water at 20:18.</p></article>
+    <article class="card"><h2>Newlyn</h2><p>High water at 13:51, low water at 20:02.</p></article>
+  </section>
+  <form action="good" method="get">
+    <div><label for="mail">Your e-mail</label><input id="mail" name="mail" type="email" autocomplete="email"></div>
+    <button type="submit">Send me the tables</button>
+    <p id="said" role="status"></p>
+  </form>
+</main>
+<footer>Made for people who go out in small boats.</footer>
+<script>
+document.querySelector("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  document.getElementById("said").textContent = "Sent to " + document.getElementById("mail").value;
+});
+</script>
+</body>
+</html>

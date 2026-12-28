@@ -1,0 +1,833 @@
+{
+  "workers": {
+    "enrolled": [
+      {
+        "id": "w-01",
+        "name": "metal-01",
+        "cert_fingerprint": "sha256:9f2c41ad9f2c41ad9f2c41ad9f2c41ad9f2c41ad9f2c41ad9f2c41ad9f2c41ad",
+        "token_id": "01jfa0b1metal01",
+        "enrolled_at": 1796556120000,
+        "last_seen_at": 1797603718000,
+        "state": "online",
+        "address": "10.40.0.11:51200",
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "metal-01.lan",
+          "cpus": 24,
+          "memory_mb": 65536,
+          "disk_free_mb": 839680,
+          "isolation": "host",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "browser"
+          ],
+          "slots": 22,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "68313bb",
+            "build": 1797580800,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 20,
+          "load_avg_1m": 17.1,
+          "memory_used_mb": 38912
+        },
+        "revoked": false,
+        "draining": false
+      },
+      {
+        "id": "w-02",
+        "name": "pve-02",
+        "cert_fingerprint": "sha256:3b7e0c123b7e0c123b7e0c123b7e0c123b7e0c123b7e0c123b7e0c123b7e0c12",
+        "token_id": "01jfz8k2proxmox",
+        "enrolled_at": 1796815320000,
+        "last_seen_at": 1797603717700,
+        "state": "online",
+        "address": "10.40.0.12:51207",
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "pve-02.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 62464,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "browser",
+            "eu-residential"
+          ],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 6,
+          "load_avg_1m": 5.1,
+          "memory_used_mb": 11264
+        },
+        "revoked": false,
+        "draining": false
+      },
+      {
+        "id": "w-03",
+        "name": "pve-03",
+        "cert_fingerprint": "sha256:c0d4a9e7c0d4a9e7c0d4a9e7c0d4a9e7c0d4a9e7c0d4a9e7c0d4a9e7c0d4a9e7",
+        "token_id": "01jfz8k2proxmox",
+        "enrolled_at": 1796815320000,
+        "last_seen_at": 1797603717400,
+        "state": "online",
+        "address": "10.40.0.13:51214",
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "pve-03.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 59392,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "browser"
+          ],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 4,
+          "load_avg_1m": 3.2,
+          "memory_used_mb": 9216
+        },
+        "revoked": false,
+        "draining": false
+      },
+      {
+        "id": "w-04",
+        "name": "pve-04",
+        "cert_fingerprint": "sha256:5a1f8b335a1f8b335a1f8b335a1f8b335a1f8b335a1f8b335a1f8b335a1f8b33",
+        "token_id": "01jfz8k2proxmox",
+        "enrolled_at": 1796815320000,
+        "last_seen_at": 1797603717100,
+        "state": "draining",
+        "address": "10.40.0.14:51221",
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "pve-04.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 67584,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 3,
+          "load_avg_1m": 1.8,
+          "memory_used_mb": 6144
+        },
+        "revoked": false,
+        "draining": true
+      },
+      {
+        "id": "w-05",
+        "name": "compose-05",
+        "cert_fingerprint": "sha256:e6b2d904e6b2d904e6b2d904e6b2d904e6b2d904e6b2d904e6b2d904e6b2d904",
+        "token_id": "01jfx3m9compose",
+        "enrolled_at": 1797074520000,
+        "last_seen_at": 1797603716800,
+        "state": "online",
+        "address": "10.40.0.15:51228",
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "compose-05.lan",
+          "cpus": 4,
+          "memory_mb": 8192,
+          "disk_free_mb": 31744,
+          "isolation": "container",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "builders-allowlist"
+          ],
+          "slots": 3,
+          "sandbox": {
+            "ready": false,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "",
+            "problem": "Docker is not reachable from inside this container: agents share the worker's sandbox"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": false
+          }
+        },
+        "load": {
+          "running": 3,
+          "load_avg_1m": 3.3,
+          "memory_used_mb": 6554
+        },
+        "revoked": false,
+        "draining": false
+      },
+      {
+        "id": "w-06",
+        "name": "sysbox-06",
+        "cert_fingerprint": "sha256:71c9f5aa71c9f5aa71c9f5aa71c9f5aa71c9f5aa71c9f5aa71c9f5aa71c9f5aa",
+        "token_id": "01jfx3m9compose",
+        "enrolled_at": 1797074520000,
+        "last_seen_at": 1797603716500,
+        "state": "online",
+        "address": "10.40.0.16:51235",
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "sysbox-06.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 75776,
+          "isolation": "container",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 5,
+          "load_avg_1m": 4.6,
+          "memory_used_mb": 10240
+        },
+        "revoked": false,
+        "draining": false
+      },
+      {
+        "id": "w-07",
+        "name": "pve-07",
+        "cert_fingerprint": "sha256:2d8e6b102d8e6b102d8e6b102d8e6b102d8e6b102d8e6b102d8e6b102d8e6b10",
+        "token_id": "01jfz8k2proxmox",
+        "enrolled_at": 1797247320000,
+        "last_seen_at": 1797603716200,
+        "state": "online",
+        "address": "10.40.0.17:51242",
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "pve-07.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 53248,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "browser",
+            "wg-staging"
+          ],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 5,
+          "load_avg_1m": 4.9,
+          "memory_used_mb": 10240
+        },
+        "revoked": false,
+        "draining": false
+      },
+      {
+        "id": "w-08",
+        "name": "virt-08",
+        "cert_fingerprint": "sha256:b4a07c5eb4a07c5eb4a07c5eb4a07c5eb4a07c5eb4a07c5eb4a07c5eb4a07c5e",
+        "token_id": "01jfz8k2proxmox",
+        "enrolled_at": 1797420120000,
+        "last_seen_at": 1797603715900,
+        "state": "online",
+        "address": "10.40.0.18:51249",
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "virt-08.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 50176,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "offline-only"
+          ],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 4,
+          "load_avg_1m": 4.4,
+          "memory_used_mb": 9216
+        },
+        "revoked": false,
+        "draining": false
+      }
+    ],
+    "live": [
+      {
+        "id": "w-01",
+        "name": "metal-01",
+        "address": "10.40.0.11:51200",
+        "connected_secs": 50940,
+        "last_heartbeat_secs": 2,
+        "draining": false,
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "metal-01.lan",
+          "cpus": 24,
+          "memory_mb": 65536,
+          "disk_free_mb": 839680,
+          "isolation": "host",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "browser"
+          ],
+          "slots": 22,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "68313bb",
+            "build": 1797580800,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 20,
+          "load_avg_1m": 17.1,
+          "memory_used_mb": 38912
+        }
+      },
+      {
+        "id": "w-02",
+        "name": "pve-02",
+        "address": "10.40.0.12:51207",
+        "connected_secs": 50903,
+        "last_heartbeat_secs": 3,
+        "draining": false,
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "pve-02.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 62464,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "browser",
+            "eu-residential"
+          ],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 6,
+          "load_avg_1m": 5.1,
+          "memory_used_mb": 11264
+        }
+      },
+      {
+        "id": "w-03",
+        "name": "pve-03",
+        "address": "10.40.0.13:51214",
+        "connected_secs": 50866,
+        "last_heartbeat_secs": 4,
+        "draining": false,
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "pve-03.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 59392,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "browser"
+          ],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 4,
+          "load_avg_1m": 3.2,
+          "memory_used_mb": 9216
+        }
+      },
+      {
+        "id": "w-04",
+        "name": "pve-04",
+        "address": "10.40.0.14:51221",
+        "connected_secs": 50829,
+        "last_heartbeat_secs": 2,
+        "draining": true,
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "pve-04.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 67584,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 3,
+          "load_avg_1m": 1.8,
+          "memory_used_mb": 6144
+        }
+      },
+      {
+        "id": "w-05",
+        "name": "compose-05",
+        "address": "10.40.0.15:51228",
+        "connected_secs": 50792,
+        "last_heartbeat_secs": 3,
+        "draining": false,
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "compose-05.lan",
+          "cpus": 4,
+          "memory_mb": 8192,
+          "disk_free_mb": 31744,
+          "isolation": "container",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "builders-allowlist"
+          ],
+          "slots": 3,
+          "sandbox": {
+            "ready": false,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "",
+            "problem": "Docker is not reachable from inside this container: agents share the worker's sandbox"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": false
+          }
+        },
+        "load": {
+          "running": 3,
+          "load_avg_1m": 3.3,
+          "memory_used_mb": 6554
+        }
+      },
+      {
+        "id": "w-06",
+        "name": "sysbox-06",
+        "address": "10.40.0.16:51235",
+        "connected_secs": 50755,
+        "last_heartbeat_secs": 4,
+        "draining": false,
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "sysbox-06.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 75776,
+          "isolation": "container",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 5,
+          "load_avg_1m": 4.6,
+          "memory_used_mb": 10240
+        }
+      },
+      {
+        "id": "w-07",
+        "name": "pve-07",
+        "address": "10.40.0.17:51242",
+        "connected_secs": 50718,
+        "last_heartbeat_secs": 2,
+        "draining": false,
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "pve-07.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 53248,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "browser",
+            "wg-staging"
+          ],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 5,
+          "load_avg_1m": 4.9,
+          "memory_used_mb": 10240
+        }
+      },
+      {
+        "id": "w-08",
+        "name": "virt-08",
+        "address": "10.40.0.18:51249",
+        "connected_secs": 50681,
+        "last_heartbeat_secs": 3,
+        "draining": false,
+        "capabilities": {
+          "os": "linux",
+          "arch": "x86_64",
+          "hostname": "virt-08.lan",
+          "cpus": 8,
+          "memory_mb": 16384,
+          "disk_free_mb": 50176,
+          "isolation": "vm",
+          "tools": [
+            "shell",
+            "read",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "repo"
+          ],
+          "labels": [
+            "offline-only"
+          ],
+          "slots": 7,
+          "sandbox": {
+            "ready": true,
+            "image": "andaime-sandbox:0.1.0",
+            "docker": "27.3.1"
+          },
+          "build": {
+            "version": "0.1.0",
+            "commit": "7ca4855",
+            "build": 1796990400,
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true
+          }
+        },
+        "load": {
+          "running": 4,
+          "load_avg_1m": 4.4,
+          "memory_used_mb": 9216
+        }
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "id": "01jfz8k2proxmox",
+      "label": "proxmox-autoscale",
+      "created_at": 1797517320000,
+      "expires_at": 1800109320000,
+      "max_uses": 20,
+      "uses": 7,
+      "revoked": false
+    },
+    {
+      "id": "01jfx3m9compose",
+      "label": "compose-lab",
+      "created_at": 1796912520000,
+      "expires_at": 1798122120000,
+      "max_uses": 5,
+      "uses": 2,
+      "revoked": false
+    },
+    {
+      "id": "01jfa0b1metal01",
+      "label": "w-01 bare metal",
+      "created_at": 1796566920000,
+      "expires_at": 1797776520000,
+      "max_uses": 1,
+      "uses": 1,
+      "revoked": false
+    }
+  ],
+  "updates": {
+    "key": true,
+    "releases": [
+      {
+        "version": "0.1.0",
+        "commit": "68313bb",
+        "build": 1797580800,
+        "target": "x86_64-unknown-linux-gnu",
+        "sha256": "4f1d7a904f1d7a904f1d7a904f1d7a904f1d7a904f1d7a904f1d7a904f1d7a90",
+        "size": 98304000
+      }
+    ],
+    "rollout": null
+  }
+}

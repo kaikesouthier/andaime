@@ -1,0 +1,1127 @@
+{
+  "page": {
+    "counts": {
+      "all": 160,
+      "thinking": 58,
+      "tool": 64,
+      "queued": 33,
+      "paused": 5,
+      "idle": 0
+    },
+    "streams": {
+      "in_use": 55,
+      "total": 58
+    },
+    "workers": 8,
+    "agents": [
+      {
+        "id": "overseer",
+        "role": "Overseer",
+        "cluster": "Center",
+        "cluster_id": "center",
+        "state": "thinking",
+        "doing": "Review at 14:30: Billing is behind plan",
+        "worker": "control",
+        "network": "direct",
+        "turns": 61,
+        "task": null
+      },
+      {
+        "id": "master-build",
+        "role": "Build master",
+        "cluster": "Center",
+        "cluster_id": "center",
+        "state": "queued",
+        "doing": "Waiting for 3 reports before re-planning",
+        "worker": "control",
+        "network": "direct",
+        "turns": 140,
+        "task": null
+      },
+      {
+        "id": "builder-02",
+        "role": "Builder",
+        "cluster": "Storefront",
+        "cluster_id": "store",
+        "state": "thinking",
+        "doing": "Plan picker: states for annual billing",
+        "worker": "w-01",
+        "network": "builders-allowlist",
+        "turns": 233,
+        "task": "T-171"
+      },
+      {
+        "id": "builder-17",
+        "role": "Builder",
+        "cluster": "Storefront",
+        "cluster_id": "store",
+        "state": "paused",
+        "doing": "e2e/checkout.spec.ts keeps failing",
+        "worker": "w-02",
+        "network": "builders-allowlist",
+        "turns": 412,
+        "task": "T-188"
+      },
+      {
+        "id": "builder-23",
+        "role": "Builder",
+        "cluster": "Control panel",
+        "cluster_id": "panel",
+        "state": "tool",
+        "doing": "cargo test -p panel-api (2m 10s)",
+        "worker": "w-06",
+        "network": "builders-allowlist",
+        "turns": 190,
+        "task": "T-203"
+      },
+      {
+        "id": "builder-31",
+        "role": "Builder",
+        "cluster": "Provisioning",
+        "cluster_id": "prov",
+        "state": "tool",
+        "doing": "browser: staging VPS create form",
+        "worker": "w-07",
+        "network": "wg-staging",
+        "turns": 145,
+        "task": "T-219"
+      },
+      {
+        "id": "builder-40",
+        "role": "Builder",
+        "cluster": "Billing",
+        "cluster_id": "bill",
+        "state": "queued",
+        "doing": "Proration tests, waiting for a request token",
+        "worker": "w-05",
+        "network": "builders-allowlist",
+        "turns": 97,
+        "task": "T-224"
+      },
+      {
+        "id": "research-04",
+        "role": "Researcher",
+        "cluster": "Research",
+        "cluster_id": "research",
+        "state": "tool",
+        "doing": "webfetch: VPS plan pages, 7 of 12",
+        "worker": "w-03",
+        "network": "research-pool",
+        "turns": 88,
+        "task": "T-102"
+      },
+      {
+        "id": "research-12",
+        "role": "Researcher",
+        "cluster": "Research",
+        "cluster_id": "research",
+        "state": "paused",
+        "doing": "Waiting for eu-residential to recover",
+        "worker": "w-04",
+        "network": "eu-residential",
+        "turns": 51,
+        "task": "T-109"
+      },
+      {
+        "id": "auditor-03",
+        "role": "Auditor",
+        "cluster": "Audit",
+        "cluster_id": "audit",
+        "state": "thinking",
+        "doing": "Security lens: session cookies",
+        "worker": "w-08",
+        "network": "offline",
+        "turns": 120,
+        "task": "T-240"
+      },
+      {
+        "id": "auditor-07",
+        "role": "Auditor",
+        "cluster": "Audit",
+        "cluster_id": "audit",
+        "state": "tool",
+        "doing": "Contract tests for billing v3",
+        "worker": "w-08",
+        "network": "offline",
+        "turns": 74,
+        "task": "T-241"
+      },
+      {
+        "id": "ops-02",
+        "role": "Ops",
+        "cluster": "Ops",
+        "cluster_id": "ops",
+        "state": "tool",
+        "doing": "Deploying the staging stack",
+        "worker": "w-07",
+        "network": "wg-staging",
+        "turns": 66,
+        "task": "T-260"
+      },
+      {
+        "id": "improver-01",
+        "role": "Improver",
+        "cluster": "Improve",
+        "cluster_id": "improve",
+        "state": "thinking",
+        "doing": "Compare playbook v15 runs with v14",
+        "worker": "w-04",
+        "network": "research-pool",
+        "turns": 39,
+        "task": "T-301"
+      },
+      {
+        "id": "qa-browser-05",
+        "role": "Browser QA",
+        "cluster": "Storefront",
+        "cluster_id": "store",
+        "state": "paused",
+        "doing": "Checkout as a visitor from Germany",
+        "worker": "w-02",
+        "network": "eu-residential",
+        "turns": 28,
+        "task": "T-190"
+      }
+    ]
+  },
+  "details": {
+    "overseer": {
+      "id": "overseer",
+      "role": "Overseer",
+      "cluster": "Center",
+      "cluster_id": "center",
+      "state": "thinking",
+      "doing": "Review at 14:30: Billing is behind plan",
+      "worker": "control",
+      "network": "direct",
+      "turns": 61,
+      "task": null,
+      "model": "deepseek-v4",
+      "paused_reason": "",
+      "status": {
+        "summary": "Keep the run on plan",
+        "done": "Review at 14:15 posted",
+        "next": "Check Billing velocity at 14:30",
+        "blockers": "None",
+        "confidence": "high",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Overseer",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook control v4",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet",
+          "note": "no task: reports and notes",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 8440
+        }
+      ],
+      "context_window": 32768,
+      "last_call": null,
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "master-build": {
+      "id": "master-build",
+      "role": "Build master",
+      "cluster": "Center",
+      "cluster_id": "center",
+      "state": "queued",
+      "doing": "Waiting for 3 reports before re-planning",
+      "worker": "control",
+      "network": "direct",
+      "turns": 140,
+      "task": null,
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Split Build work into tasks with contracts",
+        "done": "41 tasks handed out today",
+        "next": "Re-plan Billing after the 3 reports",
+        "blockers": "None",
+        "confidence": "high",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Build master",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook control v4",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet",
+          "note": "no task: reports and notes",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 11600
+        }
+      ],
+      "context_window": 32768,
+      "last_call": null,
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "builder-02": {
+      "id": "builder-02",
+      "role": "Builder",
+      "cluster": "Storefront",
+      "cluster_id": "store",
+      "state": "thinking",
+      "doing": "Plan picker: states for annual billing",
+      "worker": "w-01",
+      "network": "builders-allowlist",
+      "turns": 233,
+      "task": "T-171",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Plan picker with monthly and annual prices",
+        "done": "Component and 9 unit tests",
+        "next": "Wire annual prices to billing contract v3",
+        "blockers": "None",
+        "confidence": "high",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Builder",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook build-web v14",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-171",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 15320
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "shell",
+        "command": "pnpm vitest run web/plan-picker.test.ts",
+        "output": "9 passed (1.8 s)",
+        "exit_code": 0,
+        "is_error": false,
+        "running": false,
+        "worker": "w-01",
+        "at": 1797603660000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "builder-17": {
+      "id": "builder-17",
+      "role": "Builder",
+      "cluster": "Storefront",
+      "cluster_id": "store",
+      "state": "paused",
+      "doing": "e2e/checkout.spec.ts keeps failing",
+      "worker": "w-02",
+      "network": "builders-allowlist",
+      "turns": 412,
+      "task": "T-188",
+      "model": "qwen-3.8-max",
+      "paused_reason": "Paused by the watchdogs, 3 of 3 votes, at 14:09: same failing test for 25 minutes and 14 edits that undo each other. Escalated to the overseer.",
+      "status": {
+        "summary": "Checkout page passes e2e/checkout.spec.ts",
+        "done": "Form, validation, 11 of 12 steps green",
+        "next": "Find why the order total differs by tax",
+        "blockers": "Tax rules unclear in billing contract v3",
+        "confidence": "low",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Builder",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook build-web v14",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-188",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 22480
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "shell",
+        "command": "pnpm playwright test e2e/checkout.spec.ts",
+        "output": "11 passed, 1 failed (41.2 s)\n✗ order total includes VAT\n  expected 23.99, received 19.99",
+        "exit_code": 1,
+        "is_error": true,
+        "running": false,
+        "worker": "w-02",
+        "at": 1797602880000
+      },
+      "network_detail": "212 requests in the last hour, 2 blocked (api.stripe.com is not on the allowlist)",
+      "bad_turns": {
+        "today": 4,
+        "kinds": [
+          {
+            "label": "blocked by the content filter",
+            "n": 2
+          },
+          {
+            "label": "dropped stream",
+            "n": 1
+          },
+          {
+            "label": "asked instead of acting",
+            "n": 1
+          }
+        ],
+        "fixed": 4,
+        "parked": 0
+      }
+    },
+    "builder-23": {
+      "id": "builder-23",
+      "role": "Builder",
+      "cluster": "Control panel",
+      "cluster_id": "panel",
+      "state": "tool",
+      "doing": "cargo test -p panel-api (2m 10s)",
+      "worker": "w-06",
+      "network": "builders-allowlist",
+      "turns": 190,
+      "task": "T-203",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "DNS zone editor API",
+        "done": "Records CRUD, validation",
+        "next": "Run the API tests, then the UI",
+        "blockers": "None",
+        "confidence": "medium",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Builder",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook build-web v14",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-203",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 13600
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "shell",
+        "command": "cargo test -p panel-api",
+        "output": "running 84 tests … 2m 10s so far",
+        "exit_code": null,
+        "is_error": false,
+        "running": true,
+        "worker": "w-06",
+        "at": 1797603600000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "builder-31": {
+      "id": "builder-31",
+      "role": "Builder",
+      "cluster": "Provisioning",
+      "cluster_id": "prov",
+      "state": "tool",
+      "doing": "browser: staging VPS create form",
+      "worker": "w-07",
+      "network": "wg-staging",
+      "turns": 145,
+      "task": "T-219",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Create a VPS from a template on staging",
+        "done": "API call works from the shell",
+        "next": "Check the form end to end in the browser",
+        "blockers": "None",
+        "confidence": "medium",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Builder",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook build-ops v6",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-219",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 11800
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "browser",
+        "command": "open https://staging.hostforge.test/vps/new",
+        "output": "form loaded: 6 fields, submitting the template choice",
+        "exit_code": null,
+        "is_error": false,
+        "running": true,
+        "worker": "w-07",
+        "at": 1797603720000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "builder-40": {
+      "id": "builder-40",
+      "role": "Builder",
+      "cluster": "Billing",
+      "cluster_id": "bill",
+      "state": "queued",
+      "doing": "Proration tests, waiting for a request token",
+      "worker": "w-05",
+      "network": "builders-allowlist",
+      "turns": 97,
+      "task": "T-224",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Proration on plan change",
+        "done": "Formula and 6 tests",
+        "next": "Edge case: downgrade mid-cycle",
+        "blockers": "None",
+        "confidence": "high",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Builder",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook build-web v14",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-224",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 9880
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "shell",
+        "command": "pnpm vitest run billing/proration.spec.ts",
+        "output": "6 passed (0.9 s)",
+        "exit_code": 0,
+        "is_error": false,
+        "running": false,
+        "worker": "w-05",
+        "at": 1797603540000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "research-04": {
+      "id": "research-04",
+      "role": "Researcher",
+      "cluster": "Research",
+      "cluster_id": "research",
+      "state": "tool",
+      "doing": "webfetch: VPS plan pages, 7 of 12",
+      "worker": "w-03",
+      "network": "research-pool",
+      "turns": 88,
+      "task": "T-102",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Table of VPS plans across 12 hosts",
+        "done": "7 hosts read, sources saved",
+        "next": "Read the last 5, then summarize",
+        "blockers": "None",
+        "confidence": "high",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Researcher",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook research v9",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-102",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 9520
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "webfetch",
+        "command": "https://… (via research-pool, exit 185.x.x.21, NL)",
+        "output": "200 · 48 KB → 6 KB of Markdown",
+        "exit_code": null,
+        "is_error": false,
+        "running": true,
+        "worker": "w-03",
+        "at": 1797603720000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 1,
+        "kinds": [
+          {
+            "label": "dropped stream",
+            "n": 1
+          }
+        ],
+        "fixed": 1,
+        "parked": 0
+      }
+    },
+    "research-12": {
+      "id": "research-12",
+      "role": "Researcher",
+      "cluster": "Research",
+      "cluster_id": "research",
+      "state": "paused",
+      "doing": "Waiting for eu-residential to recover",
+      "worker": "w-04",
+      "network": "eu-residential",
+      "turns": 51,
+      "task": "T-109",
+      "model": "qwen-3.8-max",
+      "paused_reason": "Paused because its network profile failed closed. It resumes by itself when the profile is healthy again.",
+      "status": {
+        "summary": "EU pricing as seen from Germany",
+        "done": "Two sites read",
+        "next": "Resume when the profile is healthy",
+        "blockers": "Profile failed its health check",
+        "confidence": "medium",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Researcher",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook research v9",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-109",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 8040
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "webfetch",
+        "command": "https://… (via eu-residential)",
+        "output": "proxy timed out after 30 s",
+        "exit_code": null,
+        "is_error": true,
+        "running": false,
+        "worker": "w-04",
+        "at": 1797602280000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "auditor-03": {
+      "id": "auditor-03",
+      "role": "Auditor",
+      "cluster": "Audit",
+      "cluster_id": "audit",
+      "state": "thinking",
+      "doing": "Security lens: session cookies",
+      "worker": "w-08",
+      "network": "offline",
+      "turns": 120,
+      "task": "T-240",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Auth flows have no known weakness",
+        "done": "Login, reset, MFA reviewed",
+        "next": "Session cookie flags and rotation",
+        "blockers": "None",
+        "confidence": "high",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Auditor",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook audit v11",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-240",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 10800
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "read",
+        "command": "src/auth/session.ts",
+        "output": "lines 1–180 of 212",
+        "exit_code": null,
+        "is_error": false,
+        "running": false,
+        "worker": "w-08",
+        "at": 1797603600000
+      },
+      "network_detail": "no network; 0 requests",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "auditor-07": {
+      "id": "auditor-07",
+      "role": "Auditor",
+      "cluster": "Audit",
+      "cluster_id": "audit",
+      "state": "tool",
+      "doing": "Contract tests for billing v3",
+      "worker": "w-08",
+      "network": "offline",
+      "turns": 74,
+      "task": "T-241",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Every builder matches billing contract v3",
+        "done": "18 of 24 contract tests written",
+        "next": "Run them on the merged tree",
+        "blockers": "None",
+        "confidence": "high",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Auditor",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook audit v11",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-241",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 8960
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "shell",
+        "command": "pnpm test tests/contract/billing",
+        "output": "18 of 24 contract tests written, running them",
+        "exit_code": null,
+        "is_error": false,
+        "running": true,
+        "worker": "w-08",
+        "at": 1797603660000
+      },
+      "network_detail": "no network; 0 requests",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "ops-02": {
+      "id": "ops-02",
+      "role": "Ops",
+      "cluster": "Ops",
+      "cluster_id": "ops",
+      "state": "tool",
+      "doing": "Deploying the staging stack",
+      "worker": "w-07",
+      "network": "wg-staging",
+      "turns": 66,
+      "task": "T-260",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Staging mirrors production layout",
+        "done": "Database and queue up",
+        "next": "Web and worker containers",
+        "blockers": "None",
+        "confidence": "medium",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Ops",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook ops v5",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-260",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 8640
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "shell",
+        "command": "docker compose -f deploy/staging/compose.yml up -d web worker",
+        "output": "web: pulled\nworker: starting",
+        "exit_code": null,
+        "is_error": false,
+        "running": true,
+        "worker": "w-07",
+        "at": 1797603720000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "improver-01": {
+      "id": "improver-01",
+      "role": "Improver",
+      "cluster": "Improve",
+      "cluster_id": "improve",
+      "state": "thinking",
+      "doing": "Compare playbook v15 runs with v14",
+      "worker": "w-04",
+      "network": "research-pool",
+      "turns": 39,
+      "task": "T-301",
+      "model": "qwen-3.8-max",
+      "paused_reason": "",
+      "status": {
+        "summary": "Raise the benchmark score of build-web",
+        "done": "v15 drafted from 6 sent-back merges",
+        "next": "Run the benchmark twice",
+        "blockers": "None",
+        "confidence": "medium",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Improver",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook improve v3",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-301",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 7560
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "shell",
+        "command": "python bench/compare.py build-web v14 v15",
+        "output": "run 1 of 2: v15 scores 0.71, v14 0.66",
+        "exit_code": 0,
+        "is_error": false,
+        "running": false,
+        "worker": "w-04",
+        "at": 1797603420000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    },
+    "qa-browser-05": {
+      "id": "qa-browser-05",
+      "role": "Browser QA",
+      "cluster": "Storefront",
+      "cluster_id": "store",
+      "state": "paused",
+      "doing": "Checkout as a visitor from Germany",
+      "worker": "w-02",
+      "network": "eu-residential",
+      "turns": 28,
+      "task": "T-190",
+      "model": "qwen-3.8-max",
+      "paused_reason": "Paused because its network profile failed closed. It resumes by itself when the profile is healthy again.",
+      "status": {
+        "summary": "Checkout works with EU VAT shown",
+        "done": "Cart and plan steps",
+        "next": "Resume when the profile is healthy",
+        "blockers": "Profile failed its health check",
+        "confidence": "medium",
+        "tests": ""
+      },
+      "layers": [
+        {
+          "name": "Machine charter",
+          "note": "same for all 160 · cached",
+          "tokens": 3100
+        },
+        {
+          "name": "Role card: Browser QA",
+          "note": "cached",
+          "tokens": 1400
+        },
+        {
+          "name": "Playbook build-web v14",
+          "note": "versioned · cached",
+          "tokens": 5800
+        },
+        {
+          "name": "Task packet T-190",
+          "note": "contract, done-test, files",
+          "tokens": 2200
+        },
+        {
+          "name": "Live turns",
+          "note": "compacted when long",
+          "tokens": 7120
+        }
+      ],
+      "context_window": 32768,
+      "last_call": {
+        "tool": "browser",
+        "command": "open https://staging.hostforge.test/checkout (via eu-residential)",
+        "output": "proxy health check failed: 2 of 5 proxies time out",
+        "exit_code": null,
+        "is_error": true,
+        "running": false,
+        "worker": "w-02",
+        "at": 1797602460000
+      },
+      "network_detail": "requests in the last hour logged per host",
+      "bad_turns": {
+        "today": 0,
+        "kinds": [],
+        "fixed": 0,
+        "parked": 0
+      }
+    }
+  }
+}

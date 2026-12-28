@@ -1,0 +1,35 @@
+# cargo-nextest: https://nexte.st/docs/configuration/
+#
+#   cargo nextest run --workspace                 # everyday run
+#   cargo nextest run --workspace --profile ci    # scripts/check.sh, before a commit
+
+[test-groups]
+git = { max-threads = 12 }
+
+[profile.default]
+# A test that runs a minute is hung, not slow: report every 15 s, kill after 4 periods.
+slow-timeout = { period = "15s", terminate-after = 4 }
+# No retries: a flaky test is a bug to fix, and a retry would hide it.
+retries = 0
+
+[profile.ci]
+fail-fast = false
+failure-output = "immediate-final"
+slow-timeout = { period = "15s", terminate-after = 4 }
+retries = 0
+
+# Tests that start git many times. On Windows each git process costs tens of milliseconds, so with
+# the whole suite running in parallel one of these can pass a minute without hanging (one takes
+# ~47 s alone). They get three minutes; on Linux they finish in a few seconds.
+# `worker_updates` runs whole controllers and workers, and needs the time for the same reason.
+# No more than twelve of them run at once: more only wait for each other's processes, and then
+# miss the time limits of the tests' own waits.
+[[profile.default.overrides]]
+filter = 'binary_id(andaime-controller::git) | binary_id(andaime-controller::gate) | binary_id(andaime-controller::gate_trust) | binary_id(andaime-controller::gate_faults) | binary_id(andaime-controller::gate_parallel) | binary_id(andaime-controller::gate_admission) | binary_id(andaime-controller::gate_repo) | binary_id(andaime-controller::gate_cache) | binary_id(andaime-controller::preflight) | binary_id(andaime-controller::worker_updates) | (package(andaime-worker) & test(/^repo::tests::/)) | (package(andaime-controller) & test(/^run::(gate|tools|dispatch::landing)::/))'
+slow-timeout = { period = "30s", terminate-after = 6 }
+test-group = 'git'
+
+[[profile.ci.overrides]]
+filter = 'binary_id(andaime-controller::git) | binary_id(andaime-controller::gate) | binary_id(andaime-controller::gate_trust) | binary_id(andaime-controller::gate_faults) | binary_id(andaime-controller::gate_parallel) | binary_id(andaime-controller::gate_admission) | binary_id(andaime-controller::gate_repo) | binary_id(andaime-controller::gate_cache) | binary_id(andaime-controller::preflight) | binary_id(andaime-controller::worker_updates) | (package(andaime-worker) & test(/^repo::tests::/)) | (package(andaime-controller) & test(/^run::(gate|tools|dispatch::landing)::/))'
+slow-timeout = { period = "30s", terminate-after = 6 }
+test-group = 'git'

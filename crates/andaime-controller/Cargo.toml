@@ -1,0 +1,62 @@
+[package]
+name = "andaime-controller"
+description = "The Andaime controller: web panel, worker hub, store and provider limiters in one daemon."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+andaime-agent = { workspace = true }
+andaime-core = { workspace = true }
+andaime-pki = { workspace = true }
+andaime-proto = { workspace = true }
+andaime-provider = { workspace = true }
+andaime-release = { workspace = true }
+andaime-store = { workspace = true }
+andaime-tools = { workspace = true }
+andaime-web = { workspace = true }
+async-trait = { workspace = true }
+# The codes in the tokens of calls that use a service.
+aws-lc-rs = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+flate2 = { workspace = true }
+futures = { workspace = true }
+globset = { workspace = true }
+hex = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+# The way to the services with a hidden key.
+reqwest = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true }
+toml = { workspace = true }
+tower = { workspace = true }
+tracing = { workspace = true }
+ulid = { workspace = true }
+url = { workspace = true }
+
+# Packs the panel's files when they are built in.
+[build-dependencies]
+flate2 = { workspace = true }
+
+[dev-dependencies]
+andaime-fake = { workspace = true }
+andaime-worker = { workspace = true }
+rcgen = { workspace = true }
+rusqlite = { workspace = true }
+tempfile = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

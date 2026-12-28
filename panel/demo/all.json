@@ -1,0 +1,379 @@
+{
+  "page": {
+    "projects": [
+      {
+        "id": "bakery",
+        "head": {
+          "name": "Sunday Bakery",
+          "status": "running",
+          "error": null,
+          "total": 44,
+          "working": 34,
+          "goals": {
+            "works": 12,
+            "looks": 0,
+            "total": 27
+          },
+          "done_today": 14,
+          "news": {
+            "title": "Customers can leave a note for the baker",
+            "at": 1797603000000
+          },
+          "why": "8 goals are being built, nothing else is left to do",
+          "overseer": {
+            "id": "bakery_overseer",
+            "state": "thinking"
+          }
+        },
+        "desk": {
+          "cards": [],
+          "asks": []
+        },
+        "agents": [
+          {"id": "bakery_builder-01", "state": "thinking", "worker": "w-02", "task": "T-102", "title": "A customer can choose a pick-up hour"},
+          {"id": "bakery_builder-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_builder-03", "state": "tool", "worker": "w-06", "task": "T-103", "title": "Bread shows what is left today"},
+          {"id": "bakery_builder-04", "state": "thinking", "worker": "w-05", "task": "T-106", "title": "The baker sees tomorrow's orders"},
+          {"id": "bakery_builder-05", "state": "tool", "worker": "w-04", "task": "T-107", "title": "An order can be cancelled"},
+          {"id": "bakery_builder-06", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_builder-07", "state": "queued", "worker": "w-02", "task": "T-109", "title": "A customer can choose a pick-up hour"},
+          {"id": "bakery_builder-08", "state": "tool", "worker": "w-01", "task": "T-112", "title": "The cart keeps its items"},
+          {"id": "bakery_builder-09", "state": "thinking", "worker": "w-06", "task": "T-114", "title": "Bread shows what is left today"},
+          {"id": "bakery_builder-10", "state": "thinking", "worker": "w-05", "task": "T-116", "title": "The baker sees tomorrow's orders"},
+          {"id": "bakery_builder-11", "state": "paused", "worker": "w-04", "task": "T-119", "title": "An order can be cancelled"},
+          {"id": "bakery_builder-12", "state": "tool", "worker": "w-03", "task": "T-120", "title": "Prices are shown with tax"},
+          {"id": "bakery_builder-13", "state": "thinking", "worker": "w-02", "task": "T-123", "title": "A customer can choose a pick-up hour"},
+          {"id": "bakery_builder-14", "state": "tool", "worker": "w-01", "task": "T-125", "title": "The cart keeps its items"},
+          {"id": "bakery_builder-15", "state": "tool", "worker": "w-06", "task": "T-127", "title": "Bread shows what is left today"},
+          {"id": "bakery_builder-16", "state": "queued", "worker": "w-05", "task": "T-128", "title": "The baker sees tomorrow's orders"},
+          {"id": "bakery_builder-17", "state": "tool", "worker": "w-04", "task": "T-131", "title": "An order can be cancelled"},
+          {"id": "bakery_builder-18", "state": "thinking", "worker": "w-03", "task": "T-133", "title": "Prices are shown with tax"},
+          {"id": "bakery_builder-19", "state": "thinking", "worker": "w-02", "task": "T-134", "title": "A customer can choose a pick-up hour"},
+          {"id": "bakery_builder-20", "state": "tool", "worker": "w-01", "task": "T-135", "title": "The cart keeps its items"},
+          {"id": "bakery_builder-21", "state": "tool", "worker": "w-06", "task": "T-138", "title": "Bread shows what is left today"},
+          {"id": "bakery_builder-22", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_builder-23", "state": "tool", "worker": "w-04", "task": "T-139", "title": "An order can be cancelled"},
+          {"id": "bakery_builder-24", "state": "thinking", "worker": "w-03", "task": "T-141", "title": "Prices are shown with tax"},
+          {"id": "bakery_builder-25", "state": "tool", "worker": "w-02", "task": "T-142", "title": "A customer can choose a pick-up hour"},
+          {"id": "bakery_builder-26", "state": "tool", "worker": "w-01", "task": "T-144", "title": "The cart keeps its items"},
+          {"id": "bakery_builder-27", "state": "tool", "worker": "w-06", "task": "T-146", "title": "Bread shows what is left today"},
+          {"id": "bakery_builder-28", "state": "tool", "worker": "w-05", "task": "T-147", "title": "The baker sees tomorrow's orders"},
+          {"id": "bakery_builder-29", "state": "thinking", "worker": "w-04", "task": "T-148", "title": "An order can be cancelled"},
+          {"id": "bakery_builder-30", "state": "thinking", "worker": "w-03", "task": "T-151", "title": "Prices are shown with tax"},
+          {"id": "bakery_research-01", "state": "thinking", "worker": "w-02", "task": "T-152", "title": "A customer can choose a pick-up hour"},
+          {"id": "bakery_research-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_research-03", "state": "thinking", "worker": "w-06", "task": "T-153", "title": "Bread shows what is left today"},
+          {"id": "bakery_research-04", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_test-writer-01", "state": "queued", "worker": "w-04", "task": "T-154", "title": "An order can be cancelled"},
+          {"id": "bakery_test-writer-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_test-writer-03", "state": "thinking", "worker": "w-02", "task": "T-155", "title": "A customer can choose a pick-up hour"},
+          {"id": "bakery_test-writer-04", "state": "thinking", "worker": "w-01", "task": "T-157", "title": "The cart keeps its items"},
+          {"id": "bakery_test-writer-05", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_test-writer-06", "state": "queued", "worker": "w-05", "task": "T-159", "title": "The baker sees tomorrow's orders"},
+          {"id": "bakery_audit-01", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_audit-02", "state": "queued", "worker": "w-03", "task": "T-162", "title": "Prices are shown with tax"},
+          {"id": "bakery_audit-03", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "bakery_audit-04", "state": "tool", "worker": "w-01", "task": "T-164", "title": "The cart keeps its items"}
+        ]
+      },
+      {
+        "id": "clinic",
+        "head": {
+          "name": "Riverside Clinic",
+          "status": "running",
+          "error": null,
+          "total": 20,
+          "working": 8,
+          "goals": {
+            "works": 17,
+            "looks": 2,
+            "total": 21
+          },
+          "done_today": 9,
+          "news": {
+            "title": "Doctors see their week on one page",
+            "at": 1797601680000
+          },
+          "why": "2 goals wait for you, the others are being built",
+          "overseer": {
+            "id": "clinic_overseer",
+            "state": "idle"
+          }
+        },
+        "desk": {
+          "cards": [
+            {
+              "id": 41,
+              "kind": "decision",
+              "matter": "approval",
+              "title": "Does the booking page look right to you?",
+              "line": "A patient sees the free times of a week and picks one.",
+              "options": [
+                {
+                  "key": "a",
+                  "label": "Looks good",
+                  "consequence": "It counts as done.",
+                  "recommended": true,
+                  "does": "Marks the goal as done."
+                },
+                {
+                  "key": "b",
+                  "label": "Change this",
+                  "consequence": "The machine works with your words.",
+                  "recommended": false,
+                  "does": "Sends your words to the machine.",
+                  "words": true
+                }
+              ],
+              "details": "1. Open the booking page\n2. Choose a doctor and a free time\n3. See the time on the confirmation",
+              "waiting": "The goal \"Book a visit\" counts as done once you say so.",
+              "from": "desk",
+              "at": 1797598020000
+            },
+            {
+              "id": 43,
+              "kind": "decision",
+              "matter": "scope",
+              "title": "May patients book without an account?",
+              "options": [
+                {
+                  "key": "a",
+                  "label": "Yes, with an email address",
+                  "consequence": "They confirm the visit by email.",
+                  "recommended": true,
+                  "does": "Tells the overseer: Yes, with an email address."
+                },
+                {
+                  "key": "b",
+                  "label": "No, only with an account",
+                  "consequence": "The sign-in page comes first.",
+                  "recommended": false,
+                  "does": "Tells the overseer: No, only with an account."
+                }
+              ],
+              "details": "The brief says \"easy to book\" but also \"only our patients\".",
+              "waiting": "The sign-in pages wait for it.",
+              "from": "overseer",
+              "at": 1797602400000
+            }
+          ],
+          "asks": [
+            {
+              "id": "R7",
+              "says": "Patients get a reminder by text message",
+              "why": "Which phone number should the reminders come from?"
+            }
+          ]
+        },
+        "agents": [
+          {"id": "clinic_builder-01", "state": "queued", "worker": "w-02", "task": "T-101", "title": "A patient can move an appointment"},
+          {"id": "clinic_builder-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-03", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-04", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-05", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-06", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-07", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-08", "state": "tool", "worker": "w-01", "task": "T-104", "title": "A visit gets a reminder"},
+          {"id": "clinic_builder-09", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-10", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-11", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_builder-12", "state": "thinking", "worker": "w-03", "task": "T-107", "title": "A visit gets a reminder"},
+          {"id": "clinic_builder-13", "state": "tool", "worker": "w-02", "task": "T-108", "title": "A patient can move an appointment"},
+          {"id": "clinic_builder-14", "state": "tool", "worker": "w-01", "task": "T-110", "title": "Doctors can block a day"},
+          {"id": "clinic_test-writer-01", "state": "thinking", "worker": "w-06", "task": "T-113", "title": "The week shows who is on holiday"},
+          {"id": "clinic_test-writer-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_test-writer-03", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "clinic_test-writer-04", "state": "tool", "worker": "w-03", "task": "T-114", "title": "Doctors can block a day"},
+          {"id": "clinic_audit-01", "state": "thinking", "worker": "w-02", "task": "T-117", "title": "The week shows who is on holiday"},
+          {"id": "clinic_audit-02", "state": "idle", "worker": null, "task": null, "title": ""}
+        ]
+      },
+      {
+        "id": "hostforge",
+        "head": {
+          "name": "hostforge",
+          "status": "running",
+          "error": null,
+          "total": 64,
+          "working": 52,
+          "goals": {
+            "works": 8,
+            "looks": 0,
+            "total": 31
+          },
+          "done_today": 23,
+          "news": {
+            "title": "A server can be restarted from the panel",
+            "at": 1797603540000
+          },
+          "why": "15 goals are being built, nothing else is left to do",
+          "overseer": {
+            "id": "overseer",
+            "state": "tool"
+          }
+        },
+        "desk": {
+          "cards": [],
+          "asks": []
+        },
+        "agents": [
+          {"id": "builder-01", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "builder-02", "state": "thinking", "worker": "w-06", "task": "T-102", "title": "Invoices show the hours of each server"},
+          {"id": "builder-03", "state": "tool", "worker": "w-05", "task": "T-105", "title": "The console opens while a server starts"},
+          {"id": "builder-04", "state": "queued", "worker": "w-04", "task": "T-106", "title": "Domains can be moved between servers"},
+          {"id": "builder-05", "state": "queued", "worker": "w-03", "task": "T-108", "title": "Backups run every night"},
+          {"id": "builder-06", "state": "tool", "worker": "w-02", "task": "T-109", "title": "A team can share servers"},
+          {"id": "builder-07", "state": "tool", "worker": "w-01", "task": "T-110", "title": "Alerts go out by email"},
+          {"id": "builder-08", "state": "tool", "worker": "w-06", "task": "T-111", "title": "The status page shows each region"},
+          {"id": "builder-09", "state": "queued", "worker": "w-05", "task": "T-112", "title": "A server can be resized"},
+          {"id": "builder-10", "state": "tool", "worker": "w-04", "task": "T-115", "title": "Invoices show the hours of each server"},
+          {"id": "builder-11", "state": "queued", "worker": "w-03", "task": "T-117", "title": "The console opens while a server starts"},
+          {"id": "builder-12", "state": "thinking", "worker": "w-02", "task": "T-118", "title": "Domains can be moved between servers"},
+          {"id": "builder-13", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "builder-14", "state": "tool", "worker": "w-06", "task": "T-121", "title": "A team can share servers"},
+          {"id": "builder-15", "state": "thinking", "worker": "w-05", "task": "T-124", "title": "Alerts go out by email"},
+          {"id": "builder-16", "state": "tool", "worker": "w-04", "task": "T-126", "title": "The status page shows each region"},
+          {"id": "builder-17", "state": "thinking", "worker": "w-03", "task": "T-128", "title": "A server can be resized"},
+          {"id": "builder-18", "state": "tool", "worker": "w-02", "task": "T-130", "title": "Invoices show the hours of each server"},
+          {"id": "builder-19", "state": "thinking", "worker": "w-01", "task": "T-133", "title": "The console opens while a server starts"},
+          {"id": "builder-20", "state": "tool", "worker": "w-06", "task": "T-135", "title": "Domains can be moved between servers"},
+          {"id": "builder-21", "state": "tool", "worker": "w-05", "task": "T-137", "title": "Backups run every night"},
+          {"id": "builder-22", "state": "thinking", "worker": "w-04", "task": "T-140", "title": "A team can share servers"},
+          {"id": "builder-23", "state": "queued", "worker": "w-03", "task": "T-141", "title": "Alerts go out by email"},
+          {"id": "builder-24", "state": "tool", "worker": "w-02", "task": "T-144", "title": "The status page shows each region"},
+          {"id": "builder-25", "state": "queued", "worker": "w-01", "task": "T-145", "title": "A server can be resized"},
+          {"id": "builder-26", "state": "paused", "worker": "w-06", "task": "T-146", "title": "Invoices show the hours of each server"},
+          {"id": "builder-27", "state": "paused", "worker": "w-05", "task": "T-147", "title": "The console opens while a server starts"},
+          {"id": "builder-28", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "builder-29", "state": "tool", "worker": "w-03", "task": "T-149", "title": "Backups run every night"},
+          {"id": "builder-30", "state": "tool", "worker": "w-02", "task": "T-152", "title": "A team can share servers"},
+          {"id": "builder-31", "state": "tool", "worker": "w-01", "task": "T-155", "title": "Alerts go out by email"},
+          {"id": "builder-32", "state": "thinking", "worker": "w-06", "task": "T-158", "title": "The status page shows each region"},
+          {"id": "builder-33", "state": "tool", "worker": "w-05", "task": "T-161", "title": "A server can be resized"},
+          {"id": "builder-34", "state": "thinking", "worker": "w-04", "task": "T-162", "title": "Invoices show the hours of each server"},
+          {"id": "builder-35", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "builder-36", "state": "thinking", "worker": "w-02", "task": "T-164", "title": "Domains can be moved between servers"},
+          {"id": "builder-37", "state": "tool", "worker": "w-01", "task": "T-165", "title": "Backups run every night"},
+          {"id": "builder-38", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "builder-39", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "builder-40", "state": "tool", "worker": "w-04", "task": "T-166", "title": "The status page shows each region"},
+          {"id": "research-01", "state": "queued", "worker": "w-03", "task": "T-169", "title": "A server can be resized"},
+          {"id": "research-02", "state": "thinking", "worker": "w-02", "task": "T-170", "title": "Invoices show the hours of each server"},
+          {"id": "research-03", "state": "thinking", "worker": "w-01", "task": "T-171", "title": "The console opens while a server starts"},
+          {"id": "research-04", "state": "thinking", "worker": "w-06", "task": "T-173", "title": "Domains can be moved between servers"},
+          {"id": "research-05", "state": "tool", "worker": "w-05", "task": "T-175", "title": "Backups run every night"},
+          {"id": "research-06", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "research-07", "state": "tool", "worker": "w-03", "task": "T-177", "title": "Alerts go out by email"},
+          {"id": "research-08", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "test-writer-01", "state": "thinking", "worker": "w-01", "task": "T-178", "title": "A server can be resized"},
+          {"id": "test-writer-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "test-writer-03", "state": "thinking", "worker": "w-05", "task": "T-179", "title": "The console opens while a server starts"},
+          {"id": "test-writer-04", "state": "thinking", "worker": "w-04", "task": "T-180", "title": "Domains can be moved between servers"},
+          {"id": "test-writer-05", "state": "tool", "worker": "w-03", "task": "T-181", "title": "Backups run every night"},
+          {"id": "test-writer-06", "state": "queued", "worker": "w-02", "task": "T-183", "title": "A team can share servers"},
+          {"id": "test-writer-07", "state": "thinking", "worker": "w-01", "task": "T-185", "title": "Alerts go out by email"},
+          {"id": "test-writer-08", "state": "thinking", "worker": "w-06", "task": "T-188", "title": "The status page shows each region"},
+          {"id": "audit-01", "state": "thinking", "worker": "w-05", "task": "T-191", "title": "A server can be resized"},
+          {"id": "audit-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "audit-03", "state": "tool", "worker": "w-03", "task": "T-192", "title": "The console opens while a server starts"},
+          {"id": "audit-04", "state": "thinking", "worker": "w-02", "task": "T-193", "title": "Domains can be moved between servers"},
+          {"id": "audit-05", "state": "tool", "worker": "w-01", "task": "T-195", "title": "Backups run every night"},
+          {"id": "audit-06", "state": "tool", "worker": "w-06", "task": "T-196", "title": "A team can share servers"},
+          {"id": "audit-07", "state": "tool", "worker": "w-05", "task": "T-198", "title": "Alerts go out by email"},
+          {"id": "audit-08", "state": "thinking", "worker": "w-04", "task": "T-200", "title": "The status page shows each region"}
+        ]
+      },
+      {
+        "id": "kingdoms",
+        "head": {
+          "name": "Paper Kingdoms",
+          "status": "paused",
+          "error": null,
+          "total": 16,
+          "working": 0,
+          "goals": {
+            "works": 4,
+            "looks": 0,
+            "total": 22
+          },
+          "done_today": 0,
+          "news": {
+            "title": "The map scrolls with the arrow keys",
+            "at": 1797510120000
+          },
+          "why": "the project is paused",
+          "overseer": {
+            "id": "kingdoms_overseer",
+            "state": "idle"
+          }
+        },
+        "desk": {
+          "cards": [],
+          "asks": []
+        },
+        "agents": [
+          {"id": "kingdoms_builder-01", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-03", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-04", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-05", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-06", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-07", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-08", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-09", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-10", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-11", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_builder-12", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_research-01", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_research-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_audit-01", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "kingdoms_audit-02", "state": "idle", "worker": null, "task": null, "title": ""}
+        ]
+      },
+      {
+        "id": "ledger",
+        "head": {
+          "name": "Ledger CLI",
+          "status": "running",
+          "error": null,
+          "total": 12,
+          "working": 0,
+          "goals": {
+            "works": 9,
+            "looks": 0,
+            "total": 10
+          },
+          "done_today": 2,
+          "news": {
+            "title": "Reports can be saved as a spreadsheet",
+            "at": 1797592320000
+          },
+          "why": "the last change is in the merge gate",
+          "overseer": {
+            "id": "ledger_overseer",
+            "state": "idle"
+          }
+        },
+        "desk": {
+          "cards": [],
+          "asks": []
+        },
+        "agents": [
+          {"id": "ledger_builder-01", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_builder-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_builder-03", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_builder-04", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_builder-05", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_builder-06", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_builder-07", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_builder-08", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_test-writer-01", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_test-writer-02", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_audit-01", "state": "idle", "worker": null, "task": null, "title": ""},
+          {"id": "ledger_audit-02", "state": "idle", "worker": null, "task": null, "title": ""}
+        ]
+      }
+    ],
+    "workers": [{"id": "w-01", "state": "online", "running": 11, "slots": 16}, {"id": "w-02", "state": "online", "running": 6, "slots": 8}, {"id": "w-03", "state": "online", "running": 6, "slots": 16}, {"id": "w-04", "state": "online", "running": 6, "slots": 8}, {"id": "w-05", "state": "online", "running": 6, "slots": 16}, {"id": "w-06", "state": "online", "running": 8, "slots": 12}, {"id": "w-07", "state": "offline", "running": 0, "slots": 8}]
+  }
+}

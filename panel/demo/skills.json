@@ -1,0 +1,1890 @@
+{
+  "page": {
+    "at": 1797603660000,
+    "projects": 1,
+    "skills": [
+      {
+        "name": "accessibility",
+        "about": "Pages that work with a keyboard, a screen reader and large text. For any page people must be able to use.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "abb4416c",
+        "parts": [],
+        "went": {
+          "tasks": 8,
+          "opened": 8,
+          "landed": 5,
+          "sent_back": 1,
+          "last_at": 1797585720000
+        }
+      },
+      {
+        "name": "backend",
+        "about": "Services, APIs, jobs and what a program does. For any change to behaviour rather than looks.",
+        "own": false,
+        "comes": "programs",
+        "patterns": [],
+        "version": "306c1955",
+        "parts": [
+          "queues",
+          "errors"
+        ],
+        "went": {
+          "tasks": 148,
+          "opened": 0,
+          "landed": 104,
+          "sent_back": 47,
+          "last_at": 1797603360000
+        }
+      },
+      {
+        "name": "builds",
+        "about": "From source to what is shipped: build files, pipelines and caches.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "Dockerfile",
+          ".github/**",
+          "*.gradle"
+        ],
+        "version": "23db646f",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "command-line",
+        "about": "Programs people run in a terminal: arguments, output and exit codes.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "a22ba042",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "data",
+        "about": "Reading, cleaning and moving data without losing any of it.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "*.ipynb",
+          "*.parquet"
+        ],
+        "version": "7a5211ee",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "databases",
+        "about": "Tables, migrations and queries. For any change to what is stored and how it is read.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "*.sql",
+          "**/migrations/**",
+          "db/**"
+        ],
+        "version": "ec1b5200",
+        "parts": [
+          "locks",
+          "migrations",
+          "slow-queries"
+        ],
+        "went": {
+          "tasks": 76,
+          "opened": 9,
+          "landed": 66,
+          "sent_back": 27,
+          "last_at": 1797601860000
+        }
+      },
+      {
+        "name": "debugging",
+        "about": "Finding out why something fails before changing it. For faults that come back or that nobody can explain.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "1031c6ea",
+        "parts": [],
+        "went": {
+          "tasks": 19,
+          "opened": 19,
+          "landed": 11,
+          "sent_back": 4,
+          "last_at": 1797599220000
+        }
+      },
+      {
+        "name": "desktop-apps",
+        "about": "Programs people install: windows, updates and three operating systems.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "e228f39c",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "documentation",
+        "about": "Words that let somebody start without asking. For guides, references and the first page of a project.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "docs/**",
+          "*.md"
+        ],
+        "version": "61b7ddea",
+        "parts": [],
+        "went": {
+          "tasks": 6,
+          "opened": 2,
+          "landed": 6,
+          "sent_back": 1,
+          "last_at": 1797579120000
+        }
+      },
+      {
+        "name": "embedded",
+        "about": "Code on small devices: little memory, real time, and no second chance to update.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "*.ino",
+          "*.dts"
+        ],
+        "version": "19670f75",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "existing-code",
+        "about": "Working in code somebody else wrote. For changes to a part of the project you have not seen before.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "ff5d9c42",
+        "parts": [],
+        "went": {
+          "tasks": 14,
+          "opened": 14,
+          "landed": 9,
+          "sent_back": 2,
+          "last_at": 1797596640000
+        }
+      },
+      {
+        "name": "frontend",
+        "about": "Pages and components people see and use. For any change to markup, styles, page scripts or the texts on a page.",
+        "own": false,
+        "comes": "pages",
+        "patterns": [],
+        "version": "167c15b4",
+        "parts": [
+          "forms",
+          "tables"
+        ],
+        "went": {
+          "tasks": 71,
+          "opened": 0,
+          "landed": 52,
+          "sent_back": 30,
+          "last_at": 1797602880000
+        }
+      },
+      {
+        "name": "games",
+        "about": "Things that move and react sixty times a second.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "d9743975",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "integrations",
+        "about": "Other companies’ services: their limits, their webhooks and their bad days. For anything that calls one.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "27df7227",
+        "parts": [
+          "webhooks"
+        ],
+        "went": {
+          "tasks": 9,
+          "opened": 9,
+          "landed": 6,
+          "sent_back": 3,
+          "last_at": 1797589320000
+        }
+      },
+      {
+        "name": "invoices",
+        "about": "How invoices are numbered, rounded and stored here. For anything that writes or shows one.",
+        "own": true,
+        "comes": "files",
+        "patterns": [
+          "billing/**",
+          "*.invoice.py"
+        ],
+        "version": "41a30d1b",
+        "parts": [],
+        "went": {
+          "tasks": 36,
+          "opened": 0,
+          "landed": 33,
+          "sent_back": 9,
+          "last_at": 1797600900000
+        }
+      },
+      {
+        "name": "isolation",
+        "about": "Running what you do not trust: containers, virtual machines and their limits.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "f362848e",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "language-models",
+        "about": "Programs that ask a language model: prompts, costs, limits and checking the answers.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "03bd2e16",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "libraries",
+        "about": "Code that other code builds on: a small surface, versions and no surprises.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "10be7216",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "mobile-apps",
+        "about": "Apps on a phone: small screens, no network, and the stores’ rules.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "*.swift",
+          "*.kt"
+        ],
+        "version": "0964feeb",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "money",
+        "about": "Amounts, currencies, taxes and rounding. For everything that adds up what somebody pays.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "8e2859ad",
+        "parts": [
+          "rounding"
+        ],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "operations",
+        "about": "Keeping a service up: deploys, backups, alarms and the night it goes wrong.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "037b994e",
+        "parts": [
+          "backups"
+        ],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "performance",
+        "about": "Making something measurably faster. For work that names a number to reach.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "8d86dde8",
+        "parts": [],
+        "went": {
+          "tasks": 3,
+          "opened": 3,
+          "landed": 1,
+          "sent_back": 0,
+          "last_at": 1797572520000
+        }
+      },
+      {
+        "name": "research",
+        "about": "Finding something out and writing it down so that others can act on it. For notes, comparisons and decisions.",
+        "own": false,
+        "comes": "research",
+        "patterns": [],
+        "version": "43ae61d9",
+        "parts": [],
+        "went": {
+          "tasks": 24,
+          "opened": 0,
+          "landed": 24,
+          "sent_back": 5,
+          "last_at": 1797592920000
+        }
+      },
+      {
+        "name": "security",
+        "about": "Who may do what, secrets, and input nobody can trust. For sign-in, permissions and everything a stranger can send.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "f48ef52e",
+        "parts": [
+          "sessions",
+          "uploads"
+        ],
+        "went": {
+          "tasks": 22,
+          "opened": 22,
+          "landed": 15,
+          "sent_back": 6,
+          "last_at": 1797600600000
+        }
+      },
+      {
+        "name": "servers",
+        "about": "Setting up a machine so that it can be set up again: packages, services, users and disks.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "ansible/**",
+          "*.service"
+        ],
+        "version": "2e581364",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "tests",
+        "about": "Tests that fail when the work breaks, and only then. For new tests and for ones that fail now and then.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "tests/**",
+          "*.test.*",
+          "*_test.*"
+        ],
+        "version": "22281a88",
+        "parts": [
+          "timing"
+        ],
+        "went": {
+          "tasks": 39,
+          "opened": 12,
+          "landed": 28,
+          "sent_back": 9,
+          "last_at": 1797602400000
+        }
+      },
+      {
+        "name": "texts",
+        "about": "What a page says to people: labels, errors, empty pages and mails.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "c931a402",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "visual-design",
+        "about": "How a page looks as if one person made it: type, spacing, colour and rest for the eye.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "54333dc9",
+        "parts": [
+          "colour"
+        ],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      {
+        "name": "vulnerability-checks",
+        "about": "Looking for weaknesses in a project you are allowed to test, and writing them down.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "6b881e06",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      }
+    ]
+  },
+  "details": {
+    "accessibility": {
+      "skill": {
+        "name": "accessibility",
+        "about": "Pages that work with a keyboard, a screen reader and large text. For any page people must be able to use.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "abb4416c",
+        "parts": [],
+        "went": {
+          "tasks": 8,
+          "opened": 8,
+          "landed": 5,
+          "sent_back": 1,
+          "last_at": 1797585720000
+        }
+      },
+      "text": "# Accessibility\n\nPages that work with a keyboard, a screen reader and large text. For any page people must be able to use.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "abb4416c",
+          "went": {
+            "tasks": 8,
+            "opened": 8,
+            "landed": 5,
+            "sent_back": 1,
+            "last_at": 1797585720000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-171",
+          "title": "Plan picker",
+          "state": "running",
+          "at": 1797585720000,
+          "opened": true,
+          "sent_back": false
+        }
+      ]
+    },
+    "backend": {
+      "skill": {
+        "name": "backend",
+        "about": "Services, APIs, jobs and what a program does. For any change to behaviour rather than looks.",
+        "own": false,
+        "comes": "programs",
+        "patterns": [],
+        "version": "306c1955",
+        "parts": [
+          "queues",
+          "errors"
+        ],
+        "went": {
+          "tasks": 148,
+          "opened": 0,
+          "landed": 104,
+          "sent_back": 47,
+          "last_at": 1797603360000
+        }
+      },
+      "text": "# Backend\n\nWork is done when the running program does what was asked, also when things go wrong, and somebody else could see that from outside.\n\n## Before you write\n\n- Run it. Start the program as it is and use the part you will change. What you cannot run, you cannot finish.\n- **Read the other side.** Who calls this, with what, and what do they expect back? Take names and fields from the code that is there.\n- Look for what exists: a helper, a table, a check.\n\n## When things go wrong\n\n- Say what failed, for whom, and what they can do about it.\n- A call to another service has a limit in time and is safe to repeat.\n\n## More\n\n- `references/queues.md`: work that is done later, and what happens when it is done twice.\n- `references/errors.md`: what a caller is told, and what only the log is told.",
+      "parts": [
+        {
+          "name": "queues",
+          "text": "# Queues\n\nThe sample keeps only the title of this part."
+        },
+        {
+          "name": "errors",
+          "text": "# Errors\n\nThe sample keeps only the title of this part."
+        }
+      ],
+      "versions": [
+        {
+          "version": "306c1955",
+          "went": {
+            "tasks": 61,
+            "opened": 0,
+            "landed": 38,
+            "sent_back": 14,
+            "last_at": 1797603360000
+          }
+        },
+        {
+          "version": "da84a4ae",
+          "went": {
+            "tasks": 52,
+            "opened": 0,
+            "landed": 44,
+            "sent_back": 20,
+            "last_at": 1797492120000
+          }
+        },
+        {
+          "version": "5fffa4a8",
+          "went": {
+            "tasks": 35,
+            "opened": 0,
+            "landed": 22,
+            "sent_back": 13,
+            "last_at": 1797258120000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-212",
+          "title": "Invoice generation",
+          "state": "sent_back",
+          "at": 1797603360000,
+          "opened": false,
+          "sent_back": true
+        },
+        {
+          "project": "hostforge",
+          "id": "T-150",
+          "title": "Billing contract v3",
+          "state": "merged",
+          "at": 1797600600000,
+          "opened": false,
+          "sent_back": true
+        },
+        {
+          "project": "hostforge",
+          "id": "T-241",
+          "title": "Contract tests",
+          "state": "running",
+          "at": 1797593400000,
+          "opened": false,
+          "sent_back": false
+        },
+        {
+          "project": "hostforge",
+          "id": "T-224",
+          "title": "Proration",
+          "state": "ready",
+          "at": 1797581760000,
+          "opened": false,
+          "sent_back": false
+        },
+        {
+          "project": "hostforge",
+          "id": "T-260",
+          "title": "Staging stack",
+          "state": "running",
+          "at": 1797565680000,
+          "opened": false,
+          "sent_back": false
+        }
+      ]
+    },
+    "builds": {
+      "skill": {
+        "name": "builds",
+        "about": "From source to what is shipped: build files, pipelines and caches.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "Dockerfile",
+          ".github/**",
+          "*.gradle"
+        ],
+        "version": "23db646f",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Builds\n\nFrom source to what is shipped: build files, pipelines and caches.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "23db646f",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "command-line": {
+      "skill": {
+        "name": "command-line",
+        "about": "Programs people run in a terminal: arguments, output and exit codes.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "a22ba042",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Command line\n\nPrograms people run in a terminal: arguments, output and exit codes.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "a22ba042",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "data": {
+      "skill": {
+        "name": "data",
+        "about": "Reading, cleaning and moving data without losing any of it.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "*.ipynb",
+          "*.parquet"
+        ],
+        "version": "7a5211ee",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Data\n\nReading, cleaning and moving data without losing any of it.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "7a5211ee",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "databases": {
+      "skill": {
+        "name": "databases",
+        "about": "Tables, migrations and queries. For any change to what is stored and how it is read.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "*.sql",
+          "**/migrations/**",
+          "db/**"
+        ],
+        "version": "ec1b5200",
+        "parts": [
+          "locks",
+          "migrations",
+          "slow-queries"
+        ],
+        "went": {
+          "tasks": 76,
+          "opened": 9,
+          "landed": 66,
+          "sent_back": 27,
+          "last_at": 1797601860000
+        }
+      },
+      "text": "# Databases\n\nWhat is stored outlives the code that stored it. Work is done when old rows, new rows and two people at once all come out right.\n\n## Before you write\n\n1. **Read the schema that is there**, not the one in your head: tables, keys, indexes and what else reads them.\n2. Ask how large the table is today and how large it will be. A change that takes a second on a test machine can lock a busy table for an hour.\n3. Look for an existing column or table that already says it. A second truth beside the first is a fault.\n\n## Changing a table\n\n- A change runs on a table full of rows. Try it on one, and say in your report how long it took.\n- Add first, fill next, switch the readers, and only then remove. Each step can be taken back on its own.\n- Every new column says what it holds when nothing is known. `NULL` means \"not known\", never \"zero\".\n- Never edit a migration that has run somewhere. Write the next one.\n\n```sql\n-- Does not block writers while it is built.\nCREATE INDEX CONCURRENTLY orders_by_customer ON orders (customer_id, created_at);\n```\n\n## Asking\n\n- Look at the plan of every query you add. A scan of a table that grows is sent back.\n- One query for a list, not one for each row.\n- Two people at once: what is read and then written belongs into **one** transaction, or under a constraint that holds.\n\n## Done means\n\n- The migration ran on an empty database *and* on one with rows.\n- A test fails when the constraint is taken away.\n- Taking the change back was tried once.\n\n## More\n\n- `references/locks.md`: which change locks what, and how to go around it. Read it before you touch a table that is in use.\n- `references/migrations.md`: moving a large table in steps, with the order that never leaves readers behind.\n- `references/slow-queries.md`: reading a plan, and the five usual reasons for a slow one.",
+      "parts": [
+        {
+          "name": "locks",
+          "text": "# Locks\n\nEvery change to a table takes a lock. The question is who has to wait for it, and for how long.\n\n| Change | Who waits | Instead |\n| --- | --- | --- |\n| Add a column without a value | nobody | |\n| Add a column with a computed value | everybody | add it empty, fill it in steps |\n| Add an index | writers | `CREATE INDEX CONCURRENTLY` |\n| Change a type | everybody | a new column beside the old one |\n| Add a foreign key | writers of both tables | add it `NOT VALID`, then validate it |\n\n## A change that waits makes everybody wait\n\nA change that cannot get its lock stands in the queue, and everyone who comes after it stands behind it. Set a limit, and try again later:\n\n```sql\nSET lock_timeout = '3s';\n```\n\n## Two that wait for each other\n\n- Take rows in the same order everywhere: by key, lowest first.\n- Keep transactions short. No call to another service while one is open."
+        },
+        {
+          "name": "migrations",
+          "text": "# Migrations in steps\n\n1. Add the new column, empty.\n2. Write both, the old one and the new one.\n3. Fill the old rows, a thousand at a time, with a rest between.\n4. Compare. The count of rows that differ is zero, or you stop here.\n5. Read the new one.\n6. A week later, remove the old one."
+        },
+        {
+          "name": "slow-queries",
+          "text": "# Slow queries\n\nRead the plan from the inside out, and look for the step where the guess and the truth are far apart.\n\n- No index fits, or one fits and the query wraps its column in a function.\n- The statistics are old.\n- It asks for every column to show two.\n- It is fast, and it runs a thousand times.\n- It waits for a lock. Then it is not slow at all: see `references/locks.md`."
+        }
+      ],
+      "versions": [
+        {
+          "version": "ec1b5200",
+          "went": {
+            "tasks": 38,
+            "opened": 5,
+            "landed": 31,
+            "sent_back": 10,
+            "last_at": 1797601860000
+          }
+        },
+        {
+          "version": "ff2b075d",
+          "went": {
+            "tasks": 33,
+            "opened": 4,
+            "landed": 30,
+            "sent_back": 14,
+            "last_at": 1797499320000
+          }
+        },
+        {
+          "version": "535f14d3",
+          "went": {
+            "tasks": 5,
+            "opened": 0,
+            "landed": 5,
+            "sent_back": 3,
+            "last_at": 1797333720000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-212",
+          "title": "Invoice generation",
+          "state": "sent_back",
+          "at": 1797601860000,
+          "opened": false,
+          "sent_back": true
+        },
+        {
+          "project": "hostforge",
+          "id": "T-150",
+          "title": "Billing contract v3",
+          "state": "merged",
+          "at": 1797599100000,
+          "opened": true,
+          "sent_back": true
+        },
+        {
+          "project": "hostforge",
+          "id": "T-224",
+          "title": "Proration",
+          "state": "ready",
+          "at": 1797591900000,
+          "opened": false,
+          "sent_back": false
+        }
+      ]
+    },
+    "debugging": {
+      "skill": {
+        "name": "debugging",
+        "about": "Finding out why something fails before changing it. For faults that come back or that nobody can explain.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "1031c6ea",
+        "parts": [],
+        "went": {
+          "tasks": 19,
+          "opened": 19,
+          "landed": 11,
+          "sent_back": 4,
+          "last_at": 1797599220000
+        }
+      },
+      "text": "# Debugging\n\nFinding out why something fails before changing it. For faults that come back or that nobody can explain.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "1031c6ea",
+          "went": {
+            "tasks": 19,
+            "opened": 19,
+            "landed": 11,
+            "sent_back": 4,
+            "last_at": 1797599220000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-212",
+          "title": "Invoice generation",
+          "state": "sent_back",
+          "at": 1797599220000,
+          "opened": true,
+          "sent_back": true
+        }
+      ]
+    },
+    "desktop-apps": {
+      "skill": {
+        "name": "desktop-apps",
+        "about": "Programs people install: windows, updates and three operating systems.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "e228f39c",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Desktop apps\n\nPrograms people install: windows, updates and three operating systems.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "e228f39c",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "documentation": {
+      "skill": {
+        "name": "documentation",
+        "about": "Words that let somebody start without asking. For guides, references and the first page of a project.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "docs/**",
+          "*.md"
+        ],
+        "version": "61b7ddea",
+        "parts": [],
+        "went": {
+          "tasks": 6,
+          "opened": 2,
+          "landed": 6,
+          "sent_back": 1,
+          "last_at": 1797579120000
+        }
+      },
+      "text": "# Documentation\n\nWords that let somebody start without asking. For guides, references and the first page of a project.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "61b7ddea",
+          "went": {
+            "tasks": 6,
+            "opened": 2,
+            "landed": 6,
+            "sent_back": 1,
+            "last_at": 1797579120000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-150",
+          "title": "Billing contract v3",
+          "state": "merged",
+          "at": 1797579120000,
+          "opened": false,
+          "sent_back": true
+        }
+      ]
+    },
+    "embedded": {
+      "skill": {
+        "name": "embedded",
+        "about": "Code on small devices: little memory, real time, and no second chance to update.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "*.ino",
+          "*.dts"
+        ],
+        "version": "19670f75",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Embedded\n\nCode on small devices: little memory, real time, and no second chance to update.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "19670f75",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "existing-code": {
+      "skill": {
+        "name": "existing-code",
+        "about": "Working in code somebody else wrote. For changes to a part of the project you have not seen before.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "ff5d9c42",
+        "parts": [],
+        "went": {
+          "tasks": 14,
+          "opened": 14,
+          "landed": 9,
+          "sent_back": 2,
+          "last_at": 1797596640000
+        }
+      },
+      "text": "# Existing code\n\nWorking in code somebody else wrote. For changes to a part of the project you have not seen before.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "ff5d9c42",
+          "went": {
+            "tasks": 14,
+            "opened": 14,
+            "landed": 9,
+            "sent_back": 2,
+            "last_at": 1797596640000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-224",
+          "title": "Proration",
+          "state": "ready",
+          "at": 1797596640000,
+          "opened": true,
+          "sent_back": false
+        }
+      ]
+    },
+    "frontend": {
+      "skill": {
+        "name": "frontend",
+        "about": "Pages and components people see and use. For any change to markup, styles, page scripts or the texts on a page.",
+        "own": false,
+        "comes": "pages",
+        "patterns": [],
+        "version": "167c15b4",
+        "parts": [
+          "forms",
+          "tables"
+        ],
+        "went": {
+          "tasks": 71,
+          "opened": 0,
+          "landed": 52,
+          "sent_back": 30,
+          "last_at": 1797602880000
+        }
+      },
+      "text": "# Frontend\n\nA page is done when a stranger can use it on a phone and on a desktop and finds nothing to be ashamed of.\n\n## Look first, look last\n\n1. Look at the page before you change it and after every real change, at 375 px and at 1440 px, in light and in dark.\n2. **Is it the real page?** No styles, a sign-in form or endless loading is the first fault to mend.\n3. Mend the worst thing you see and look again.\n\n## More\n\n- `references/forms.md`: labels, errors beside their field, and what stays after a failed try.\n- `references/tables.md`: wide data on a narrow screen.",
+      "parts": [
+        {
+          "name": "forms",
+          "text": "# Forms\n\nThe sample keeps only the title of this part."
+        },
+        {
+          "name": "tables",
+          "text": "# Tables\n\nThe sample keeps only the title of this part."
+        }
+      ],
+      "versions": [
+        {
+          "version": "167c15b4",
+          "went": {
+            "tasks": 37,
+            "opened": 0,
+            "landed": 31,
+            "sent_back": 15,
+            "last_at": 1797602880000
+          }
+        },
+        {
+          "version": "05409539",
+          "went": {
+            "tasks": 34,
+            "opened": 0,
+            "landed": 21,
+            "sent_back": 15,
+            "last_at": 1797445320000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-171",
+          "title": "Plan picker",
+          "state": "running",
+          "at": 1797602880000,
+          "opened": false,
+          "sent_back": false
+        },
+        {
+          "project": "hostforge",
+          "id": "T-188",
+          "title": "Checkout page",
+          "state": "paused",
+          "at": 1797600120000,
+          "opened": false,
+          "sent_back": true
+        },
+        {
+          "project": "hostforge",
+          "id": "T-250",
+          "title": "Checkout from the EU",
+          "state": "ready",
+          "at": 1797592920000,
+          "opened": false,
+          "sent_back": false
+        }
+      ]
+    },
+    "games": {
+      "skill": {
+        "name": "games",
+        "about": "Things that move and react sixty times a second.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "d9743975",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Games\n\nThings that move and react sixty times a second.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "d9743975",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "integrations": {
+      "skill": {
+        "name": "integrations",
+        "about": "Other companies’ services: their limits, their webhooks and their bad days. For anything that calls one.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "27df7227",
+        "parts": [
+          "webhooks"
+        ],
+        "went": {
+          "tasks": 9,
+          "opened": 9,
+          "landed": 6,
+          "sent_back": 3,
+          "last_at": 1797589320000
+        }
+      },
+      "text": "# Integrations\n\nOther companies’ services: their limits, their webhooks and their bad days. For anything that calls one.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.\n\n## More\n\n- `references/webhooks.md`",
+      "parts": [
+        {
+          "name": "webhooks",
+          "text": "# Webhooks\n\nThe sample keeps only the title of this part."
+        }
+      ],
+      "versions": [
+        {
+          "version": "27df7227",
+          "went": {
+            "tasks": 9,
+            "opened": 9,
+            "landed": 6,
+            "sent_back": 3,
+            "last_at": 1797589320000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-250",
+          "title": "Checkout from the EU",
+          "state": "ready",
+          "at": 1797589320000,
+          "opened": true,
+          "sent_back": false
+        }
+      ]
+    },
+    "invoices": {
+      "skill": {
+        "name": "invoices",
+        "about": "How invoices are numbered, rounded and stored here. For anything that writes or shows one.",
+        "own": true,
+        "comes": "files",
+        "patterns": [
+          "billing/**",
+          "*.invoice.py"
+        ],
+        "version": "41a30d1b",
+        "parts": [],
+        "went": {
+          "tasks": 36,
+          "opened": 0,
+          "landed": 33,
+          "sent_back": 9,
+          "last_at": 1797600900000
+        }
+      },
+      "text": "# Invoices\n\nHow invoices are numbered, rounded and stored here. For anything that writes or shows one.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "41a30d1b",
+          "went": {
+            "tasks": 36,
+            "opened": 0,
+            "landed": 33,
+            "sent_back": 9,
+            "last_at": 1797600900000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-212",
+          "title": "Invoice generation",
+          "state": "sent_back",
+          "at": 1797600900000,
+          "opened": false,
+          "sent_back": true
+        },
+        {
+          "project": "hostforge",
+          "id": "T-224",
+          "title": "Proration",
+          "state": "ready",
+          "at": 1797598140000,
+          "opened": false,
+          "sent_back": false
+        },
+        {
+          "project": "hostforge",
+          "id": "T-150",
+          "title": "Billing contract v3",
+          "state": "merged",
+          "at": 1797590940000,
+          "opened": false,
+          "sent_back": true
+        }
+      ]
+    },
+    "isolation": {
+      "skill": {
+        "name": "isolation",
+        "about": "Running what you do not trust: containers, virtual machines and their limits.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "f362848e",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Isolation\n\nRunning what you do not trust: containers, virtual machines and their limits.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "f362848e",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "language-models": {
+      "skill": {
+        "name": "language-models",
+        "about": "Programs that ask a language model: prompts, costs, limits and checking the answers.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "03bd2e16",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Language models\n\nPrograms that ask a language model: prompts, costs, limits and checking the answers.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "03bd2e16",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "libraries": {
+      "skill": {
+        "name": "libraries",
+        "about": "Code that other code builds on: a small surface, versions and no surprises.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "10be7216",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Libraries\n\nCode that other code builds on: a small surface, versions and no surprises.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "10be7216",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "mobile-apps": {
+      "skill": {
+        "name": "mobile-apps",
+        "about": "Apps on a phone: small screens, no network, and the stores’ rules.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "*.swift",
+          "*.kt"
+        ],
+        "version": "0964feeb",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Mobile apps\n\nApps on a phone: small screens, no network, and the stores’ rules.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "0964feeb",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "money": {
+      "skill": {
+        "name": "money",
+        "about": "Amounts, currencies, taxes and rounding. For everything that adds up what somebody pays.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "8e2859ad",
+        "parts": [
+          "rounding"
+        ],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Money\n\nAmounts, currencies, taxes and rounding. For everything that adds up what somebody pays.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.\n\n## More\n\n- `references/rounding.md`",
+      "parts": [
+        {
+          "name": "rounding",
+          "text": "# Rounding\n\nThe sample keeps only the title of this part."
+        }
+      ],
+      "versions": [
+        {
+          "version": "8e2859ad",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "operations": {
+      "skill": {
+        "name": "operations",
+        "about": "Keeping a service up: deploys, backups, alarms and the night it goes wrong.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "037b994e",
+        "parts": [
+          "backups"
+        ],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Operations\n\nKeeping a service up: deploys, backups, alarms and the night it goes wrong.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.\n\n## More\n\n- `references/backups.md`",
+      "parts": [
+        {
+          "name": "backups",
+          "text": "# Backups\n\nThe sample keeps only the title of this part."
+        }
+      ],
+      "versions": [
+        {
+          "version": "037b994e",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "performance": {
+      "skill": {
+        "name": "performance",
+        "about": "Making something measurably faster. For work that names a number to reach.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "8d86dde8",
+        "parts": [],
+        "went": {
+          "tasks": 3,
+          "opened": 3,
+          "landed": 1,
+          "sent_back": 0,
+          "last_at": 1797572520000
+        }
+      },
+      "text": "# Performance\n\nMaking something measurably faster. For work that names a number to reach.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "8d86dde8",
+          "went": {
+            "tasks": 3,
+            "opened": 3,
+            "landed": 1,
+            "sent_back": 0,
+            "last_at": 1797572520000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-260",
+          "title": "Staging stack",
+          "state": "running",
+          "at": 1797572520000,
+          "opened": true,
+          "sent_back": false
+        }
+      ]
+    },
+    "research": {
+      "skill": {
+        "name": "research",
+        "about": "Finding something out and writing it down so that others can act on it. For notes, comparisons and decisions.",
+        "own": false,
+        "comes": "research",
+        "patterns": [],
+        "version": "43ae61d9",
+        "parts": [],
+        "went": {
+          "tasks": 24,
+          "opened": 0,
+          "landed": 24,
+          "sent_back": 5,
+          "last_at": 1797592920000
+        }
+      },
+      "text": "# Research\n\nFinding something out and writing it down so that others can act on it. For notes, comparisons and decisions.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "43ae61d9",
+          "went": {
+            "tasks": 24,
+            "opened": 0,
+            "landed": 24,
+            "sent_back": 5,
+            "last_at": 1797592920000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-150",
+          "title": "Billing contract v3",
+          "state": "merged",
+          "at": 1797592920000,
+          "opened": false,
+          "sent_back": true
+        }
+      ]
+    },
+    "security": {
+      "skill": {
+        "name": "security",
+        "about": "Who may do what, secrets, and input nobody can trust. For sign-in, permissions and everything a stranger can send.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "f48ef52e",
+        "parts": [
+          "sessions",
+          "uploads"
+        ],
+        "went": {
+          "tasks": 22,
+          "opened": 22,
+          "landed": 15,
+          "sent_back": 6,
+          "last_at": 1797600600000
+        }
+      },
+      "text": "# Security\n\nWho may do what, secrets, and input nobody can trust. For sign-in, permissions and everything a stranger can send.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.\n\n## More\n\n- `references/sessions.md`\n- `references/uploads.md`",
+      "parts": [
+        {
+          "name": "sessions",
+          "text": "# Sessions\n\nThe sample keeps only the title of this part."
+        },
+        {
+          "name": "uploads",
+          "text": "# Uploads\n\nThe sample keeps only the title of this part."
+        }
+      ],
+      "versions": [
+        {
+          "version": "f48ef52e",
+          "went": {
+            "tasks": 22,
+            "opened": 22,
+            "landed": 15,
+            "sent_back": 6,
+            "last_at": 1797600600000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-188",
+          "title": "Checkout page",
+          "state": "paused",
+          "at": 1797600600000,
+          "opened": true,
+          "sent_back": true
+        },
+        {
+          "project": "hostforge",
+          "id": "T-241",
+          "title": "Contract tests",
+          "state": "running",
+          "at": 1797597840000,
+          "opened": true,
+          "sent_back": false
+        }
+      ]
+    },
+    "servers": {
+      "skill": {
+        "name": "servers",
+        "about": "Setting up a machine so that it can be set up again: packages, services, users and disks.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "ansible/**",
+          "*.service"
+        ],
+        "version": "2e581364",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Servers\n\nSetting up a machine so that it can be set up again: packages, services, users and disks.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "2e581364",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "tests": {
+      "skill": {
+        "name": "tests",
+        "about": "Tests that fail when the work breaks, and only then. For new tests and for ones that fail now and then.",
+        "own": false,
+        "comes": "files",
+        "patterns": [
+          "tests/**",
+          "*.test.*",
+          "*_test.*"
+        ],
+        "version": "22281a88",
+        "parts": [
+          "timing"
+        ],
+        "went": {
+          "tasks": 39,
+          "opened": 12,
+          "landed": 28,
+          "sent_back": 9,
+          "last_at": 1797602400000
+        }
+      },
+      "text": "# Tests\n\nTests that fail when the work breaks, and only then. For new tests and for ones that fail now and then.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.\n\n## More\n\n- `references/timing.md`",
+      "parts": [
+        {
+          "name": "timing",
+          "text": "# Timing\n\nThe sample keeps only the title of this part."
+        }
+      ],
+      "versions": [
+        {
+          "version": "22281a88",
+          "went": {
+            "tasks": 39,
+            "opened": 12,
+            "landed": 28,
+            "sent_back": 9,
+            "last_at": 1797602400000
+          }
+        }
+      ],
+      "recent": [
+        {
+          "project": "hostforge",
+          "id": "T-241",
+          "title": "Contract tests",
+          "state": "running",
+          "at": 1797602400000,
+          "opened": false,
+          "sent_back": false
+        },
+        {
+          "project": "hostforge",
+          "id": "T-150",
+          "title": "Billing contract v3",
+          "state": "merged",
+          "at": 1797599640000,
+          "opened": true,
+          "sent_back": true
+        }
+      ]
+    },
+    "texts": {
+      "skill": {
+        "name": "texts",
+        "about": "What a page says to people: labels, errors, empty pages and mails.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "c931a402",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Texts\n\nWhat a page says to people: labels, errors, empty pages and mails.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "c931a402",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "visual-design": {
+      "skill": {
+        "name": "visual-design",
+        "about": "How a page looks as if one person made it: type, spacing, colour and rest for the eye.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "54333dc9",
+        "parts": [
+          "colour"
+        ],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Visual design\n\nHow a page looks as if one person made it: type, spacing, colour and rest for the eye.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.\n\n## More\n\n- `references/colour.md`",
+      "parts": [
+        {
+          "name": "colour",
+          "text": "# Colour\n\nThe sample keeps only the title of this part."
+        }
+      ],
+      "versions": [
+        {
+          "version": "54333dc9",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    },
+    "vulnerability-checks": {
+      "skill": {
+        "name": "vulnerability-checks",
+        "about": "Looking for weaknesses in a project you are allowed to test, and writing them down.",
+        "own": false,
+        "comes": "asked",
+        "patterns": [],
+        "version": "6b881e06",
+        "parts": [],
+        "went": {
+          "tasks": 0,
+          "opened": 0,
+          "landed": 0,
+          "sent_back": 0,
+          "last_at": null
+        }
+      },
+      "text": "# Vulnerability checks\n\nLooking for weaknesses in a project you are allowed to test, and writing them down.\n\n## In the sample run\n\nThe sample keeps only the first lines of this skill. On your own machine its whole text is here.",
+      "parts": [],
+      "versions": [
+        {
+          "version": "6b881e06",
+          "went": {
+            "tasks": 0,
+            "opened": 0,
+            "landed": 0,
+            "sent_back": 0,
+            "last_at": null
+          }
+        }
+      ],
+      "recent": []
+    }
+  }
+}

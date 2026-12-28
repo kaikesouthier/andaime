@@ -1,0 +1,27 @@
+{
+  "agents": [
+    {
+      "doing": "cargo test -p demo (0m 12s)",
+      "id": "builder-01",
+      "role": "Builder",
+      "since": 1797599700000,
+      "state": "tool",
+      "task": "T-001",
+      "task_title": "Checkout page"
+    }
+  ],
+  "facts": [
+    "linux x86_64",
+    "8 CPUs",
+    "16 GB",
+    "4 slots",
+    "container",
+    "sandboxes",
+    "heavy"
+  ],
+  "id": "w-01",
+  "name": "worker-01",
+  "running": 2,
+  "slots": 4,
+  "state": "online"
+}

@@ -1,0 +1,19 @@
+{
+  "playbooks": [
+    {
+      "clusters": [
+        "Storefront"
+      ],
+      "live": "1a2b3c4d",
+      "name": "build-web",
+      "versions": [
+        {
+          "at": 1797596400000,
+          "hash": "1a2b3c4d",
+          "note": "from andaime.toml",
+          "tokens": 350
+        }
+      ]
+    }
+  ]
+}

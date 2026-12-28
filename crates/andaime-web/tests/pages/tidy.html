@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What only looks unfinished</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+header { display: block; padding: 12px 0; } .bar, main, .foot { max-width: 1000px; margin: 0 auto; padding: 0 24px; } .bar { display: flex; gap: 24px; align-items: center; justify-content: space-between; }
+.logo { display: flex; gap: 8px; align-items: center; min-height: 44px; font-weight: 700; text-decoration: none; } .logo b { font-weight: 400; } .menu { display: none; }
+@media (min-width: 900px) { .menu { display: flex; gap: 8px; } }
+.way { padding: 0; } .way ol { display: flex; gap: 8px; align-items: center; list-style: none; padding: 0; margin: 16px 0; } .way a { padding: 4px 0; }
+h2 { margin: 48px 0 16px; } main ul { padding-left: 20px; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; } .tags span, .chip { padding: 2px 10px; border-radius: 99px; background: #e2e8f5; } .row { display: grid; gap: 16px; } .tile { padding: 20px; border: 1px solid #8390a8; border-radius: 10px; } .tile h3, .tile p { margin: 0 0 8px; }
+.columns { columns: 2 240px; column-gap: 16px; } .columns .tile { break-inside: avoid; margin-bottom: 16px; }
+.bricks { display: flex; gap: 16px; align-items: flex-start; } .bricks > div { flex: 1; display: grid; gap: 16px; }
+@media (min-width: 700px) { .row { grid-template-columns: repeat(3, 1fr); } .pair { grid-template-columns: 2fr 1fr; align-items: start; } .packed { grid-auto-rows: 10px; align-items: start; gap: 0 16px; } .packed > .tile { grid-row: span 14; } .packed > .long { grid-row: span 23; } .faq { grid-template-columns: 1fr 1fr; align-items: start; } }
+.price { font-size: 28px; font-weight: 700; } .price span { font-size: 16px; font-weight: 400; } .sign { display: flex; gap: 12px; align-items: flex-start; } .sign svg { flex: none; }
+.apps { align-items: flex-start; } .apps a { display: grid; justify-items: center; padding: 8px; } blockquote { margin: 0; } .faq summary h3 { display: inline; } .tint { background: none; color: var(--main); font-weight: 400; padding: 8px 16px; } .quiet { background: none; color: var(--main); padding: 8px 0; } .icon-only { display: flex; gap: 8px; align-items: center; background: none; color: inherit; font-weight: 400; padding: 8px 16px; }
+.pick { display: grid; list-style: none; padding: 0; width: 200px; border: 1px solid #8390a8; border-radius: 8px; } .pick button { width: 100%; text-align: left; background: none; color: inherit; font-weight: 400; padding: 10px 16px; border-radius: 0; }
+.hero { padding: 120px 0; text-align: center; } .named { list-style: none; padding: 0 !important; } .callout { border-left: 4px solid #1d4ed8; background: #eef3f6; padding: 16px; } .band { margin: 48px calc(50% - 50vw); padding: 48px calc(50vw - 50%); background: #eef3f6; }
+.ask { max-width: 480px; } .ask .group { padding-top: 16px; } .ask p { margin: 6px 0 0; } .prose { max-width: 65ch; } .prose a.plain { color: inherit; font-weight: 700; text-decoration: none; }
+.doc { display: grid; gap: 32px; } .side { padding: 0; } .side ul { display: block; margin: 0 0 16px; } .side a { font-size: 15px; padding: 6px 0; } .side p { margin: 0 0 4px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; } .side.thin.thin p { font-size: 20px; font-weight: 400; margin: 0; } .side.big ul { margin: 0; } .side.airy.airy p { font-size: 17.5px; margin: 28px 0 0; } .side.big p { font-size: 18px; font-weight: 700; text-transform: none; }
+.side.thin { max-width: 240px; } @media (min-width: 900px) { .doc { grid-template-columns: 200px 1fr 200px; } } .center { text-align: center; list-style-position: inside; padding: 0 !important; }
+.foot { display: grid; gap: 24px; grid-template-columns: repeat(2, 1fr); } .foot h3 { font-size: 16px; margin: 0 0 4px; } .foot ul { list-style: none; margin: 0; padding: 0; } .foot a { display: block; padding: 8px 0; text-decoration: none; } .foot .in ul { padding-left: 16px; }
+</style>
+</head>
+<body>
+<header><div class="bar"><a class="logo" href="good"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14 14 2l12 12-12 12z" fill="currentColor"/></svg><span>Tide<b>Book</b></span></a>
+<nav class="menu" aria-label="Main"><a href="good">Tides</a><a href="good">Harbours</a><a href="good">Prices</a></nav></div></header>
+<main>
+<nav class="way" aria-label="Breadcrumb"><ol><li><a href="good">Home</a></li><li aria-hidden="true">/</li><li><span>Harbours</span></li></ol></nav>
+<section class="hero"><h1>Room to breathe</h1><p>A first screen may well have a lot of air above and below its words.</p><p><a class="button" href="good">See the tides</a></p></section>
+<h2>Names in two pieces</h2>
+<p>Works with <span>Java</span><b>Script</b> and <i>Post</i><b>Script</b>, and is made by Open<b>Street</b>Map readers. <span>Netherlands</span> <span>European hub</span></p>
+<div class="tags"><span>Linux</span><span>Windows Server</span><span>Debian</span></div>
+<ul class="named"><li><strong>Netherlands</strong> <span>European hub</span></li><li><strong>Brazil:</strong><span> South American hub</span></li><li><strong>Portugal</strong><br><span>Atlantic hub</span></li></ul>
+<h2>Cards that differ on purpose</h2>
+<div class="columns"><article class="tile"><h3>Short</h3><p>One line.</p></article><article class="tile"><h3>Longer</h3><p>This one says a good deal more than its neighbour, and in a wall of bricks that is the whole point of it.</p></article><article class="tile"><h3>Middle</h3><p>Two lines at most, or so it seems from here.</p></article><article class="tile"><h3>Last</h3><p>One line.</p></article></div>
+<div class="bricks"><div><article class="tile"><h3>Ana</h3><p>Good.</p></article><article class="tile"><h3>Rui</h3><p>I have used it every morning for two years, and it was wrong once.</p></article></div><div><article class="tile"><h3>Eva</h3><p>I check the tide before I leave the house, and the page opens at once.</p></article><article class="tile"><h3>Tom</h3><p>Fine.</p></article></div></div>
+<div class="row packed"><article class="tile"><h3>One</h3><p>Short.</p></article><article class="tile long"><h3>Two</h3><p>A longer card in the same row, below which the next one begins right away, as in a wall of bricks.</p></article><article class="tile"><h3>Three</h3><p>Short.</p></article><article class="tile"><h3>Four</h3><p>Short.</p></article><article class="tile"><h3>Five</h3><p>Short.</p></article></div>
+<div class="row pair"><article class="tile"><h3>Today</h3><p>High water at 6:12 and at 18:40, low water in between, and wind from the west all day long.</p><p>Tomorrow it comes 50 minutes later.</p><p>The day after it is later again.</p></article><article class="tile"><h3>Moon</h3><p>Full on Friday.</p></article></div>
+<div class="row faq"><details class="tile" open><summary><h3>What is a tide?</h3></summary><p>The sea that rises and falls twice a day, for the moon pulls at it.</p></details><details class="tile"><summary><h3>What is a harbour?</h3></summary><p>A place for boats.</p></details><details class="tile"><summary><h3>Who made this?</h3></summary><p>We did.</p></details><details class="tile"><summary><h3>Is it free?</h3></summary><p>Yes.</p></details></div>
+<div class="row"><article class="tile"><h3>2 vCPU / 4 GB</h3><p class="price">€7.99<span>/mo</span></p><ul class="named"><li>2 vCPU</li><li>4 GB memory</li><li>40 GB disk</li></ul></article><article class="tile"><h3>4 vCPU / 8 GB</h3><p class="price">€14.99<span>/mo</span></p><ul class="named"><li>4 vCPU</li><li>8 GB memory</li><li>80 GB disk</li></ul></article><article class="tile"><h3>Sizes</h3><ul class="named"><li>500 GB</li><li>1 TB</li><li>2 TB</li></ul></article></div>
+<h2>What people say</h2>
+<div class="row faq"><div class="tile"><strong>Ana</strong><p>Good.</p></div><div class="tile"><strong>Rui</strong><p>I have used it every morning for two years now, in the harbour and at home, and it was wrong only once, on the day of the great storm, when everybody else was wrong too.</p></div><div class="tile"><strong>Eva</strong><p>Quick, and it never asks me anything.</p></div><div class="tile"><strong>Tom</strong><p>Fine.</p></div></div>
+<div class="row faq"><div class="tile"><h3>Lia</h3><blockquote>Good.</blockquote></div><div class="tile"><h3>Leo</h3><blockquote>I have used it every morning for two years now, in the harbour and at home, and it was wrong only once, on the day of the great storm, when everybody else was wrong too.</blockquote></div><div class="tile"><h3>Mia</h3><blockquote>Quick.</blockquote></div><div class="tile"><h3>Ben</h3><blockquote>Fine.</blockquote></div></div>
+<h2>A sign and its words</h2>
+<nav aria-label="Apps"><ul class="apps"><li><a href="good"><svg width="36" height="36" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="currentColor"/></svg>Tides</a></li><li><a href="good"><svg width="42" height="42" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" fill="currentColor"/></svg>Boats</a></li></ul></nav>
+<div class="sign"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Open all night</span></div>
+<div class="sign"><svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg><div><strong>Two lines</strong><br>from its top on</div></div>
+<p><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="vertical-align: -3px"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="2"/></svg> Checked by hand</p>
+<h2>Words that can be pressed</h2>
+<div class="tile"><h3>Account</h3><p>ana@example.org</p><button class="quiet" type="button">Sign out</button></div>
+<div class="tile"><h3>Alarm</h3><p>At high water.</p><button class="tint" type="button">Set another</button></div>
+<div class="tile"><h3>Files</h3><p>Three of them.</p><button class="icon-only" type="button"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2"/></svg>Add a file</button></div>
+<ul class="pick"><li><button type="button">Copy</button></li><li><button type="button">Rename</button></li></ul>
+<p class="prose">Whoever sails should know <a class="plain" href="good">how the tide works</a> before leaving, and <a href="good">what the wind does to it</a> as well.</p>
+<h2>Nothing here yet</h2>
+<div class="tile"><h3>No boats</h3><p>Add your first boat to see it here.</p><p><a class="button" href="good">Add a boat</a></p></div>
+<div class="tile"><h3>No messages</h3><p>They show here when somebody writes to you.</p></div>
+<div class="tile"><h3>No reports</h3><p>Send your first report from the harbour, with the radio on board.</p><a href="good">How to send a report</a></div>
+<section><h3>Set up in a minute</h3><p>No credit card needed.</p><p>Launch your first shop today.</p><p><a class="button" href="good">Start</a></p></section>
+<h2>A form with air</h2>
+<form class="ask"><div><label for="name">Name</label><input id="name"><p>As it stands in your passport, for the harbour asks for it when you arrive.</p></div><div class="group"><h3>Your boat</h3><p>All of this may be changed later.</p></div><div><label for="boat">Name of the boat</label><input id="boat"></div></form>
+<div class="callout"><p>A note in the column, with a line at its left.</p></div>
+<div class="band"><p>A band over the whole width, without a line at its side.</p></div>
+<ul><li>A list whose second line begins below the first word, as every browser sets it, however long the sentence in it may become before it ends</li><li>Short</li></ul>
+<ul class="named"><li>First of all <span style="display: inline-block; width: 30px; height: 12px; background: #1d4ed8"></span></li></ul>
+<ul class="center"><li>A list in the middle, which begins somewhere else on each of its lines, and has its dots inside because of that, however long it is</li></ul>
+<h2>A page of a handbook</h2>
+<div class="doc"><nav class="side" aria-label="Handbook"><p>Begin</p><ul class="named"><li><a href="good">Install</a></li><li><a href="good">First tide</a></li></ul><p>Go on</p><ul class="named"><li><a href="good">Harbours</a></li><li><a href="good">Moons</a></li></ul></nav>
+<div class="prose"><p>The address of a page is written like <code>/account/sign-out</code> or <span style="font-family: monospace">/account/sign-out</span>, and the answer is <code>{"high": "6:12"}</code>. Half of it is true and/or useful.</p></div>
+<nav class="side big" aria-label="More"><p>Tides</p><ul class="named"><li><a href="good">High water</a></li><li><a href="good">Low water</a></li></ul><p>Boats</p><ul class="named"><li><a href="good">Sails</a></li><li><a href="good">Anchors</a></li></ul><p>Winds</p><ul class="named"><li><a href="good">North</a></li><li><a href="good">South</a></li></ul></nav></div>
+<nav class="side big thin" aria-label="Other books"><p>Download</p><ul class="named"><li><a href="good">As one file</a></li><li><a href="good">As a book</a></li></ul><p>Older ones</p><ul class="named"><li><a href="good">Last year</a></li><li><a href="good">The year before</a></li></ul><p>By others</p><ul class="named"><li><a href="good">Winds</a></li><li><a href="good">Clouds</a></li></ul></nav>
+<nav class="side big thin airy" aria-label="Help"><p>Ask for</p><ul class="named"><li><a href="good">A name</a></li><li><a href="good">A date</a></li></ul><p>Tell about</p><ul class="named"><li><a href="good">A mistake</a></li><li><a href="good">A delay</a></li></ul><p>Pages</p><ul class="named"><li><a href="good">Thanks</a></li><li><a href="good">Not found</a></li></ul></nav>
+</main>
+<footer><div class="foot"><div><h3>Product</h3><ul><li><a href="good">Tides</a></li><li><a href="account/sign-out">Leave</a></li></ul></div><div class="in"><h3>Company</h3><ul><li><a href="good">About</a></li><li><a href="good">Contact</a></li></ul></div></div></footer>
+</body>
+</html>

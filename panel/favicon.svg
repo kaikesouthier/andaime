@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Andaime">
+  <title>Andaime</title>
+  <!-- The Andaime mark at 16 to 32 px: no scaffold behind the A, heavier strokes, the deck on whole pixels. -->
+  <rect width="16" height="16" rx="3.5" fill="#0B3D2A"/>
+  <path d="M6.3 2h3.4l2.27 6H8.86L8 5.7 7.14 8H4.03Z" fill="#A9EFCB"/>
+  <path d="M3.27 10H6.38L4.87 14H1.75ZM12.73 10H9.62L11.13 14H14.25Z" fill="#3DDC97"/>
+  <path d="M1 8h14v2H1z" fill="#F7E3B0"/>
+</svg>

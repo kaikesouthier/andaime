@@ -1,0 +1,45 @@
+{
+  "detail_error": {
+    "detail": "T-404",
+    "error": "no such task",
+    "page": "tasks",
+    "project": "demo",
+    "status": 404,
+    "type": "page_error"
+  },
+  "page_error": {
+    "detail": null,
+    "error": "internal error; see the controller's log",
+    "page": "tasks",
+    "project": "demo",
+    "status": 500,
+    "type": "page_error"
+  },
+  "response_error": {
+    "error": "no such agent",
+    "id": "r2",
+    "ok": false,
+    "status": 404,
+    "type": "response"
+  },
+  "response_ok": {
+    "data": {
+      "status": {}
+    },
+    "id": "r1",
+    "ok": true,
+    "type": "response"
+  },
+  "subscription_error": {
+    "error": "no such agent",
+    "id": "agent:nobody",
+    "status": 404,
+    "type": "subscription_error"
+  },
+  "watch_error": {
+    "error": "no such project",
+    "project": "demo",
+    "status": 404,
+    "type": "watch_error"
+  }
+}

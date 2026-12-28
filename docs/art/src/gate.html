@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- How finished work lands on main. Rendered by render.mjs to gate-*.png. -->
+<html lang="en">
+<meta charset="utf-8" />
+<title>gate</title>
+<link rel="stylesheet" href="art.css" />
+<link rel="stylesheet" href="drawing.css" />
+<style>
+  .canvas { height: 722px; }
+  .change { display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center; padding: 7px 12px 8px; margin-top: 8px; font-size: 15px; line-height: 1.25; }
+  .change .mono { display: block; line-height: 18px; color: var(--accent); }
+  .change i { height: 22px; border-radius: 3px; background: var(--block); }
+  .change.off .mono { color: var(--warm-text); }
+  .change.off i { background: var(--warm); }
+  .tick.warm-t svg { color: var(--warm); }
+  .change:first-of-type { margin-top: 13px; }
+  .list { margin-top: 15px; display: grid; gap: 10px; }
+</style>
+<div class="canvas"></div>
+<script src="drawing.js"></script>
+<script>
+  const X = [34, 356, 678], W = 288, A = 142, HA = 312, B = 522, HB = 134;
+  put('<h1>Nothing lands unseen</h1><p class="lede">Finished changes are checked together, the way main will be once they are in.</p>');
+  for (const x of [17, 339, 661, 983]) pole(x, 124, 694);
+  plank(8, A + HA, 654); plank(8, B + HB, 984);
+
+  const change = (name, says, off) => `<div class="mini change${off ? ' off' : ''}"><i></i><span><span class="mono">${name}</span>${says}</span></div>`;
+  card(X[0], A, W, HA, 1, 'Finished changes', change('ticket', 'Boards only once') + change('refund', 'Money back to the card', true) + change('offline', 'Opens with no signal') + change('timetable', 'Summer in one go'));
+
+  card(X[1], A, W, HA, 2, 'Checked as one', `<svg viewBox="0 0 252 90" width="249" height="89" style="margin-top:14px;display:block">${[0, 1, 2, 3].map((i) => `<rect x="${i * 63.4}" y="0" width="60" height="27" rx="3" fill="var(--${i === 1 ? 'warm' : 'block'})"/>`).join('')}${[0, 1, 2, 3].map((i) => `<rect x="${i * 63.4}" y="30.5" width="60" height="27" rx="3" fill="var(--pole)" opacity=".75"/><rect x="${i * 63.4}" y="61" width="60" height="27" rx="3" fill="var(--pole)" opacity=".6"/>`).join('')}</svg><div class="list" style="margin-top:12px">${tick('It builds, and all tests pass')}${tick('Another agent read every change and looked at its pages')}${tick('One goal that worked no longer does: buying a ticket', 'cross', 'warm-t')}</div>`);
+
+  // Main: the wall that only grows.
+  const cols = 4, bw = 60, wall = [];
+  for (let r = 0; r < 9; r++) for (let c = 0; c < cols; c++) {
+    const fresh = r === 8;
+    if (fresh && c === 3) continue;
+    wall.push(`<rect x="${c * 63.4}" y="${(9 - r) * 31}" width="${bw}" height="27.5" rx="3" fill="var(--${fresh ? 'block' : 'pole'})" opacity="${fresh ? 1 : 0.75 - (7 - r) * 0.065}"/>`);
+  }
+  card(X[2], A, W, B + HB - A, 3, 'The others land', `<p>Three of the four are on main at once. Nobody waits for the one at fault.</p><div style="margin-top:13px">${tick('Every goal still works')}</div><svg viewBox="0 0 250 308" width="249" height="308" style="position:absolute;left:18px;bottom:18px;overflow:visible">${wall.join('')}${figure('guide', { x: 214, y: 60, scale: 1.75, flip: true })}</svg>`);
+
+  card(X[1], B, W, HB, 0, 'It hears why', '<p>&ldquo;Step 2: paid, and the money went straight back. Refund only what was cancelled.&rdquo;</p>', 'border-color:var(--warm)');
+  card(X[0], B, W, HB, 0, 'Its agent mends it', `<p style="width:150px">and hands it in again.</p><svg viewBox="0 0 96 70" width="96" height="70" style="position:absolute;right:16px;bottom:0;overflow:visible">${figure('work', { x: 28, y: 69, scale: 1.9 })}<rect x="50" y="53" width="40" height="15.5" rx="2" fill="var(--warm)"/></svg>`);
+
+  go(339, A + 158, 'right'); go(661, A + 158, 'right');
+  const D = A + HA + 39;
+  go(X[1] + 40, D, 'down', true); say(X[1] + 66, D - 11, 'One goes back');
+  go(339, B + 68, 'left', true);
+  go(X[0] + 40, D, 'up', true); say(X[0] + 66, D - 11, 'Next round');
+</script>
+</html>

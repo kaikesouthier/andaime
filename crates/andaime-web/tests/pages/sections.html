@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sections that do not agree</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+main { max-width: 1000px; margin: 0 auto; padding: 0 16px; }
+main section { margin: 48px 0; }
+table { width: 100%; border-collapse: collapse; } th, td { padding: 8px; text-align: left; }
+@media (max-width: 700px) { thead { display: none; } tbody tr, tbody th, tbody td { display: block; } }
+.plans h2 { font-size: 20px; } .compare h2 { font-size: 40px; } .more h2 { font-size: 30px; }
+.shrunk { display: flex; flex-direction: column; align-items: center; } .shrunk > div { width: fit-content; }
+</style>
+</head>
+<body>
+<header><a href="good">Rackworks</a></header>
+<main>
+<h1>Pay for what you use</h1>
+<section class="plans"><h2>Plans</h2><p>Three sizes, billed by the hour, and each can be changed at any time without moving a file.</p></section>
+<section class="compare"><h2>Compare plans</h2>
+<table class="compare">
+<thead><tr><th>Feature</th><th>Entry</th><th>Growth</th><th>Large</th></tr></thead>
+<tbody>
+<tr><th>Memory</th><td>4 GB</td><td>8 GB</td><td>32 GB</td></tr>
+<tr><th>Storage</th><td>80 GB</td><td>160 GB</td><td>320 GB</td></tr>
+</tbody>
+</table>
+</section>
+<section class="more shrunk"><div><h2>What every plan has</h2><ul><li>Hourly metering with a balance you can see</li><li>Daily backups at no extra cost</li></ul></div></section>
+<section class="more"><h2>How you pay</h2><p>With a card or a bank transfer, before the month begins, and nothing is taken without asking.</p></section>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

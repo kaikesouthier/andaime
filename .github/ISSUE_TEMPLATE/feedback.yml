@@ -1,0 +1,20 @@
+name: A rough edge
+description: It works, but it was confusing, slow, or more trouble than it should be.
+labels: [feedback]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you want to do, and where did it get rough?
+      description: A sentence that was not clear, a step you had to guess, a message that did not help. Small things count.
+    validations:
+      required: true
+  - type: textarea
+    id: better
+    attributes:
+      label: What would have helped?
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `andaime --version` says.

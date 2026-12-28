@@ -1,0 +1,451 @@
+# Andaime controller settings. Copy to /etc/andaime/andaime.toml (or pass --config).
+# Unknown keys are refused, so a typo fails at start instead of being ignored.
+
+[controller]
+data_dir = "/var/lib/andaime"        # state, CA, owner token; owner-only
+panel_listen = "0.0.0.0:7300"        # the web panel
+panel_tls = true                     # false only behind a reverse proxy that does TLS
+worker_listen = "0.0.0.0:7301"       # workers dial in here (always mutual TLS)
+names = []                           # extra DNS names / IPs for the certificate, e.g. ["203.0.113.10"]
+heartbeat_secs = 10                  # workers report this often (1 to 300)
+offline_after_secs = 35              # a silent worker counts as offline; at least 2 x heartbeat_secs
+keep_history_days = 30               # events and finished execs older than this are deleted
+# keep_output_days = 14              # drop call outputs and ended sessions' messages older than this, to
+                                     # save disk; what open tasks or a researcher's files need always
+                                     # stays. Left out (the default), nothing is dropped
+# max_running_projects = 16          # how many projects may run at once; they share workers and budget
+# release_key = "/etc/andaime/release.pub"  # the public key worker updates must be signed with
+
+[project]
+name = "hostforge"
+description = "a full web hosting company site"
+phases = ["discover", "build", "harden", "run"]
+# Lease model (default "legacy"): every task's `files` is a hard lease and overlapping tasks never
+# run together; "optimistic" runs overlapping writers in their own checkouts and lets the merge
+# gate auto-merge or send the second back with the conflict files (only `exclusive` scopes and
+# serial tasks serialize). Legacy is the kill switch; a run's first optimistic start migrates its
+# non-terminal serial build tasks once. `max_conflict_send_backs` (0 = max_send_backs, 0 to 100)
+# bounds merge-conflict send-backs separately under the optimistic model.
+# lease_model = "legacy"
+# max_conflict_send_backs = 0
+# Dynamic pool extras (off by default): with `pool_autoscale = true`, the pool may add or
+# re-activate `extra` agents in configured worker clusters up to `pool_max_extra` rows (active
+# and retired; 1 to 256 when on) and `pool_max_extra_per_cluster` active per cluster (1 to 256),
+# at most `pool_scale_step` per cluster per pass (1 to 64), and retire idle extras after
+# `pool_scale_down_after_secs` of quiet (1 to 86400). Configured agents stay the permanent floor;
+# rows are never deleted. `pool_max_queue_wait_ms` (0 to 3600000; 0 disables wait backpressure).
+# pool_autoscale = false
+# pool_max_extra = 8
+# pool_max_extra_per_cluster = 2
+# pool_scale_step = 1
+# pool_scale_every_secs = 30
+# pool_scale_down_after_secs = 180
+# pool_max_queue_wait_ms = 60000
+#
+# The first wave (off by default; a project made in the panel has 60): a new project with a brief begins
+# with ten agents that find things out and ten that plan, each writing one document, and one agent makes
+# `docs/PLAN.md` of them before anything is built. This is the most documents they write, those that
+# answer their open questions among them (0, or 20 to 1000). Clusters with `master = "research"` and
+# `master = "plan"` have the agents for it.
+# wave_tasks = 0
+#
+# How many tasks the merge gate checks at once (1 to 64, default 4), each in a checkout of its own.
+# The live kill switch is `gate.parallel_off.<run_id>` (POST /api/projects/{project}/gate/parallel).
+# gate_parallelism = 4
+# How many of them one worker may check at once (1 to 16, default 1): together they run at most
+# `gate_per_worker` times the workers that can check. Above 1 for workers with cores to spare.
+# gate_per_worker = 1
+# How many tasks that passed may land together after one more run of the checks (1 to 8, default 8).
+# With 1, every landing makes the other tasks in the gate start over.
+# gate_batch_size = 8
+#
+# Several projects at once share the providers' accounts: their streams, starts and the day's budget.
+# While others want the same account, a project gets its part of the streams and starts by `weight`
+# (0.1 to 10, default 1): one with 2 gets twice what one with 1 gets. What it does not use, the
+# others get.
+# weight = 1.0
+#
+# Helper tasks (off by default): with `helper_tasks = true`, a running builder or researcher gets
+# the `spawn_helper` tool and may delegate one research child task in its own cluster. Caps:
+# helper rows ever created per parent (1..64), open helpers per parent (1..max_children),
+# nesting depth (0 = only top-level tasks, max 4), and helper rows per run (any state, 1..1000).
+# Only research helpers are enabled; a helper never takes a model-supplied `done_test`; a parent's
+# `finish` waits until every helper has merged or been replaced.
+# helper_tasks = false
+# max_children_per_task = 3
+# max_open_children_per_task = 2
+# max_helper_depth = 0
+# max_helper_tasks_per_run = 20
+#
+# What every change must meet: how the product looks, reads and behaves. The planner, the agents and
+# the auditor read it in every session, so keep it to what matters (at most 24 KB). It belongs in
+# `[project]`, next to `goal`.
+# A section with a `for:` line right below its heading goes only to tasks that change such files:
+# `pages`, `programs`, `research`, or file patterns. Keep it to what is special about the project:
+# how good work of a kind is done in general is in the skills (`skills/`), and every line here takes
+# room from an agent's work.
+# standards = """
+# We sell to people who have been let down before: never promise what we cannot prove.
+#
+# ## Look
+# for: pages
+# The colours and sizes are in design/tokens.json; no page has its own.
+#
+# ## Money
+# for: billing/** *.sql
+# Whole cents, and every booking has two sides.
+# """
+#
+# Pages: a change to a file that shows on a page is finished and merged only by an agent that
+# looked at the page with the `look` tool. Style sheets, HTML, templates and components count by
+# themselves; name what else shows (content files, code that renders pages), and what does not.
+# Now and then, when main has moved, the machine also opens the finished pages itself and has what is
+# wrong with them repaired. `look = false` turns both off.
+# [project.pages]
+# look = true
+# files = ["site/content/**", "site/app/**"]
+# ignore = ["emails/**"]
+#
+# Finish-time preflight and verified check cache (both off by default). With `pre_gate = true`,
+# `finish` runs the checks that set `pre_gate = true`, and the task's done-test unless
+# `pre_gate_done_test = false`, on a fresh clean checkout of the pushed head under a hard budget. A
+# done-test that is one of the gate's checks with more than 5 minutes is left to the gate.
+# A real failure keeps the task running with no gate entry; timeouts/infrastructure fail open to
+# the gate. With `cache = "run"` a passing check is remembered for 24 h for the exact run,
+# project, slot, tree, base, command, timeout, worker boot, OS/arch, shell environment and
+# toolchain probe output; only an exact hit replaces a gate run. Commands that read git history
+# (`HEAD^`, reflogs) or external mutable services must leave the cache off (or set `cache = "off"`
+# on that check). `toolchain_probe` is required for `cache = "run"` and its output must change
+# when the toolchain does. `pre_gate_timeout_secs` (1 to 3600) covers checkout, probe and checks.
+# [project.gate]
+# pre_gate = false
+# pre_gate_done_test = true
+# pre_gate_timeout_secs = 300
+# cache = "off"
+# toolchain_probe = "command -v cargo && cargo --version && rustc --version"
+#
+# Per-check knobs in `[[project.checks]]`:
+#   pre_gate = true    # run this check at finish (requires project.gate.pre_gate = true)
+#   gate = false       # only finish runs it: for the quick parts of a long check, which the gate
+#                      # runs whole (requires pre_gate = true)
+#   ignore = ["docs/**"]   # finish leaves it out when the change touches nothing else
+#   cache = "run"      # requires project.gate.cache = "run"; "off" opts the check out
+
+# The clusters of the mesh. `master` is one of plan, research, build, audit, dispatch.
+[[clusters]]
+id = "research"
+name = "Research"
+master = "research"
+network_profile = "research-pool"
+
+[[clusters]]
+id = "store"
+name = "Storefront"
+master = "build"
+network_profile = "builders-allowlist"
+
+[[clusters]]
+id = "panel"
+name = "Control panel"
+master = "build"
+network_profile = "builders-allowlist"
+
+[[clusters]]
+id = "prov"
+name = "Provisioning"
+master = "build"
+network_profile = "wg-staging"
+
+[[clusters]]
+id = "bill"
+name = "Billing"
+master = "build"
+network_profile = "builders-allowlist"
+
+[[clusters]]
+id = "audit"
+name = "Audit"
+master = "audit"
+network_profile = "offline"
+
+[[clusters]]
+id = "ops"
+name = "Ops"
+master = "dispatch"
+network_profile = "wg-staging"
+
+[[clusters]]
+id = "improve"
+name = "Improve"
+master = "plan"
+network_profile = "research-pool"
+
+[[clusters]]
+id = "arch"
+name = "Architecture"
+master = "plan"
+network_profile = "builders-allowlist"
+
+# Agent sandboxes: with `enabled = true`, every call an agent makes on its worker runs in that
+# agent's own Docker container (its folder only, no capabilities, these limits), on a worker that
+# reports sandboxes ready (install it with `install-worker.sh --docker`). An agent no worker can
+# take waits and is reported; it never runs without its sandbox. Off: agents run as the worker.
+[sandbox]
+enabled = false
+# image = "my-sandbox:1"               # default: the one the workers build by themselves
+cpus = 2                             # per sandbox, e.g. 0.5
+memory_mb = 8192                     # per sandbox, and half as much again in swap; at most half of its machine's
+pids = 4096                          # processes and threads per sandbox
+# The merge gate's checks run in sandboxes too, one per checkout, with every tool the repository
+# declares (`mise.toml`, `.tool-versions`, `Aptfile` and the like). By default a check may use every
+# CPU of its worker.
+# [sandbox.gate]
+# cpus = 256
+# memory_mb = 12288
+# pids = 8192
+# network_profile = "direct"
+
+# The owner's desk: a control agent that turns what needs the owner (the overseer's questions,
+# budget and balance alarms, security findings, a worker only the owner can fix) into short
+# decision and status cards on the Overview. What the machine resolves by itself never reaches
+# it. Its model is `desk` in [roles], by default the overseer's, and its usage counts under its
+# own role. Off, or past the budget's cap, the attention list is still sorted by the rules in code.
+[desk]
+enabled = true
+every_secs = 60                      # at most one desk pass this often; what comes meanwhile waits
+
+# Web search for agents (`web_search`): the free services that need no account come first
+# (DuckDuckGo, Marginalia, Wikipedia, GitHub, Stack Exchange, Hacker News). When they give too
+# little, a self-hosted SearXNG (or a gateway in front of one) is asked (see
+# deploy/searxng/README.md), then the Brave Search API if BRAVE_SEARCH_API_KEY is in the
+# controller's environment (.env, never here).
+[search]
+# A direct SearXNG (its JSON API must be on: search.formats: json) or a gateway's endpoint
+# (its path ending in /search, such as http://10.0.0.5:8080/v1/search):
+# searxng_url = "http://10.0.0.5:8888"
+# For a gateway that wants a key: the environment variable's NAME, never the key itself.
+# searxng_api_key_env = "SEARXNG_API_KEY"
+# How the key travels: "x-api-key" (default, X-API-Key header) or "bearer".
+# searxng_auth = "x-api-key"
+# A search service of your own that answers in SearXNG's form is asked before all of these, which then
+# only fill in. Its key travels as `Authorization: Bearer`.
+# [search.first]
+# url = "https://search.example.org"
+# api_key_env = "OWN_SEARCH_KEY"
+
+# A proxy for the workers' web tools (web_fetch and browse), for networks that need one. Its URL, with
+# the user name and password in it, is in the controller's env file or environment, named here; never in
+# this file.
+[web]
+# proxy_url_env = "WEB_PROXY_URL"
+
+# Projects that read thousands of pages, all of them together under one limit: the controller fetches every page
+# itself, once, one at a time from each site, keeps to its robots.txt, and leaves a site alone that refuses until you
+# release it. Such a project names its `sites`; it has no other way out. See docs/ARCHITECTURE.md, "Reading the web under one limit".
+# [reading.tables]
+# projects = ["tables-a", "tables-b"]
+# user_agent = "TableBot/1.0 (+https://example.org/about-our-bot)"
+# every_secs = 1              # from one request to a site to the next
+# keep_days = 30              # how long a page is given from the store
+# pages_per_site = 20         # no more than these of one site, ever; left out: as many as they need
+# web_pages_only = true       # HTML and plain text; anything else is dropped after its headers
+# refusals_are_final = true   # a site that refused is never asked again, whoever releases it
+# [reading.tables.hosts]      # sites with a longer pause
+# "api.example.org" = 60
+
+# Services with a hidden key: agents' commands and the gate's checks use a real service at the
+# address in a variable, and never see its key. The controller checks each request against `allow`
+# (`METHOD /path`; `*` is one segment of it, `**` at its end the rest) and the limits, and adds the
+# key. Nothing else passes. See "Services with a hidden key" in docs/ARCHITECTURE.md.
+#
+# A data API of which one question may be asked. Its key is in the controller's env file or
+# environment, named here; never in this file.
+# [services.census]
+# url = "https://census.example"
+# projects = ["fieldwork"]             # the projects that may use it
+# env = "CENSUS_URL"                   # the variable with its address in their commands
+# about = "Counts of companies. Ask `$CENSUS_URL/api/v1/count?...`, and each question once: keep the answer."
+# header = "X-API-Key"
+# key_env = "CENSUS_API_KEY"
+# allow = ["GET /api/v1/count"]
+# at_once = 2                          # limits, of all its users together
+# per_day = 2000                       # from midnight to midnight UTC
+#
+# A Proxmox for tests, with a certificate of its own. Its key is in a file only the controller's user
+# can read, one line: `Authorization: PVEAPIToken=user@realm!name=secret`. Leave /access/ out of the
+# rules: a key that can make keys gives one away.
+# [services.proxmox]
+# url = "https://203.0.113.7:8006"
+# projects = ["bookshop"]
+# env = "PROXMOX_URL"
+# about = "A real Proxmox VE for tests of what makes and changes virtual machines. Its API is below `$PROXMOX_URL/api2/json/`."
+# header_file = "/etc/andaime/testbeds/proxmox.header"
+# # openssl s_client -connect 203.0.113.7:8006 </dev/null | openssl x509 -noout -fingerprint -sha256
+# # and hold it against what the Proxmox itself shows under Certificates.
+# cert_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+# allow = [
+#   "GET /api2/json/**",
+#   "* /api2/json/nodes/*/qemu/**",
+#   "* /api2/json/nodes/*/lxc/**",
+#   "* /api2/json/nodes/*/storage/*/content/**",
+#   "POST /api2/json/nodes/*/storage/*/upload",
+#   "POST /api2/json/nodes/*/storage/*/download-url",
+#   "DELETE /api2/json/nodes/*/tasks/*",
+# ]
+# max_body_kb = 8388608                # 8 GB, for images; 1 MB by default
+# # A program for whoever asks at `$PROXMOX_URL/.helper`, so that not every agent writes its own. A copy of
+# # deploy/services/proxmox_server.py with the ids of your images at its top.
+# helper = "/etc/andaime/services/proxmox_server.py"
+# # The workers that reach the machines made in a place, where not all do.
+# workers = ["w-02", "w-03"]
+# # Places: what only one call may use at a time. It asks for one with `$PROXMOX_URL/.place` and has it
+# # until it ends. The keys are yours to name.
+# [[services.proxmox.places]]
+# ids = "9100-9119"
+# addresses = "203.0.113.20,203.0.113.21"
+# [[services.proxmox.places]]
+# ids = "9120-9139"
+# addresses = "203.0.113.22,203.0.113.23"
+# # Tidies up a place before it is given out again: this one removes the guests with these ids.
+# [services.proxmox.release]
+# command = "/etc/andaime/services/proxmox-release.sh"   # deploy/services/proxmox-release.sh
+# timeout_secs = 300
+
+# Network profiles, named by `network_profile` above. Built in: "direct" (unfiltered: anything,
+# the cloud metadata endpoint and the local network included) and "offline" (no network).
+# A project made in the panel's API can be held to one as a whole, its checks included (`network`), or name
+# the only sites it may open itself (`sites`).
+# An allowlist lets out only its hosts, through the worker's egress proxy: `host`, `*.domain`
+# (names below it) or an address, each with an optional `:port` (default 80 and 443). Names
+# must lead to public addresses; reach a private network by naming its addresses.
+[network.profiles.builders-allowlist]
+kind = "allowlist"
+# The words of a web search leave from the controller, past this list: without this line there is no search.
+web_search = true
+hosts = ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org", "static.crates.io", "index.crates.io", "github.com", "codeload.github.com"]
+
+[network.profiles.research-pool]
+kind = "direct"                      # researchers read the web
+
+[network.profiles.wg-staging]
+kind = "allowlist"
+hosts = ["10.66.0.10:443", "10.66.0.10:22"]   # the staging hosts, over WireGuard, by address
+
+# Model providers (OpenAI-compatible). Keys and URLs come from the environment (see .env.example),
+# never from here. Every request, retries included, goes through its account's limiter.
+#
+# The limiter paces request STARTS per provider account with a token bucket; concurrency is only a
+# cap. A 429 pauses every start of the account for exactly its Retry-After (plus at most 250 ms of
+# jitter), cuts the rate a little, and the rate climbs back within seconds once the 429s stop.
+
+# `bulk`: the provider that runs the many workers. The name is yours to choose; the model names below stand for
+# the ones your provider has.
+[providers.bulk]
+base_url_env = "BULK_BASE_URL"
+api_key_env = "BULK_API_KEY"
+model = "big-model"
+lane = "bulk"
+accepts_images = true
+# Providers of one account share one limiter and must declare the same limits; a second key of the
+# same account gives no extra capacity unless it is a slot in this provider's key pool below.
+# Defaults to the provider's id.
+account = "bulk"
+
+# Optional key pool: several credentials (and optional endpoint overrides) behind this one
+# logical provider. The provider's base_url/base_url_env, api_key_env, limits and streams are
+# defaults each key inherits; keys with their own limits override field by field. Secrets stay in
+# the environment (names only, never here). A key whose variable is unset or whose client cannot
+# be built is skipped with a warning; the provider is left out only if no key is usable.
+# `rate_scope = "key"` (default) gives every key its own limiter and pause, which doubles capacity
+# only if the provider limits per credential; `rate_scope = "account"` shares one limiter per
+# billing account (failover without extra rate). `billing_account` overrides the provider's
+# `account` per key for separate daily budgets. The scheduler pool is one per provider with the
+# sum of its enabled keys' streams. Put the second key in the environment, e.g.
+# BULK_API_KEY_2=... in the controller's env file or environment.
+# rate_scope = "key"
+# [[providers.bulk.keys]]
+# id = "k1"
+# api_key_env = "BULK_API_KEY"
+# streams = 24
+# weight = 1
+# [[providers.bulk.keys]]
+# id = "k2"
+# api_key_env = "BULK_API_KEY_2"
+# streams = 24
+# limits = { max_rps = 2, max_concurrency = 48 }
+# # Optional endpoint override: base_url = "https://other.example/v1", or base_url_env = "...".
+# # billing_account = "bulk-b"   # separate budget; needs its own [budget.bulk-b]
+# # enabled = true
+
+[providers.bulk.limits]
+max_rps = 2                 # request starts per second for the whole account
+climb_rps = 0               # while requests wait and no 429 comes, climb slowly past max_rps to this; 0: never
+burst = 1                   # starts allowed at once; 0: ceil(max_rps)
+max_concurrency = 64        # streams open at once: an agent budget, not the provider's limit
+max_tpm = 0                 # tokens per minute; 0: no token budget
+reserve_for_control = 4     # stream permits only the control lane may take
+min_rps = 0.25              # a 429 never cuts the rate below this
+decrease_factor = 0.8       # a 429 multiplies the rate by this (at most once a second)
+recover_after_secs = 3      # quiet time after the last 429 before the rate climbs
+increase_every_secs = 1.5   # then one step this often
+increase_step = 0           # 0: max_rps / 10
+default_pause_secs = 1      # pause after a 429 without Retry-After; doubles per 429 in a row
+max_backoff_secs = 8        # cap on that doubling
+
+# The paid provider of the machine's own few agents: the overseer, the masters and the watchdogs. Never task work.
+[providers.deepseek]
+base_url_env = "DEEPSEEK_BASE_URL"
+api_key_env = "DEEPSEEK_API_KEY"
+model = "deepseek-v4-pro"
+fast_model = "deepseek-flash"  # watchdogs
+lane = "control"
+
+[providers.deepseek.limits]
+max_rps = 2
+max_concurrency = 8
+
+# Which provider and model serves each kind of agent. A project made in the panel uses these too: without
+# this section no project can start. `planner` and `audit` are the master's unless you name them, and `desk`
+# the overseer's.
+[roles]
+overseer = { provider = "deepseek", model = "deepseek-v4-pro" }
+master = { provider = "deepseek", model = "deepseek-v4-pro" }
+watchdog = { provider = "deepseek", model = "deepseek-flash" }
+
+[roles.worker]
+provider = "bulk"
+model = "big-model"
+# allow_budgeted = true
+# pool = [
+#   { provider = "second", model = "other-model" },
+# ]
+
+# Role pools: a role's `pool` lists more routes in order of preference. Those with the primary's
+# model share its load: the one whose answer is expected first gets the request. The others are
+# overflow: each is used only while no route before it has a free stream, or all of those are
+# blocked (a rate or usage limit, failures). A session returns to the routes before as soon as it
+# can. A route that fails before output is followed by the next eligible one. A request with an image is
+# never sent to a provider with `accepts_images = false` (it gets the pictures of `look` and `browse` as a
+# line of text each, and routes that can see go first when there are new ones), and a route is skipped when
+# the prompt plus its `max_tokens` does not fit its `context_window`. Pool entries must be unique provider+model
+# pairs and distinct from the role's other routes. `fallback`/`rescue` keep their usual meaning.
+# Workers normally run only on unbudgeted providers; `allow_budgeted = true` on a role explicitly
+# opts its routes into paid providers whose `[budget.<provider>]` daily cap still applies (a
+# capped route is skipped when another pool route is available). Master fallback/rescue budget
+# rules are unchanged.
+#
+# [providers.second]
+# base_url = "https://api.second.example/v1"
+# api_key_env = "SECOND_API_KEY"
+# model = "other-model"
+# accepts_images = false
+# context_window = 128000
+# max_tokens = 8000
+# streams = 32
+# [providers.second.prices]
+# input_cache_hit = 0.05
+# input_cache_miss = 0.5
+# output = 2.0
+# [budget.second]
+# target_dollars_per_day = 5.0
+# cap_dollars_per_day = 10.0

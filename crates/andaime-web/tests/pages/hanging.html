@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cards whose first line hangs</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.now { display: grid; gap: 16px; margin-top: 48px; } .now h3, .now p { margin: 0; }
+@media (min-width: 768px) { .now { grid-template-columns: repeat(2, 1fr); } }
+.now section { display: grid; gap: 12px; padding: 16px; min-height: 220px; border: 1px solid #c9d1db; border-radius: 6px; } .now .full { align-content: start; }
+.now .void { align-content: center; justify-items: center; text-align: center; } .now .void h3 { justify-self: start; }
+</style>
+</head>
+<body>
+<header><a href="good">Rackworks</a></header>
+<main>
+<h1>What you have</h1>
+<div class="now">
+<section class="full"><h3>Account</h3><p>Signed in as somebody</p><p>Since the first of May</p></section>
+<section><h3>Credit</h3><p>105 euro</p></section>
+<section class="full"><h3>Racks</h3><p>One is on</p></section>
+<section class="void"><h3>Events</h3><p>Nothing happened yet</p></section>
+</div>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>A tall page</title>
+<link rel="icon" href="icon.svg"><link rel="stylesheet" href="good.css"><style>.first { min-height: 100vh; background: var(--card); padding: 48px 24px; } .more { opacity: 0; transition: opacity .3s; } .more.in { opacity: 1; }</style></head>
+<body><section class="first"><h1>One screen high</h1><p class="lead">And it stays that way in a picture of the whole page.</p></section>
+<main></main>
+<script>
+const main = document.querySelector("main");
+for (let i = 1; i <= 80; i++) main.insertAdjacentHTML("beforeend", `<section class="more"><h2>Part ${i}</h2><p>It fades in when it is scrolled to, as many pages do. Without a visitor who scrolls, all of this would be an empty page.</p></section>`);
+const seen = new IntersectionObserver((all) => all.forEach((e) => e.isIntersecting && e.target.classList.add("in")));
+document.querySelectorAll(".more").forEach((el) => seen.observe(el));
+</script></body></html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Half a page</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+main { max-width: 1200px; margin: 0 auto; padding: 0 16px; } main section { margin: 72px 0; } main h2 { font-size: 28px; }
+main p { max-width: 560px; } .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.tile { height: 260px; padding: 16px; border: 1px solid #c9d1db; border-radius: 6px; } .tile h3 { font-size: 20px; margin: 0 0 8px; }
+.middle { text-align: center; } .middle p { margin: 0 auto 16px; }
+.map svg { width: 100%; height: 160px; } .map ul { display: flex; justify-content: space-around; padding: 0; list-style: none; } .map li span { display: block; font-size: 18px; }
+</style>
+</head>
+<body>
+<header><a href="good">Rackworks</a></header>
+<main>
+<section><h1>Racks for rent</h1><p>By the hour, in two cities, with people who answer.</p></section>
+<section><h2>Made for small teams</h2><p>The machines are ours and stand in our own racks, so nobody between you and them has to be asked first when something has to change.</p><p>You see what you spend before you spend it, and you leave when you like.</p></section>
+<section><h2>Always the same price</h2><p>One price for each size, whatever the city and whatever the month. It is on the page, on the bill and in the panel, and it is the same number in all three.</p></section>
+<section><h2>Paid before it runs</h2><p>Add credit once, and it is used by the hour. When it ends the server stops, and nothing is owed.</p></section>
+<section><h2>Three sizes</h2><div class="tiles"><article class="tile"><h3>Entry</h3><p>For a side project.</p></article><article class="tile"><h3>Growth</h3><p>For a small team.</p></article><article class="tile"><h3>Large</h3><p>For a busy shop.</p></article></div></section>
+<section class="middle"><h2>Two cities</h2><p>Each with power from two sides.</p><div class="map"><svg viewBox="0 0 1000 160" role="img" aria-label="Two cities"><text x="250" y="80" text-anchor="middle" font-size="26">Amsterdam</text><text x="750" y="80" text-anchor="middle" font-size="26">Lisbon</text></svg>
+<ul><li><span>Amsterdam</span>Near everybody in the north</li><li><span>Lisbon</span>Near everybody in the south</li></ul></div></section>
+<section class="middle"><h2>From nothing to a server</h2><p>It takes a name and a card.</p><div class="tiles"><article class="tile"><h3>Name it</h3><p>Any name will do.</p></article><article class="tile"><h3>Pay</h3><p>With a card.</p></article><article class="tile"><h3>Use it</h3><p>A minute later.</p></article></div></section>
+<section class="middle"><h2>Begin</h2><p>Your first server is a minute away.</p></section>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

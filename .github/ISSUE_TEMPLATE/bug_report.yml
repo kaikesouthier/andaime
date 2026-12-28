@@ -1,0 +1,48 @@
+name: Something is broken
+description: It fails, stops, or does something else than it says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. Short is fine. **Please take out keys, tokens, addresses of your machines, and anything private from what you paste.**
+        If it is a security problem, do not write it here: use *Security › Report a vulnerability*.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      description: The steps, if you know them.
+      placeholder: |
+        1. I made a project with this brief: …
+        2. I pressed …
+        3. Then …
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `andaime --version` says.
+      placeholder: "andaime 0.1.0 (build 1798412345, commit abc1234)"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Systems of the controller and the worker
+      placeholder: "Debian 13, both on one machine"
+  - type: input
+    id: model
+    attributes:
+      label: Model and provider, if it is about what agents do
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "`journalctl -u andaime-controller -n 100` or `journalctl -u andaime-worker -n 100`. Look through it before you paste it."
+      render: text

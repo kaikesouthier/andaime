@@ -1,0 +1,6 @@
+{
+  "build": "true",
+  "build_secs": 60,
+  "start_secs": 10,
+  "env": {"LIBRARY": "$PWD/lib"}
+}

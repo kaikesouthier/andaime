@@ -1,0 +1,70 @@
+{
+  "counts": {
+    "gate": 1,
+    "held": 0,
+    "merged": 1,
+    "ready": 1,
+    "running": 0,
+    "total": 3,
+    "waiting": 0
+  },
+  "gate": {
+    "columns": [
+      "Unit",
+      "Audit lens"
+    ],
+    "merged_today": 5,
+    "rows": [
+      {
+        "at": 1797599880000,
+        "checks": [
+          "pass",
+          "fail"
+        ],
+        "position": null,
+        "reason": "contract test billing/invoice.spec failed",
+        "result": "sent_back",
+        "task": "T-002",
+        "title": "Receipts"
+      }
+    ],
+    "sent_back_today": 1
+  },
+  "queue": [
+    {
+      "in_use": 2,
+      "pool": "deepseek",
+      "total": 4,
+      "waiting": [
+        {
+          "agent": "builder-02",
+          "priority": "path",
+          "unblocks": 2,
+          "waited_ms": 1500,
+          "what": "T-003"
+        }
+      ]
+    }
+  ],
+  "rate": {
+    "max_rps": 8.0,
+    "provider": "deepseek",
+    "rps": 4.0
+  },
+  "tasks": [
+    {
+      "cluster": "Storefront",
+      "cluster_short": "store",
+      "deps": [
+        "T-001"
+      ],
+      "id": "T-002",
+      "kind": "build",
+      "owner": "builder-01",
+      "priority": "normal",
+      "state": "gate",
+      "title": "Receipts",
+      "unblocks": 2
+    }
+  ]
+}

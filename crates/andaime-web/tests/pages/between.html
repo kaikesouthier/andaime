@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fine on a phone and on a desktop</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.bar, .bar nav { display: flex; gap: 24px; align-items: center; } .bar .account { display: flex; gap: 16px; margin-left: auto; }
+@media (max-width: 1100px) { .bar .account { display: none; } }
+@media (max-width: 767px) { .bar .account { display: flex; } }
+.tabs { display: flex; gap: 8px; overflow-x: auto; border-bottom: 1px solid #c9d1db; }
+.tabs button { font: inherit; padding: 10px 16px; border: 0; border-bottom: 2px solid #0b5cad; margin-bottom: -2px; background: none; color: inherit; }
+@media (min-width: 768px) { .wide { width: 900px; } }
+</style>
+</head>
+<body>
+<header class="bar"><nav aria-label="Main"><a href="good">Prices</a></nav><div class="account"><a href="good">Sign in</a><a class="button" href="good">Create an account</a></div></header>
+<main>
+<h1>Rent a rack</h1>
+<div class="tabs"><button type="button">Servers</button><button type="button">Sites</button></div>
+<p class="wide">Every rack has two power lines, two network lines and a door that locks.</p>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

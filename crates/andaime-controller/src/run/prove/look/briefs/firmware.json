@@ -1,0 +1,80 @@
+{
+  "outcomes": {
+    "DROP": {
+      "rank": 1, "kind": "journey", "says": "An image that is put into the folder gets a report by itself",
+      "from": ["1-3", 9], "quotes": ["Drop an image into a folder and the check starts by itself.", "one report per image"],
+      "steps": [
+        {"says": "An image is put into the folder, and nobody does anything else"},
+        {"says": "A report about this image appears that names the image"},
+        {"says": "The report is still there after a restart, and the image is not checked twice", "after_restart": true}
+      ]
+    },
+    "PARTS": {
+      "rank": 2, "kind": "list", "says": "The report lists every program in the image with its version", "needs": ["DROP"],
+      "from": [4], "quotes": ["lists every program with its version"],
+      "steps": [
+        {"says": "For an image made of known programs the report lists exactly those, with their versions"},
+        {"says": "A program whose version cannot be told is listed as unknown, not left out"},
+        {"says": "A damaged image gives a report that says so"}
+      ]
+    },
+    "HOLES": {
+      "rank": 3, "kind": "list", "says": "The report says which known holes apply to each version", "needs": ["PARTS"],
+      "from": [5], "quotes": ["which publicly known holes apply, with the source"],
+      "steps": [
+        {"says": "A program in a version with a known hole is listed with that hole and its source"},
+        {"says": "The same program in the mended version is not"}
+      ],
+      "stand_ins": ["public list of known holes"]
+    },
+    "TRIED": {
+      "rank": 4, "kind": "guard", "says": "A hole counts as confirmed only after it was shown on the program", "needs": ["HOLES"],
+      "from": ["6-7"], "quotes": ["A claim counts only if it was tried", "marked \"not confirmed\""],
+      "steps": [
+        {"says": "A hole that can be shown on the unpacked program is confirmed, with what was done and what happened"},
+        {"says": "One that the version has on paper but the program does not is marked as not confirmed"},
+        {"says": "What was tried left nothing outside the closed-off place", "behind": true}
+      ],
+      "stand_ins": ["public list of known holes"]
+    },
+    "NEXT": {
+      "rank": 5, "kind": "journey", "says": "The next image of a router is compared with the last one", "needs": ["HOLES"],
+      "from": [8], "quotes": ["what is new, what is gone"],
+      "steps": [
+        {"says": "A second image of the same router gets a report that says what is new and what is gone"},
+        {"says": "An image of another router is not compared with it"},
+        {"says": "After a restart a third image is compared with the second", "after_restart": true}
+      ],
+      "stand_ins": ["public list of known holes"]
+    },
+    "STAYS": {
+      "rank": 6, "kind": "guard", "says": "No image and nothing about it leaves the machines", "needs": ["HOLES"],
+      "from": [10, 11], "quotes": ["Images never leave our machines!"],
+      "steps": [
+        {"says": "During a whole check nothing but the public list is asked for anything", "behind": true},
+        {"says": "What is asked there holds no name, no hash and no part of the image", "behind": true}
+      ],
+      "stand_ins": ["public list of known holes"]
+    },
+    "READ": {
+      "rank": 7, "kind": "approval", "says": "An engineer reads a report in five minutes",
+      "from": [9], "quotes": ["that an engineer can read in five minutes"],
+      "steps": [
+        {"says": "The first page of a report says what matters: confirmed holes and what is new"},
+        {"says": "The rest can be found from there without searching"}
+      ]
+    }
+  },
+  "rest": {
+    "aside": [],
+    "questions": [
+      {
+        "asks": "Which image formats besides squashfs?", "lines": [12], "outcomes": ["PARTS"],
+        "options": [
+          {"label": "Only squashfs", "means": "Another format gets a report that says it cannot be read"},
+          {"label": "Also ubifs and jffs2", "means": "These two are unpacked as well, which takes more work"}
+        ]
+      }
+    ]
+  }
+}

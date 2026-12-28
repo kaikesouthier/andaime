@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#04140d">
+<title>Andaime · Sign in</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/schibsted-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/schibsted-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/schibsted-grotesk-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/app.css">
+<script type="module" src="/assets/login.js"></script>
+</head>
+<body>
+<main class="login">
+<form class="login-card" id="login" novalidate>
+<div class="login-brand">
+<svg width="28" height="28" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 0h9A3.5 3.5 0 0116 3.5v9a3.5 3.5 0 01-3.5 3.5h-9A3.5 3.5 0 010 12.5v-9A3.5 3.5 0 013.5 0z" fill="#0B3D2A"/><path d="M6.3 2h3.4l2.27 6H8.86L8 5.7 7.14 8H4.03Z" fill="#A9EFCB"/><path d="M3.27 10H6.38L4.87 14H1.75ZM12.73 10H9.62L11.13 14H14.25Z" fill="#3DDC97"/><path d="M1 8h14v2H1z" fill="#F7E3B0"/></svg>
+<span>andaime</span>
+</div>
+<h1>Sign in to Andaime</h1>
+<p>Use your account, or sign in with the controller’s owner token.</p>
+<div id="account-box" class="login-fields">
+<label>Username<input id="username" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="off" required aria-describedby="err"></label>
+<label>Password<input id="password" name="password" type="password" autocomplete="current-password" required aria-describedby="err"></label>
+</div>
+<div id="token-box" class="login-fields" hidden>
+<p>Paste the owner token. On the controller, <code>andaime owner-token</code> prints it.</p>
+<label>Owner token<input id="token" name="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" required aria-describedby="err"></label>
+</div>
+<p class="err" id="err" role="alert" hidden></p>
+<button class="btn btn-ink" id="submit" type="submit">Sign in</button>
+<button class="linkbtn login-switch" id="mode-toggle" type="button">Sign in with owner token</button>
+<p>Passkeys come with the Settings page.</p>
+</form>
+</main>
+<noscript><p class="noscript">Signing in needs JavaScript.</p></noscript>
+</body>
+</html>

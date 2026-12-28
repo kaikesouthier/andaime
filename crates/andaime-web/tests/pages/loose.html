@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nothing broken, nothing finished</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+header { display: block; padding: 16px 0; } .bar, main, footer .cols { box-sizing: border-box; max-width: 1000px; margin: 0 auto; padding: 0 16px; }
+.bar { display: flex; gap: 24px; align-items: center; } .bar a { flex: none; } .more { display: none; }
+@media (min-width: 1200px) { .more { display: flex; flex: none; gap: 24px; } .more a:last-child { padding: 8px 16px; background: #14213d; color: #fff; } }
+.way ol { display: flex; gap: 8px; list-style: none; padding: 0; } .way a { padding: 0; } .way li + li { padding-top: 12px; }
+.note { margin: 32px calc(50% - 50vw); padding: 16px calc(50vw - 50%); border-left: 4px solid #1d4ed8; background: #eef3f6; }
+.hubs, .perks { list-style-position: inside; padding: 0; } .hubs { list-style: none; } .perks { max-width: 300px; }
+.plans { display: grid; gap: 16px; } .plan { padding: 16px; border: 1px solid #5c677d; border-radius: 8px; } .plan h3, .plan p { margin: 0 0 8px; } .plan ul { list-style: none; padding: 0; margin: 0; }
+@media (min-width: 700px) { .plans { grid-template-columns: repeat(3, 1fr); } }
+.estimate > div { padding: 64px 0; } .estimate label, .estimate input { display: block; }
+.cols { display: grid; gap: 24px; grid-template-columns: repeat(2, 1fr); } .cols h3 { font-size: 16px; margin: 0; } .cols ul { list-style: none; margin: 0; padding: 0; } .cols li a { display: block; padding: 12px 4px; text-decoration: none; }
+figure { margin: 16px 0; } .said a { color: inherit; text-decoration: none; }
+</style>
+</head>
+<body>
+<header><div class="bar"><a class="logo" href="good"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="2" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"/></svg> Rackworks</a>
+<nav class="more" aria-label="Main"><a href="good">Servers and what they cost</a><a href="good">Where the racks are</a><a href="good">Guides and answers</a><a href="good">People behind it</a><a href="good">Talk to a person</a><a href="good">Create an account</a></nav></div></header>
+<main>
+<nav class="way" aria-label="Breadcrumb"><ol><li><a href="good">Home</a></li><li>/ Prices</li></ol></nav>
+<h1>Prices</h1>
+<p class="note">All prices are in euro and before tax, and an hour never costs more than its share of the month.</p>
+<h2>Plans</h2>
+<div class="plans">
+<article class="plan"><h3>1 vCPU / 2 GB</h3><p>€4.99 a month</p><ul><li>1 vCPU</li><li>2 GB</li><li>20 GB</li></ul></article>
+<article class="plan"><h3>2 vCPU / 4 GB</h3><p>€7.99 a month</p><ul><li>2 vCPU</li><li>4 GB</li><li>40 GB</li></ul></article>
+<article class="plan"><h3>4 vCPU / 8 GB</h3><p>€14.99 a month</p><ul><li>4 vCPU</li><li>8 GB</li><li>80 GB</li></ul></article>
+</div>
+<h2>Places</h2>
+<ul class="hubs"><li><strong>Netherlands</strong><span>European hub</span></li><li><strong>Brazil</strong><span>South American hub</span></li></ul>
+<figure><svg width="160" height="60" viewBox="0 0 160 60" role="img" aria-label="Two dots"><circle cx="30" cy="30" r="8"/><circle cx="130" cy="30" r="8"/></svg><figcaption>Inline SVG showing two dots and a line between them.</figcaption></figure>
+<p>Both have two power lines. Details at /places/nl, and the rules are the same in each.</p>
+<p class="said">Every machine stands in a house of our own, and you may <a href="good">read how we chose them</a> before you order one, or ask.</p>
+<h2>In every plan</h2>
+<ul class="perks"><li>A machine of your own with its own memory and full access to it</li><li>A copy of everything each night, kept for a week in another house</li></ul>
+<h2>What it will cost</h2>
+<section class="estimate"><div><label for="hours">Hours a month</label><input id="hours" value="730"></div><div><label for="disks">Disks</label><input id="disks" value="1"></div></section>
+<p>Prices could not be read: API error 502: {"error":{"code":"upstream_error","message":"not now"}}</p>
+</main>
+<footer><div class="cols"><div><h3>Products</h3><ul><li><a href="good">Servers</a></li><li><a href="places/nl">Netherlands</a></li></ul></div><div><h3>Company</h3><ul><li><a href="good">About</a></li><li><a href="good">Contact</a></li></ul></div></div></footer>
+</body>
+</html>

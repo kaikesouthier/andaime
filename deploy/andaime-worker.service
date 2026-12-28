@@ -1,0 +1,33 @@
+# A worker on the same machine as the controller, or on any machine that can reach its port 7301.
+# Its own system user, so tools cannot read the controller's files:
+#   useradd --system --home-dir /var/lib/andaime-worker --shell /usr/sbin/nologin andaime-worker
+# /etc/andaime/worker.env: ANDAIME_CONTROLLER=<host>:7301, and for the first start only
+# ANDAIME_TOKEN=<token> (remove it after the worker has enrolled).
+# For agent sandboxes the user must be in the docker group (install-worker.sh --docker does it).
+[Unit]
+Description=Andaime worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=andaime-worker
+Group=andaime-worker
+EnvironmentFile=-/etc/andaime/worker.env
+ExecStart=/usr/local/bin/andaime --mode worker --controller ${ANDAIME_CONTROLLER} --data-dir /var/lib/andaime-worker --workspace /var/lib/andaime-workspace
+Restart=always
+RestartSec=2
+# SIGTERM starts a graceful stop: running calls get 10 s to finish, connections 5 s to close.
+TimeoutStopSec=20
+Environment=RUST_LOG=info
+# A git or another helper that the system stops for want of memory fails alone: systemd's default
+# would stop the whole service with it. No program leaves a dump of its memory on the disk.
+OOMPolicy=continue
+LimitCORE=0
+StateDirectory=andaime-worker andaime-workspace
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

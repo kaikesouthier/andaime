@@ -1,0 +1,10 @@
+# Everything a worker runs for agents and for the merge gate, in one place with one limit. What is left
+# over is for the worker itself, for Docker and for whoever logs in: without it, a machine whose memory
+# runs out answers nobody any more, and only a reset brings it back. Whoever asks for more than there is
+# loses a process, and its output says so.
+[Unit]
+Description=Andaime sandboxes
+
+[Slice]
+MemoryMax=88%
+CPUWeight=80

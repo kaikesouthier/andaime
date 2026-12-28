@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- How a project comes to be. Rendered by render.mjs to journey-dark.png and journey-light.png. -->
+<html lang="en">
+<meta charset="utf-8" />
+<title>journey</title>
+<link rel="stylesheet" href="art.css" />
+<link rel="stylesheet" href="drawing.css" />
+<style>
+  .canvas { height: 1026px; }
+  .paper { margin-top: 12px; padding: 12px 14px; font-size: 15.5px; line-height: 1.45; border-radius: 4px; background: #fbf6e6; color: #2b2a22; border: 0; }
+  .list { margin-top: 12px; display: grid; gap: 9px; }
+  .sealed { margin-top: 12px; padding: 11px 13px; display: grid; gap: 6px; }
+  .rooms { position: absolute; left: 18px; right: 18px; bottom: 18px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .btn { padding: 6px 9.5px; }
+  .room { height: 108px; position: relative; border-radius: 9px 9px 4px 4px; }
+  .room .mono { position: absolute; left: 11px; top: 9px; color: var(--accent); }
+  .room svg { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; }
+</style>
+<div class="canvas"></div>
+<script src="drawing.js"></script>
+<script>
+  const X = [34, 356, 678], W = 288, R = [142, 436, 734], H = [228, 220, 228];
+  put('<h1>How a project comes to be</h1><p class="lede">You write what should exist. Agents plan it and build it, and other agents check it.</p>');
+  for (const x of [17, 339, 661, 983]) pole(x, 124, 996);
+  for (let i = 0; i < 3; i++) plank(8, R[i] + H[i], 984);
+
+  card(X[0], R[0], W, H[0], 1, 'The brief', '<div class="mini paper">Tickets and timetables for the small ferries. It must work on a phone, at a windy pier, with bad signal. Whoever cannot sail gets their money back.</div>');
+  card(X[1], R[0], W, H[0], 2, 'Goals in plain words', `<div class="list">${['A passenger buys a ticket and boards with it on their phone', 'A cancelled sailing pays everyone back', 'A ticket opens with no signal at the pier'].map((t) => tick(t, 'goal')).join('')}</div>`);
+  card(X[2], R[0], W, H[0], 3, 'A test from outside, for each goal', `<div class="mini sealed">${['Buy a ticket, as a passenger', 'Show it at the gate', 'Show it again: turned away'].map((t, i) => `<div style="font-size:15px"><b style="color:var(--accent);display:inline-block;width:18px">${i + 1}</b>${t}</div>`).join('')}</div><p style="font-size:15.5px">By an agent that does not build it.</p>`);
+
+  const rooms = [['ticket', 'work', 3], ['refund', 'carry', 2], ['offline', 'work', 1], ['timetable', 'lift', 2]];
+  card(X[0], R[1], X[1] + W - X[0], H[1], 4, 'Builders, side by side', `<p>Each in a container and a branch of its own. They hear what fails, and why.</p><div class="rooms">${rooms.map(([name, pose, n]) => `<div class="mini room"><span class="mono">${name}</span><svg viewBox="0 0 134 108">${Array.from({ length: n }, (_, i) => `<rect x="${78 + (i % 2) * 5}" y="${88 - i * 17}" width="38" height="14.5" rx="2" fill="var(--block)" opacity="${1 - i * 0.16}"/>`).join('')}<path d="M10 103.5H124" stroke="var(--plank)" stroke-width="3" stroke-linecap="round"/>${figure(pose, { x: 42, y: 102, scale: 1.75 })}</svg></div>`).join('')}</div>`);
+  card(X[2], R[1], W, H[1], 5, 'The merge gate', `<p>Finished work is put together and checked as one.</p><div class="list">${['It builds, and its tests pass', 'Another agent read it', 'What worked still works'].map((t) => tick(t)).join('')}</div>`);
+
+  card(X[2], R[2], W, H[2], 6, 'Used again, as a customer would', `<p>The outside test opens the finished product and walks through it.</p><div style="display:flex;gap:7px;margin-top:20px">${[1, 1, 1, 0].map((ok) => `<i style="flex:1;height:10px;border-radius:5px;${ok ? 'background:var(--block)' : 'box-shadow:inset 0 0 0 2.5px var(--warm);background:var(--warm-soft)'}"></i>`).join('')}</div><p style="font-size:15px;margin-top:9px">3 of 4 steps work</p>`);
+  card(X[1], R[2], W, H[2], 7, 'A critic looks', `<p>It opens the pages and says what a demanding colleague would send back.</p><div class="mini" style="margin-top:14px;padding:11px 13px;display:flex;gap:10px;font-size:15px;line-height:1.35"><span style="flex:none;width:20px;color:var(--warm)">${icon('eye', 2.2)}</span><span>No sailings today? The page is just empty.</span></div>`);
+  card(X[0], R[2], W, H[2], 8, 'You', `<p>See all of it, live. Answer the few decisions that are yours.</p><div class="mini" style="margin-top:14px;padding:12px 13px 13px"><b style="font-size:15px;line-height:1.3;display:block">Cancelled sailing: what now?</b><div style="display:flex;gap:7px;margin-top:10px"><span class="btn first">They choose</span><span class="btn">Pay all back</span></div></div>`, 'border-color:var(--accent)');
+
+  go(339, R[0] + 128, 'right'); go(661, R[0] + 128, 'right'); go(661, R[1] + 128, 'right');
+  go(661, R[2] + 118, 'left'); go(339, R[2] + 118, 'left');
+  const D0 = R[0] + H[0] + 34, D1 = R[1] + H[1] + 38;
+  go(X[1] + 40, D0, 'down'); say(X[1] + 66, D0 - 10, 'Goals become tasks');
+  go(X[2] + 40, D0, 'down'); say(X[2] + 66, D0 - 10, 'Builders never see it');
+  go(X[2] + 40, D1, 'down'); say(X[2] + 66, D1 - 9, 'It lands on main');
+  go(X[1] + 40, D1, 'up'); say(X[1] + 66, D1 - 9, 'What is missing comes next');
+
+  // Those who build it, on their way.
+  svg(figure('guide', { x: 760, y: R[0] - 1, scale: 1.9 }) + figure('lift', { x: 836, y: R[0] - 1, scale: 1.9 }) + heap(880, R[0], 3)
+    + figure('carry', { x: 96, y: R[1] - 1, scale: 1.75 }) + figure('plan', { x: 190, y: R[1] - 1, scale: 1.75, flip: true }) + heap(228, R[1], 2)
+    + figure('stand', { x: 96, y: R[2] - 1, scale: 1.75 }));
+</script>
+</html>

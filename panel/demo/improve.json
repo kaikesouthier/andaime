@@ -1,0 +1,197 @@
+{
+  "page": {
+    "playbooks": [
+      {
+        "name": "build-web",
+        "live": "08be254f",
+        "clusters": [
+          "Storefront",
+          "Control panel",
+          "Billing"
+        ],
+        "versions": [
+          {
+            "hash": "08be254f",
+            "at": 1797576000000,
+            "tokens": 141,
+            "note": "from andaime.toml, edited"
+          },
+          {
+            "hash": "d132b5a9",
+            "at": 1797568200000,
+            "tokens": 123,
+            "note": "from andaime.toml, edited"
+          },
+          {
+            "hash": "a6c10a27",
+            "at": 1797559800000,
+            "tokens": 101,
+            "note": "from andaime.toml, edited"
+          },
+          {
+            "hash": "ac9e3927",
+            "at": 1797537600000,
+            "tokens": 82,
+            "note": "from andaime.toml"
+          }
+        ]
+      },
+      {
+        "name": "research",
+        "live": "a6109a98",
+        "clusters": [
+          "Research"
+        ],
+        "versions": [
+          {
+            "hash": "a6109a98",
+            "at": 1797585300000,
+            "tokens": 76,
+            "note": "from andaime.toml, edited"
+          },
+          {
+            "hash": "cff114f4",
+            "at": 1797537600000,
+            "tokens": 62,
+            "note": "from andaime.toml"
+          }
+        ]
+      },
+      {
+        "name": "audit",
+        "live": "45a95b00",
+        "clusters": [
+          "Audit"
+        ],
+        "versions": [
+          {
+            "hash": "45a95b00",
+            "at": 1797591900000,
+            "tokens": 64,
+            "note": "from andaime.toml, edited"
+          },
+          {
+            "hash": "19320697",
+            "at": 1797537600000,
+            "tokens": 48,
+            "note": "from andaime.toml"
+          }
+        ]
+      },
+      {
+        "name": "build-ops",
+        "live": "2247af1a",
+        "clusters": [
+          "Provisioning",
+          "Ops"
+        ],
+        "versions": [
+          {
+            "hash": "2247af1a",
+            "at": 1797582000000,
+            "tokens": 66,
+            "note": "from andaime.toml, edited"
+          },
+          {
+            "hash": "75f592bc",
+            "at": 1797537600000,
+            "tokens": 49,
+            "note": "from andaime.toml"
+          }
+        ]
+      },
+      {
+        "name": "architect",
+        "live": "152f13a4",
+        "clusters": [
+          "Architecture"
+        ],
+        "versions": [
+          {
+            "hash": "152f13a4",
+            "at": 1797537600000,
+            "tokens": 51,
+            "note": "from andaime.toml"
+          }
+        ]
+      },
+      {
+        "name": "improve",
+        "live": "f5158088",
+        "clusters": [
+          "Improve"
+        ],
+        "versions": [
+          {
+            "hash": "f5158088",
+            "at": 1797537600000,
+            "tokens": 47,
+            "note": "from andaime.toml"
+          }
+        ]
+      }
+    ]
+  },
+  "texts": {
+    "build-web/ac9e3927": {
+      "name": "build-web",
+      "hash": "ac9e3927",
+      "text": "Build web pages for the hosting site, one task at a time.\n- Read the page’s contract before you write code: routes, fields and errors come from it.\n- Keep each component in its own file under apps/web/components.\n- Prices come from the billing contract, never from constants.\n- Run the task’s done-test before you finish.\n"
+    },
+    "build-web/a6c10a27": {
+      "name": "build-web",
+      "hash": "a6c10a27",
+      "text": "Build web pages for the hosting site, one task at a time.\n- Read the page’s contract before you write code: routes, fields and errors come from it.\n- Keep each component in its own file under apps/web/components.\n- Use the shared form helpers in apps/web/forms; never add a form library.\n- Prices come from the billing contract, never from constants.\n- Run the task’s done-test before you finish.\n"
+    },
+    "build-web/d132b5a9": {
+      "name": "build-web",
+      "hash": "d132b5a9",
+      "text": "Build web pages for the hosting site, one task at a time.\n- Read the page’s contract before you write code: routes, fields and errors come from it.\n- Keep each component in its own file under apps/web/components.\n- Use the shared form helpers in apps/web/forms; never add a form library.\n- Write the component’s states as a table before coding: empty, loading, error, full.\n- Prices come from the billing contract, never from constants.\n- Run the task’s done-test before you finish.\n"
+    },
+    "build-web/08be254f": {
+      "name": "build-web",
+      "hash": "08be254f",
+      "text": "Build web pages for the hosting site, one task at a time.\n- Read the page’s contract before you write code: routes, fields and errors come from it.\n- Keep each component in its own file under apps/web/components.\n- Use the shared form helpers in apps/web/forms; never add a form library.\n- Write the component’s states as a table before coding: empty, loading, error, full.\n- Prices come from the billing contract, never from constants.\n- Run only the touched spec while you work; the merge gate runs the rest.\n- Run the task’s done-test before you finish.\n"
+    },
+    "research/cff114f4": {
+      "name": "research",
+      "hash": "cff114f4",
+      "text": "Research for the hosting site: facts other agents build on.\n- Write each finding as a note with its source.\n- Compare at least three providers before you summarize a market.\n- Keep notes short: one claim, one source, one line of why it matters.\n"
+    },
+    "research/a6109a98": {
+      "name": "research",
+      "hash": "a6109a98",
+      "text": "Research for the hosting site: facts other agents build on.\n- Write each finding as a note with its source.\n- Compare at least three providers before you summarize a market.\n- Read the robots.txt of a site before you read its pages.\n- Keep notes short: one claim, one source, one line of why it matters.\n"
+    },
+    "audit/19320697": {
+      "name": "audit",
+      "hash": "19320697",
+      "text": "Audit merges through one lens at a time.\n- Read the diff twice: once for what it does, once for what it could break.\n- A failing contract test is a verdict of sent back, with the test named.\n"
+    },
+    "audit/45a95b00": {
+      "name": "audit",
+      "hash": "45a95b00",
+      "text": "Audit merges through one lens at a time.\n- Read the diff twice: once for what it does, once for what it could break.\n- Check every new route for authentication before anything else.\n- A failing contract test is a verdict of sent back, with the test named.\n"
+    },
+    "build-ops/75f592bc": {
+      "name": "build-ops",
+      "hash": "75f592bc",
+      "text": "Operate the staging stack for the hosting site.\n- Every change to staging is a script in ops/, never a command typed once.\n- Take a snapshot before a migration; say in a note how to restore it.\n"
+    },
+    "build-ops/2247af1a": {
+      "name": "build-ops",
+      "hash": "2247af1a",
+      "text": "Operate the staging stack for the hosting site.\n- Every change to staging is a script in ops/, never a command typed once.\n- Deploy with the blue-green script; never stop the old stack first.\n- Take a snapshot before a migration; say in a note how to restore it.\n"
+    },
+    "architect/152f13a4": {
+      "name": "architect",
+      "hash": "152f13a4",
+      "text": "Design the contracts other clusters build against.\n- A contract names every route, field and error, with an example of each.\n- Version a contract when a field changes meaning; never change it in place.\n"
+    },
+    "improve/f5158088": {
+      "name": "improve",
+      "hash": "f5158088",
+      "text": "Improve the machine itself, not the project.\n- Mine sent-back merges and watchdog pauses for repeated causes.\n- Propose one small change to one playbook, with the reason and the evidence.\n"
+    }
+  }
+}

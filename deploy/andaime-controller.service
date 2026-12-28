@@ -1,0 +1,43 @@
+# The controller runs as its own system user (no sudo, no login shell):
+#   useradd --system --home-dir /var/lib/andaime --shell /usr/sbin/nologin andaime-controller
+# Admin commands read its owner token: sudo -u andaime-controller andaime token create
+[Unit]
+Description=Andaime controller (panel, worker hub, store)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=andaime-controller
+Group=andaime-controller
+# Logs what is wrong with the configuration, and which variables it names are not set. The `-`: a
+# failure is only logged, so an older binary without this command still starts. A restart stops the
+# running controller first, so run this line by hand before one, as the same user.
+ExecStartPre=-/usr/local/bin/andaime check-config --config /etc/andaime/andaime.toml --env-file /etc/andaime/andaime.env --env-file /etc/andaime/providers.env
+ExecStart=/usr/local/bin/andaime --mode controller --config /etc/andaime/andaime.toml --env-file /etc/andaime/andaime.env --env-file /etc/andaime/providers.env
+Restart=on-failure
+RestartSec=2
+# SIGTERM starts a graceful stop: the agents end their turn, the merge gate leaves its running checks
+# for the next start, then the workers are let go and the store closes. That takes 46 s at most
+# (LONGEST_STOP in the controller's lib.rs); killed earlier, it loses its last writes.
+TimeoutStopSec=60
+Environment=RUST_LOG=info
+# A git or another helper that the system stops for want of memory fails alone: systemd's default
+# would stop the whole service with it. No program leaves a dump of its memory on the disk.
+OOMPolicy=continue
+LimitCORE=0
+StateDirectory=andaime
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/andaime
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

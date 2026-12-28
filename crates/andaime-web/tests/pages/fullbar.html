@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A bar with more than fits</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.bar { display: flex; gap: 24px; align-items: center; max-width: 900px; height: 64px; margin: 0 auto; padding: 0 16px; overflow: hidden; }
+.bar a { min-height: 24px; } .bar nav { display: flex; gap: 24px; flex: none; } .bar nav a { white-space: nowrap; }
+.bar .act { flex: none; white-space: nowrap; padding: 10px 16px; border-radius: 6px; background: #0b5c6b; color: #fff; }
+main { max-width: 900px; margin: 0 auto; padding: 0 16px; }
+.strip { display: flex; gap: 16px; overflow: hidden; } .strip p { flex: none; width: 260px; margin: 0; }
+</style>
+</head>
+<body>
+<header><div class="bar"><a href="good">Rackworks</a>
+<nav aria-label="Main"><a href="good">Servers</a><a href="good">Sites and apps</a><a href="good">Network</a><a href="good">Guides</a><a href="good">About us</a><a href="good">Prices</a></nav>
+<a href="login">Sign in</a><a class="act" href="good">Create your account</a></div></header>
+<main>
+<h1>One bar, too many entries</h1>
+<p>The bar above has one entry too many, so the last one is cut off and another one wraps.</p>
+<section aria-label="Guides"><h2>From the guides</h2>
+<div class="strip"><p>Move a shop from a shared host to a server.</p><p>Give a server a name of your own.</p><p>Let only your office reach a port.</p><p>Go back to the backup of last night.</p><p>Read what a server did all week.</p></div></section>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sections that agree</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+main { max-width: 1000px; margin: 0 auto; padding: 0 16px; }
+main section { margin: 48px 0; }
+table { width: 100%; border-collapse: collapse; } th, td { padding: 8px; text-align: left; }
+@media (max-width: 700px) { thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } tbody tr, tbody th, tbody td { display: block; } }
+main h2 { font-size: 28px; } main .call h2 { font-size: 40px; text-align: center; } .call { text-align: center; }
+@media (max-width: 700px) { td[data-label]::before { content: attr(data-label) ": "; } }
+@media (min-width: 701px) { .beside { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; } }
+.reading { max-width: 620px; margin: 48px auto !important; } .middle h2 { width: fit-content; margin: 0 auto 16px; }
+.box { width: fit-content; margin: 0 auto; padding: 16px; border: 1px solid #c9d1db; border-radius: 6px; } .box h2 { font-size: 18px; margin: 0 0 8px; }
+.none { padding: 32px; text-align: center; } .none h3, .tile h3 { font-size: 20px; margin: 0 0 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; } .tile { height: 100%; padding: 16px; border: 1px solid #c9d1db; border-radius: 6px; box-sizing: border-box; } .tile p { margin: 0; }
+.narrow { max-width: 320px; margin: 0 auto; padding: 0; list-style: none; } .narrow li { margin: 8px 0; }
+.shelf { width: 300px; } .unit { margin: 8px 0; padding: 12px; border: 1px solid #c9d1db; border-radius: 6px; } .unit span { display: block; } .even .unit { text-align: center; }
+</style>
+</head>
+<body>
+<header><a href="good">Rackworks</a></header>
+<main>
+<h1>Pay for what you use</h1>
+<section><h2>Plans</h2><p>Three sizes, billed by the hour, and each can be changed at any time without moving a file.</p></section>
+<section><h2>Compare plans</h2>
+<table class="compare">
+<thead><tr><th>Feature</th><th>Entry</th><th>Growth</th><th>Large</th></tr></thead>
+<tbody>
+<tr><th>Memory</th><td data-label="Entry">4 GB</td><td data-label="Growth">8 GB</td><td data-label="Large">32 GB</td></tr>
+<tr><th>Storage</th><td data-label="Entry">80 GB</td><td data-label="Growth">160 GB</td><td data-label="Large">320 GB</td></tr>
+</tbody>
+</table>
+</section>
+<section class="beside"><p>With a card or a bank transfer, before the month begins, and nothing is taken without asking for it first.</p><div><h2>How you pay</h2><p>You choose the day.</p></div></section>
+<section class="reading"><h2>What people ask</h2><p>A narrow column in the middle reads well, and its heading begins where its lines do. This one is long enough to fill the column from one side to the other.</p></section>
+<section class="middle"><h2>Where the racks stand</h2><p>In two cities, each with power from two sides and people on the floor day and night.</p></section>
+<section><div class="box"><h2>A note</h2><p>In a box of its own.</p></div></section>
+<section><h2>What you used</h2><div class="none"><h3>Nothing yet</h3><p>It shows here an hour after the first server runs.</p></div></section>
+<section><h2>What we look after</h2><div class="tiles"><div><article class="tile"><h3>Power</h3><p>Two lines into each house.</p></article></div>
+<article class="tile"><h3>Air</h3><p>Cold all year round.</p></article><article class="tile"><h3>Doors</h3><p>Open with a card only.</p></article>
+<article class="tile"><h3>Fire</h3><p>Seen before it burns.</p></article></div></section>
+<section class="call"><h2>Three steps</h2><ol class="narrow"><li>Make an account and add some credit to it.</li><li>Choose a size and a city for your server.</li></ol></section>
+<section><h2>In the rack</h2><div class="shelf"><div class="unit"><span>Entry</span><span>For side projects and small apps</span></div><div class="unit"><span>Growth</span><span>For teams</span></div></div>
+<div class="shelf even"><div class="unit"><span>Large</span><span>For shops with many customers</span></div><div class="unit"><span>Huge</span><span>For banks</span></div></div></section>
+<section class="call"><h2>Start with one server</h2><p>It takes a card and a name.</p></section>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

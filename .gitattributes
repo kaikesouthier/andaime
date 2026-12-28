@@ -1,0 +1,3 @@
+# Every text file is stored and checked out with LF: the shell scripts run on Linux, and the
+# deploy copies this tree as it is.
+* text=auto eol=lf

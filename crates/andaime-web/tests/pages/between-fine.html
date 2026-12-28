@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A menu takes the rest</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.bar, .bar nav { display: flex; gap: 24px; align-items: center; } .bar .menu { display: none; font: inherit; padding: 10px 16px; margin-left: auto; }
+@media (max-width: 1100px) { .bar nav { display: none; } .bar .menu { display: block; } }
+.log { height: 120px; overflow: auto; } .log p { margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<header class="bar"><a href="good">Rackworks</a><nav aria-label="Main"><a href="good">Prices</a><a href="good">Sign in</a></nav><button class="menu button" type="button">Menu</button></header>
+<main>
+<h1>Rent a rack</h1>
+<div class="log" tabindex="0"><p>Monday: the first rack came.</p><p>Tuesday: the second rack came.</p><p>Wednesday: nothing came.</p><p>Thursday: the third rack came.</p><p>Friday: all three were switched on.</p><p>Saturday: one was switched off.</p></div>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

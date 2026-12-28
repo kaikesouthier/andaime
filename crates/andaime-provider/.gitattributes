@@ -1,0 +1,2 @@
+# Byte-exact stream recordings: tests split them at every byte, so no line-ending conversion.
+*.sse -text

@@ -1,0 +1,176 @@
+{
+  "tokens": [
+    {
+      "created_at": 1797513600000,
+      "expires_at": 1797686400000,
+      "id": "tok-01",
+      "label": "builder",
+      "max_uses": 5,
+      "revoked": false,
+      "uses": 2
+    }
+  ],
+  "updates": {
+    "key": true,
+    "releases": [
+      {
+        "build": 1766390000,
+        "commit": "68313bb",
+        "sha256": "abababababababababababababababababababababababababababababababab",
+        "size": 98000000,
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0"
+      }
+    ],
+    "rollout": {
+      "build": 1766390000,
+      "commit": "68313bb",
+      "ended_at": null,
+      "id": "000001",
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "started_at": 1797599940000,
+      "state": "running",
+      "version": "0.1.0",
+      "workers": [
+        {
+          "id": "w-01",
+          "state": "updating",
+          "text": "Downloading: 12 of 98 MB"
+        }
+      ]
+    }
+  },
+  "workers": {
+    "enrolled": [
+      {
+        "address": "10.0.0.2:9443",
+        "capabilities": {
+          "arch": "x86_64",
+          "boot_id": "b-01",
+          "build": {
+            "build": 1766300000,
+            "commit": "7ca4855",
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true,
+            "version": "0.1.0"
+          },
+          "cert_renewal": true,
+          "checkout_commit": true,
+          "cpus": 8,
+          "disk_free_mb": 120000,
+          "forgets_projects": true,
+          "gate_cleanup": true,
+          "hostname": "worker-01",
+          "isolation": "container",
+          "labels": [
+            "heavy"
+          ],
+          "memory_mb": 16384,
+          "os": "linux",
+          "sandbox": {
+            "docker": "27.1.1",
+            "egress": true,
+            "gate": true,
+            "image": "andaime-sandbox:0.1.0",
+            "ready": true
+          },
+          "services": true,
+          "shell_env_digest": "0123456789abcdef",
+          "slots": 4,
+          "task_cleanup": true,
+          "task_cleanup_draining": true,
+          "tools": [
+            "shell",
+            "repo",
+            "web_fetch"
+          ],
+          "verify_checkout": true
+        },
+        "cert_fingerprint": "sha256:0123456789abcdef",
+        "draining": false,
+        "enrolled_at": 1797513600000,
+        "id": "w-01",
+        "last_seen_at": 1797599999000,
+        "load": {
+          "disk_free_mb": 120000,
+          "disk_total_mb": 200000,
+          "egress": {
+            "allowed": 12,
+            "blocked": 1
+          },
+          "load_avg_1m": 0.5,
+          "memory_used_mb": 2048,
+          "running": 2
+        },
+        "name": "worker-01",
+        "renewed_at": null,
+        "revoked": false,
+        "state": "online",
+        "token_id": "tok-01"
+      }
+    ],
+    "live": [
+      {
+        "address": "10.0.0.2:9443",
+        "capabilities": {
+          "arch": "x86_64",
+          "boot_id": "b-01",
+          "build": {
+            "build": 1766300000,
+            "commit": "7ca4855",
+            "target": "x86_64-unknown-linux-gnu",
+            "updates": true,
+            "version": "0.1.0"
+          },
+          "cert_renewal": true,
+          "checkout_commit": true,
+          "cpus": 8,
+          "disk_free_mb": 120000,
+          "forgets_projects": true,
+          "gate_cleanup": true,
+          "hostname": "worker-01",
+          "isolation": "container",
+          "labels": [
+            "heavy"
+          ],
+          "memory_mb": 16384,
+          "os": "linux",
+          "sandbox": {
+            "docker": "27.1.1",
+            "egress": true,
+            "gate": true,
+            "image": "andaime-sandbox:0.1.0",
+            "ready": true
+          },
+          "services": true,
+          "shell_env_digest": "0123456789abcdef",
+          "slots": 4,
+          "task_cleanup": true,
+          "task_cleanup_draining": true,
+          "tools": [
+            "shell",
+            "repo",
+            "web_fetch"
+          ],
+          "verify_checkout": true
+        },
+        "connected_secs": 600,
+        "draining": false,
+        "id": "w-01",
+        "last_heartbeat_secs": 2,
+        "load": {
+          "disk_free_mb": 120000,
+          "disk_total_mb": 200000,
+          "egress": {
+            "allowed": 12,
+            "blocked": 1
+          },
+          "load_avg_1m": 0.5,
+          "memory_used_mb": 2048,
+          "running": 2
+        },
+        "name": "worker-01"
+      }
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "file": "docs/progress.json",
+  "history": [
+    {
+      "at": 1797596400000,
+      "values": [
+        20.0,
+        null
+      ]
+    },
+    {
+      "at": 1797599940000,
+      "values": [
+        41.0,
+        93.5
+      ]
+    }
+  ],
+  "present": {
+    "bars": [
+      {
+        "bad": 2,
+        "good": 38,
+        "label": "Checkout",
+        "open": 1
+      }
+    ],
+    "landing": {
+      "at": 1797599940000,
+      "commit": "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "title": "Merge task/T-002: Receipts"
+    },
+    "measured": "2026-12-15",
+    "note": "Two are new.",
+    "numbers": [
+      {
+        "label": "Ready",
+        "of": 50.0,
+        "target": 50.0,
+        "value": 41.0
+      },
+      {
+        "label": "Right",
+        "unit": "%",
+        "value": 93.5
+      }
+    ],
+    "title": "Cases of the shop"
+  },
+  "unread": {
+    "since": {
+      "at": 1797600000000,
+      "commit": "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "task": "T-002",
+      "title": "Merge task/T-002: Receipts"
+    },
+    "why": "`title` is empty"
+  }
+}

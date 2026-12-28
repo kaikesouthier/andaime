@@ -1,0 +1,17 @@
+# Starts andaime-update.service when the worker has staged a release, and when an update was cut
+# short (its journal is still there: after a power loss, at the next boot).
+#
+# Both are watched with PathExists, so what starts the service must be gone when it ends, or it
+# starts again at once. The service sees to that. If it cannot, its start limit ends the matter and
+# this unit fails; `systemctl reset-failed andaime-update.service` and a restart of this unit put
+# it back.
+[Unit]
+Description=Waits for an Andaime release to install on this worker
+
+[Path]
+PathExists=/var/lib/andaime-worker/update/staged
+PathExists=/var/lib/andaime-update/journal.json
+Unit=andaime-update.service
+
+[Install]
+WantedBy=multi-user.target

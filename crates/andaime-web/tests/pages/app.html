@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>An app</title>
+<link rel="icon" href="icon.svg"><link rel="stylesheet" href="good.css">
+<style>html, body { height: 100%; } body { display: flex; flex-direction: column; overflow: hidden; } .list { flex: 1; overflow-y: auto; } .list p { height: 60px; margin: 0; padding: 16px 24px; }</style></head>
+<body><header><h1 style="font-size:1.25rem;margin:0">Orders</h1></header><main class="list" tabindex="0" style="padding:0;max-width:none;width:100%"></main>
+<script>for (let i = 1; i <= 60; i++) document.querySelector("main").insertAdjacentHTML("beforeend", `<p>Order ${i}</p>`);</script></body></html>

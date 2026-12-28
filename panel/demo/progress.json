@@ -1,0 +1,171 @@
+{
+  "page": {
+    "file": "docs/progress.json",
+    "present": {
+      "title": "Security checks of the control panel",
+      "measured": "2026-12-18T13:40:00Z",
+      "numbers": [
+        {
+          "label": "Cases ready",
+          "value": 412,
+          "of": 500,
+          "target": 500
+        },
+        {
+          "label": "Judged right",
+          "value": 94.2,
+          "unit": "%",
+          "target": 97
+        },
+        {
+          "label": "Cannot tell",
+          "value": 3.1,
+          "unit": "%"
+        }
+      ],
+      "bars": [
+        {
+          "label": "Sign-in and sessions",
+          "good": 88,
+          "bad": 3,
+          "open": 2
+        },
+        {
+          "label": "Customers kept apart",
+          "good": 102,
+          "bad": 6,
+          "open": 4
+        },
+        {
+          "label": "Mail",
+          "good": 71,
+          "bad": 9,
+          "open": 5
+        },
+        {
+          "label": "Databases",
+          "good": 64,
+          "bad": 2,
+          "open": 0
+        },
+        {
+          "label": "Backups",
+          "good": 41,
+          "bad": 0,
+          "open": 2
+        },
+        {
+          "label": "Updates",
+          "good": 22,
+          "bad": 4,
+          "open": 0
+        }
+      ],
+      "note": "Mail is behind: its newest cases came this morning and are not looked at twice yet.",
+      "landing": {
+        "commit": "8f3b0c1d2e4a5f60718293a4b5c6d7e8f9012345",
+        "at": 1797601920000,
+        "title": "Merge task/T-219: Count the mail cases again",
+        "task": "T-219"
+      }
+    },
+    "history": [
+      {
+        "at": 1797325920000,
+        "values": [
+          24,
+          71.0,
+          null
+        ]
+      },
+      {
+        "at": 1797349200000,
+        "values": [
+          60,
+          74.5,
+          null
+        ]
+      },
+      {
+        "at": 1797368700000,
+        "values": [
+          96,
+          73.8,
+          11.2
+        ]
+      },
+      {
+        "at": 1797402600000,
+        "values": [
+          140,
+          79.1,
+          9.6
+        ]
+      },
+      {
+        "at": 1797423000000,
+        "values": [
+          171,
+          82.4,
+          8.8
+        ]
+      },
+      {
+        "at": 1797446640000,
+        "values": [
+          205,
+          81.9,
+          7.9
+        ]
+      },
+      {
+        "at": 1797477600000,
+        "values": [
+          248,
+          86.0,
+          6.1
+        ]
+      },
+      {
+        "at": 1797501720000,
+        "values": [
+          290,
+          88.7,
+          5.4
+        ]
+      },
+      {
+        "at": 1797528660000,
+        "values": [
+          322,
+          90.2,
+          4.4
+        ]
+      },
+      {
+        "at": 1797556500000,
+        "values": [
+          361,
+          91.8,
+          3.9
+        ]
+      },
+      {
+        "at": 1797583800000,
+        "values": [
+          388,
+          93.1,
+          3.6
+        ]
+      },
+      {
+        "at": 1797601920000,
+        "values": [
+          412,
+          94.2,
+          3.1
+        ]
+      }
+    ]
+  }
+}

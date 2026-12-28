@@ -1,0 +1,15 @@
+{"method":"Network.requestWillBeSent","params":{"requestId":"5A39C94C5B8328ABE4037FBD54911146","request":{"url":"http://127.0.0.1:44827/","method":"GET"},"type":"Document","frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.responseReceived","params":{"requestId":"5A39C94C5B8328ABE4037FBD54911146","type":"Document","response":{"url":"http://127.0.0.1:44827/","status":200},"frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.requestWillBeSent","params":{"requestId":"148.2","request":{"url":"http://127.0.0.1:44827/site.css","method":"GET"},"type":"Stylesheet","frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.requestWillBeSent","params":{"requestId":"148.3","request":{"url":"http://127.0.0.1:44827/missing.css","method":"GET"},"type":"Stylesheet","frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.requestWillBeSent","params":{"requestId":"148.4","request":{"url":"https://fonts.example.invalid/x.css","method":"GET"},"type":"Stylesheet","frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.requestWillBeSent","params":{"requestId":"148.5","request":{"url":"http://127.0.0.1:44827/broken.png","method":"GET"},"type":"Image","frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.responseReceived","params":{"requestId":"148.2","type":"Stylesheet","response":{"url":"http://127.0.0.1:44827/site.css","status":200},"frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.responseReceived","params":{"requestId":"148.3","type":"Stylesheet","response":{"url":"http://127.0.0.1:44827/missing.css","status":404},"frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.loadingFailed","params":{"requestId":"148.3","type":"Stylesheet","errorText":"net::ERR_ABORTED","canceled":true}}
+{"method":"Network.responseReceived","params":{"requestId":"148.5","type":"Image","response":{"url":"http://127.0.0.1:44827/broken.png","status":404},"frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.loadingFailed","params":{"requestId":"148.4","type":"Stylesheet","errorText":"net::ERR_INTERNET_DISCONNECTED","canceled":false}}
+{"method":"Network.requestWillBeSent","params":{"requestId":"148.10","request":{"url":"http://127.0.0.1:44827/ok.svg","method":"GET"},"type":"Image","frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.responseReceived","params":{"requestId":"148.10","type":"Image","response":{"url":"http://127.0.0.1:44827/ok.svg","status":200},"frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.requestWillBeSent","params":{"requestId":"148.12","request":{"url":"http://127.0.0.1:44827/favicon.ico","method":"GET"},"type":"Other","frameId":"B35BD7C6159E43FF3DBECBC118652582"}}
+{"method":"Network.responseReceived","params":{"requestId":"148.12","type":"Other","response":{"url":"http://127.0.0.1:44827/favicon.ico","status":404},"frameId":"B35BD7C6159E43FF3DBECBC118652582"}}

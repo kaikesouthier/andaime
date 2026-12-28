@@ -1,0 +1,43 @@
+{
+  "outcomes": {
+    "FIND": {
+      "rank": 1, "kind": "journey", "says": "Someone lists the files in a folder that are the same",
+      "from": ["1-2", 5, 9], "quotes": ["A command that finds files that are the same", "One binary, no installation."],
+      "steps": [
+        {"says": "The one binary, copied to an empty folder, runs there"},
+        {"says": "For a folder with equal files under different names it prints one group with their paths"},
+        {"says": "Two files with the same name and other contents are in no group"},
+        {"says": "Run again it prints the same", "after_restart": true}
+      ]
+    },
+    "FORM": {
+      "rank": 2, "kind": "list", "says": "Another program can read what the command prints", "needs": ["FIND"],
+      "from": [2, "7-8"], "quotes": ["one path per line, groups separated by an empty line", "with 1 when it found some"],
+      "steps": [
+        {"says": "Three groups are printed one path per line with an empty line between them"},
+        {"says": "Paths with spaces and letters from other languages are printed as they are"},
+        {"says": "It ends with 1 when it found some, and with 0 and no output when there are none"}
+      ]
+    },
+    "SAFE": {
+      "rank": 3, "kind": "guard", "says": "The command never deletes a file that nobody chose", "needs": ["FIND"],
+      "from": ["3-4", 6], "quotes": ["It must never delete anything by itself.", "Links are not followed."],
+      "steps": [
+        {"says": "After a run without --delete every file is there and unchanged"},
+        {"says": "With --delete it asks for each group and removes all but the chosen one"},
+        {"says": "When the question is not answered nothing is removed"},
+        {"says": "What a link points to outside of the folder is neither listed nor removed"}
+      ]
+    },
+    "FAST": {
+      "rank": 4, "kind": "measure", "says": "It is clearly faster than fdupes on a big folder", "needs": ["FIND"],
+      "from": [7], "quotes": ["it must be clearly faster than fdupes"],
+      "steps": [
+        {"says": "On a folder with thousands of large files both find the same groups"},
+        {"says": "Measured in turn, several times, it needs at most half the time of fdupes"}
+      ],
+      "not_here": ["The 200 GB photo folder itself"]
+    }
+  },
+  "rest": {"aside": [], "questions": []}
+}

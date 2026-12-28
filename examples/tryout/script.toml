@@ -1,0 +1,255 @@
+# What the pretend provider answers in the first try of docs/QUICKSTART.md: one planner, two builders, an
+# auditor and an overseer build two small Python files.
+#
+#   FAKE_KEY=any-word andaime fake-provider --script examples/tryout/script.toml
+#
+# Rules are read in order, and the first that fits a request answers it. A few requests fail on purpose, as
+# with a real provider: the machine has to go on by itself.
+
+seed = 2026
+# A request for any other model gets a 404, as from a real provider.
+models = ["fake-large", "fake-small"]
+
+# Slow enough to watch.
+[stream]
+chunk_chars = 8
+first_token_ms = 600
+tokens_per_sec = 60
+
+# ---------------------------------------------------------------------- what goes wrong on purpose
+
+[[fault]]
+kind = "rate_limit"
+probability = 0.05
+retry_after_secs = 1
+
+[[fault]]
+kind = "http_error"
+status = 502
+html = true
+probability = 0.03
+
+[[fault]]
+kind = "empty"
+probability = 0.03
+
+# ---------------------------------------------------------------------- the planner
+
+[[rule]]
+name = "plan-done"
+tools = ["add_tasks"]
+last_message = "tool"
+[[rule.reply]]
+text = "The plan is in: two tasks that can run side by side."
+[[rule.reply.call]]
+name = "finish"
+arguments = { summary = "Two tasks: the link store, and the short codes." }
+
+[[rule]]
+name = "plan"
+tools = ["add_tasks"]
+# Its first answer calls no tool. The machine throws such an answer away and asks again.
+[[rule.fault]]
+kind = "lazy"
+on = [1]
+[[rule.reply]]
+reasoning = "Two independent pieces: storing links, and turning numbers into short codes."
+text = "Planning two tasks."
+[[rule.reply.call]]
+name = "add_tasks"
+[[rule.reply.call.arguments.tasks]]
+key = "store"
+title = "Link store"
+description = "An in-memory store of short codes and their URLs. It refuses anything but http and https."
+kind = "build"
+cluster = "build"
+files = ["store.py"]
+done_test = "python3 -m unittest -v store"
+[[rule.reply.call.arguments.tasks]]
+key = "codes"
+title = "Short codes"
+description = "Turn numbers into short codes in base 62, and back."
+kind = "build"
+cluster = "build"
+files = ["codes.py"]
+done_test = "python3 -m unittest -v codes"
+
+# ---------------------------------------------------------------------- the auditor and the overseer
+
+[[rule]]
+name = "audit"
+tools = ["verdict"]
+[[rule.reply]]
+text = "The change does what its task asks for, and its tests test it."
+[[rule.reply.call]]
+name = "verdict"
+arguments = { decision = "approve" }
+
+[[rule]]
+name = "review"
+tools = ["finish_review"]
+[[rule.reply]]
+text = "Both builders are at work and nothing is stuck."
+[[rule.reply.call]]
+name = "finish_review"
+arguments = { summary = "All is well." }
+
+[[rule]]
+name = "watchdog"
+tools = ["vote"]
+[[rule.reply]]
+[[rule.reply.call]]
+name = "vote"
+arguments = { decision = "continue", reason = "It is at work." }
+
+# ---------------------------------------------------------------------- the builders
+#
+# A builder's task is its first user message: it says the task's number (T-001) and its title. The rules that
+# follow a tool result come first. The write rules come last, so they also answer the first turn and
+# every error (an invented path that was refused, broken arguments, a failed write).
+
+[[rule]]
+name = "build-finish"
+tools = ["write", "shell", "finish"]
+first_user_regex = '\b(?P<task>T-\d+)\b'
+tool_result_regex = '\[exit code: 0\]'
+[[rule.reply]]
+text = "The tests pass."
+[[rule.reply.call]]
+name = "finish"
+arguments = { summary = "{{task}} is done: the file is written and its unit tests pass." }
+
+[[rule]]
+name = "build-failed"
+tools = ["write", "shell", "finish"]
+first_user_regex = '\b(?P<task>T-\d+)\b'
+tool_result_regex = '\[exit code: (?P<code>\d+)\]'
+[[rule.reply]]
+[[rule.reply.call]]
+name = "finish"
+arguments = { summary = "{{task}}: the tests failed with exit code {{code}}; see the shell output." }
+
+# After the write: run the module's tests. The module comes from the write's result.
+[[rule]]
+name = "build-test"
+tools = ["write", "shell", "finish"]
+tool_result_regex = '^(Created|Updated) (?P<module>\w+)\.py'
+[[rule.reply]]
+text = "Running the tests."
+[[rule.reply.call]]
+name = "shell"
+arguments = { command = "python3 -m unittest -v {{module}}", timeout_secs = 60 }
+
+[[rule]]
+name = "build-store"
+tools = ["write", "shell", "finish"]
+first_user = "Link store"
+[[rule.fault]]
+kind = "absolute_path"
+probability = 0.1
+[[rule.fault]]
+kind = "malformed_args"
+probability = 0.05
+[[rule.reply]]
+text = "Writing the store with its tests."
+[[rule.reply.call]]
+name = "write"
+[rule.reply.call.arguments]
+path = "store.py"
+content = '''
+"""An in-memory link store for linkshort."""
+import unittest
+
+
+class Store:
+    def __init__(self):
+        self._links = {}
+
+    def put(self, code, url):
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("not a web address: " + url)
+        self._links[code] = url
+
+    def get(self, code):
+        return self._links.get(code)
+
+
+class StoreTest(unittest.TestCase):
+    def test_round_trip(self):
+        store = Store()
+        store.put("abc", "https://example.com")
+        self.assertEqual(store.get("abc"), "https://example.com")
+
+    def test_unknown_code(self):
+        self.assertIsNone(Store().get("nope"))
+
+    def test_other_schemes_are_refused(self):
+        with self.assertRaises(ValueError):
+            Store().put("x", "ftp://example.com")
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+
+[[rule]]
+name = "build-codes"
+tools = ["write", "shell", "finish"]
+first_user = "Short codes"
+[[rule.fault]]
+kind = "absolute_path"
+probability = 0.1
+[[rule.fault]]
+kind = "malformed_args"
+probability = 0.05
+[[rule.reply]]
+text = "Writing the short codes with their tests."
+[[rule.reply.call]]
+name = "write"
+[rule.reply.call.arguments]
+path = "codes.py"
+content = '''
+"""Short codes for linkshort: numbers in base 62."""
+import string
+import unittest
+
+ALPHABET = string.digits + string.ascii_lowercase + string.ascii_uppercase
+
+
+def encode(n):
+    if n < 0:
+        raise ValueError("negative")
+    out = ""
+    while True:
+        n, r = divmod(n, 62)
+        out = ALPHABET[r] + out
+        if n == 0:
+            return out
+
+
+def decode(code):
+    n = 0
+    for ch in code:
+        n = n * 62 + ALPHABET.index(ch)
+    return n
+
+
+class CodesTest(unittest.TestCase):
+    def test_round_trip(self):
+        for n in (0, 1, 61, 62, 3843, 10**12):
+            self.assertEqual(decode(encode(n)), n)
+
+    def test_small_numbers(self):
+        self.assertEqual(encode(0), "0")
+        self.assertEqual(encode(61), "Z")
+        self.assertEqual(encode(62), "10")
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+
+# ---------------------------------------------------------------------- anyone else
+
+[fallback]
+text = "This script has no rule for this request (model {{model}}, turn {{turn}})."

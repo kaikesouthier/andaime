@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cards that stand crooked</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.plans { display: grid; gap: 16px; } .plans h2 { margin: 0; }
+@media (min-width: 768px) { .plans { grid-template-columns: repeat(3, 1fr); } }
+.plan { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; border: 1px solid #c9d1db; border-radius: 6px; }
+.plan h3, .plan p, .plan ul { margin: 0; }
+.terms { display: grid; margin-top: 48px; }
+@media (min-width: 768px) { .terms { grid-template-columns: repeat(3, 1fr); } }
+.feed { max-width: 340px; margin: 48px auto 0; }
+</style>
+</head>
+<body>
+<header><a href="good">Rackworks</a></header>
+<main>
+<h1>Pay for what you use</h1>
+<section class="plans">
+<h2>Plans</h2>
+<article class="plan"><h3>Entry</h3><ul><li>2 processors</li><li>4 GB of memory</li></ul><p class="whom">For personal projects</p><a class="button" href="good">Choose Entry</a></article>
+<article class="plan"><h3>Growth</h3><ul><li>4 processors</li><li>8 GB of memory</li></ul><p class="whom">For growing businesses with a shop that is open day and night and customers in more than one country</p><a class="button" href="good">Choose Growth</a></article>
+<article class="plan"><h3>Large</h3><ul><li>8 processors</li><li>16 GB of memory</li></ul><p class="whom">For work with a lot of data</p><a class="button" href="good">Choose Large</a></article>
+</section>
+<section class="terms"><div class="inner">
+<article class="plan"><h3>Weekly</h3><p>Paid every Monday</p><p>Ends when you like</p><p>No notice needed</p></article>
+<article class="plan"><h3>Yearly</h3><p>Paid every January</p><p>Two months less</p><p>One month of notice</p></article>
+</div></section>
+<section class="feed">
+<article class="plan"><h3>Monday</h3><p>The tide was high</p><p>Nobody went out</p><p>It rained as well</p></article>
+<article class="plan"><h3>Tuesday</h3><p>The tide was low</p><p>Everybody went out</p><p>It was dry again</p></article>
+</section>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

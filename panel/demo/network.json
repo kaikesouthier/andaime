@@ -1,0 +1,438 @@
+{
+  "page": {
+    "enforced": true,
+    "profiles": [
+      {
+        "name": "research-pool",
+        "kind": "direct",
+        "description": "research and improve agents: any site, every request logged",
+        "hosts": [],
+        "clusters": [
+          "research",
+          "improve"
+        ],
+        "agents": 28,
+        "blocked_hour": 0
+      },
+      {
+        "name": "builders-allowlist",
+        "kind": "allowlist",
+        "description": "package registries and git only",
+        "hosts": [
+          "registry.npmjs.org",
+          "*.crates.io",
+          "static.rust-lang.org",
+          "pypi.org",
+          "files.pythonhosted.org",
+          "github.com",
+          "codeload.github.com",
+          "objects.githubusercontent.com",
+          "ghcr.io",
+          "deb.debian.org",
+          "proxy.golang.org",
+          "dl.google.com",
+          "playwright.azureedge.net",
+          "git.hostforge.internal"
+        ],
+        "clusters": [
+          "store",
+          "panel",
+          "bill",
+          "arch"
+        ],
+        "agents": 74,
+        "blocked_hour": 24
+      },
+      {
+        "name": "wg-staging",
+        "kind": "allowlist",
+        "description": "the private staging network and the package mirrors",
+        "hosts": [
+          "*.staging.hostforge.internal",
+          "git.hostforge.internal",
+          "registry.npmjs.org",
+          "deb.debian.org",
+          "vpn.staging.example:51820"
+        ],
+        "clusters": [
+          "prov",
+          "ops"
+        ],
+        "agents": 34,
+        "blocked_hour": 6
+      },
+      {
+        "name": "offline",
+        "kind": "offline",
+        "description": "auditors and code nobody has reviewed",
+        "hosts": [],
+        "clusters": [
+          "audit"
+        ],
+        "agents": 18,
+        "blocked_hour": 6
+      },
+      {
+        "name": "direct",
+        "kind": "direct",
+        "description": "the machine’s own connection",
+        "hosts": [],
+        "clusters": [],
+        "agents": 0,
+        "blocked_hour": 0
+      }
+    ],
+    "clusters": [
+      {
+        "id": "research",
+        "name": "Research",
+        "agents": 18,
+        "profile": "research-pool"
+      },
+      {
+        "id": "store",
+        "name": "Storefront",
+        "agents": 26,
+        "profile": "builders-allowlist"
+      },
+      {
+        "id": "panel",
+        "name": "Control panel",
+        "agents": 24,
+        "profile": "builders-allowlist"
+      },
+      {
+        "id": "prov",
+        "name": "Provisioning",
+        "agents": 22,
+        "profile": "wg-staging"
+      },
+      {
+        "id": "bill",
+        "name": "Billing",
+        "agents": 16,
+        "profile": "builders-allowlist"
+      },
+      {
+        "id": "audit",
+        "name": "Audit",
+        "agents": 18,
+        "profile": "offline"
+      },
+      {
+        "id": "ops",
+        "name": "Ops",
+        "agents": 12,
+        "profile": "wg-staging"
+      },
+      {
+        "id": "improve",
+        "name": "Improve",
+        "agents": 10,
+        "profile": "research-pool"
+      },
+      {
+        "id": "arch",
+        "name": "Architecture",
+        "agents": 8,
+        "profile": "builders-allowlist"
+      }
+    ],
+    "blocked": [
+      {
+        "id": "blk-0036",
+        "at": 1797604867000,
+        "agent": "builder-17",
+        "profile": "builders-allowlist",
+        "host": "api.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0035",
+        "at": 1797604806000,
+        "agent": "builder-02",
+        "profile": "builders-allowlist",
+        "host": "fonts.googleapis.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0034",
+        "at": 1797604708000,
+        "agent": "auditor-03",
+        "profile": "offline",
+        "host": "pypi.org",
+        "port": 443
+      },
+      {
+        "id": "blk-0033",
+        "at": 1797604573000,
+        "agent": "builder-23",
+        "profile": "builders-allowlist",
+        "host": "cdn.jsdelivr.net",
+        "port": 443
+      },
+      {
+        "id": "blk-0032",
+        "at": 1797604491000,
+        "agent": "builder-31",
+        "profile": "wg-staging",
+        "host": "api.hetzner.cloud",
+        "port": 443
+      },
+      {
+        "id": "blk-0031",
+        "at": 1797604372000,
+        "agent": "builder-40",
+        "profile": "builders-allowlist",
+        "host": "api.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0030",
+        "at": 1797604306000,
+        "agent": "builder-17",
+        "profile": "builders-allowlist",
+        "host": "js.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0029",
+        "at": 1797604203000,
+        "agent": "auditor-07",
+        "profile": "offline",
+        "host": "files.pythonhosted.org",
+        "port": 443
+      },
+      {
+        "id": "blk-0028",
+        "at": 1797604063000,
+        "agent": "builder-02",
+        "profile": "builders-allowlist",
+        "host": "registry.yarnpkg.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0027",
+        "at": 1797603976000,
+        "agent": "ops-02",
+        "profile": "wg-staging",
+        "host": "get.docker.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0026",
+        "at": 1797603852000,
+        "agent": "builder-23",
+        "profile": "builders-allowlist",
+        "host": "sentry.io",
+        "port": 443
+      },
+      {
+        "id": "blk-0025",
+        "at": 1797603781000,
+        "agent": "builder-40",
+        "profile": "builders-allowlist",
+        "host": "unpkg.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0024",
+        "at": 1797603673000,
+        "agent": "builder-17",
+        "profile": "builders-allowlist",
+        "host": "api.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0023",
+        "at": 1797603528000,
+        "agent": "builder-02",
+        "profile": "builders-allowlist",
+        "host": "fonts.googleapis.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0022",
+        "at": 1797603436000,
+        "agent": "auditor-03",
+        "profile": "offline",
+        "host": "pypi.org",
+        "port": 443
+      },
+      {
+        "id": "blk-0021",
+        "at": 1797603307000,
+        "agent": "builder-23",
+        "profile": "builders-allowlist",
+        "host": "cdn.jsdelivr.net",
+        "port": 443
+      },
+      {
+        "id": "blk-0020",
+        "at": 1797603231000,
+        "agent": "builder-31",
+        "profile": "wg-staging",
+        "host": "api.hetzner.cloud",
+        "port": 443
+      },
+      {
+        "id": "blk-0019",
+        "at": 1797603118000,
+        "agent": "builder-40",
+        "profile": "builders-allowlist",
+        "host": "api.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0018",
+        "at": 1797602968000,
+        "agent": "builder-17",
+        "profile": "builders-allowlist",
+        "host": "js.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0017",
+        "at": 1797602871000,
+        "agent": "auditor-07",
+        "profile": "offline",
+        "host": "files.pythonhosted.org",
+        "port": 443
+      },
+      {
+        "id": "blk-0016",
+        "at": 1797602737000,
+        "agent": "builder-02",
+        "profile": "builders-allowlist",
+        "host": "registry.yarnpkg.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0015",
+        "at": 1797602656000,
+        "agent": "ops-02",
+        "profile": "wg-staging",
+        "host": "get.docker.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0014",
+        "at": 1797602538000,
+        "agent": "builder-23",
+        "profile": "builders-allowlist",
+        "host": "sentry.io",
+        "port": 443
+      },
+      {
+        "id": "blk-0013",
+        "at": 1797602473000,
+        "agent": "builder-40",
+        "profile": "builders-allowlist",
+        "host": "unpkg.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0012",
+        "at": 1797602371000,
+        "agent": "builder-17",
+        "profile": "builders-allowlist",
+        "host": "api.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0011",
+        "at": 1797602232000,
+        "agent": "builder-02",
+        "profile": "builders-allowlist",
+        "host": "fonts.googleapis.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0010",
+        "at": 1797602146000,
+        "agent": "auditor-03",
+        "profile": "offline",
+        "host": "pypi.org",
+        "port": 443
+      },
+      {
+        "id": "blk-0009",
+        "at": 1797602023000,
+        "agent": "builder-23",
+        "profile": "builders-allowlist",
+        "host": "cdn.jsdelivr.net",
+        "port": 443
+      },
+      {
+        "id": "blk-0008",
+        "at": 1797601953000,
+        "agent": "builder-31",
+        "profile": "wg-staging",
+        "host": "api.hetzner.cloud",
+        "port": 443
+      },
+      {
+        "id": "blk-0007",
+        "at": 1797601846000,
+        "agent": "builder-40",
+        "profile": "builders-allowlist",
+        "host": "api.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0006",
+        "at": 1797601702000,
+        "agent": "builder-17",
+        "profile": "builders-allowlist",
+        "host": "js.stripe.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0005",
+        "at": 1797601611000,
+        "agent": "auditor-07",
+        "profile": "offline",
+        "host": "files.pythonhosted.org",
+        "port": 443
+      },
+      {
+        "id": "blk-0004",
+        "at": 1797601483000,
+        "agent": "builder-02",
+        "profile": "builders-allowlist",
+        "host": "registry.yarnpkg.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0003",
+        "at": 1797601408000,
+        "agent": "ops-02",
+        "profile": "wg-staging",
+        "host": "get.docker.com",
+        "port": 443
+      },
+      {
+        "id": "blk-0002",
+        "at": 1797601296000,
+        "agent": "builder-23",
+        "profile": "builders-allowlist",
+        "host": "sentry.io",
+        "port": 443
+      },
+      {
+        "id": "blk-0001",
+        "at": 1797601147000,
+        "agent": "builder-40",
+        "profile": "builders-allowlist",
+        "host": "unpkg.com",
+        "port": 443
+      }
+    ],
+    "always_blocked": [
+      "private and LAN ranges (10/8, 172.16/12, 192.168/16, fc00::/7)",
+      "link-local addresses and cloud metadata (169.254.169.254)",
+      "the controller’s panel and worker ports",
+      "the hypervisor’s web interface"
+    ]
+  }
+}

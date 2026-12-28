@@ -1,0 +1,873 @@
+{
+  "page": {
+    "counts": {
+      "total": 312,
+      "merged": 186,
+      "running": 61,
+      "ready": 18,
+      "gate": 9,
+      "waiting": 38,
+      "held": 0
+    },
+    "tasks": [
+      {
+        "id": "T-150",
+        "title": "Billing contract v3",
+        "cluster": "Architecture",
+        "cluster_short": "Arch",
+        "kind": "build",
+        "state": "merged",
+        "priority": "path",
+        "owner": "architect-02",
+        "deps": [],
+        "unblocks": 6
+      },
+      {
+        "id": "T-171",
+        "title": "Plan picker",
+        "cluster": "Storefront",
+        "cluster_short": "Store",
+        "kind": "build",
+        "state": "running",
+        "priority": "path",
+        "owner": "builder-02",
+        "deps": [],
+        "unblocks": 3
+      },
+      {
+        "id": "T-260",
+        "title": "Staging stack",
+        "cluster": "Ops",
+        "cluster_short": "Ops",
+        "kind": "build",
+        "state": "running",
+        "priority": "path",
+        "owner": "ops-02",
+        "deps": [],
+        "unblocks": 1
+      },
+      {
+        "id": "T-212",
+        "title": "Invoice generation",
+        "cluster": "Billing",
+        "cluster_short": "Bill",
+        "kind": "build",
+        "state": "sent_back",
+        "priority": "normal",
+        "owner": "builder-38",
+        "deps": [
+          "T-150"
+        ],
+        "unblocks": 0
+      },
+      {
+        "id": "T-224",
+        "title": "Proration",
+        "cluster": "Billing",
+        "cluster_short": "Bill",
+        "kind": "build",
+        "state": "ready",
+        "priority": "path",
+        "owner": null,
+        "deps": [
+          "T-150"
+        ],
+        "unblocks": 3
+      },
+      {
+        "id": "T-241",
+        "title": "Contract tests",
+        "cluster": "Audit",
+        "cluster_short": "Audit",
+        "kind": "build",
+        "state": "running",
+        "priority": "path",
+        "owner": "auditor-07",
+        "deps": [
+          "T-150"
+        ],
+        "unblocks": 0
+      },
+      {
+        "id": "T-188",
+        "title": "Checkout page",
+        "cluster": "Storefront",
+        "cluster_short": "Store",
+        "kind": "build",
+        "state": "paused",
+        "priority": "path",
+        "owner": "builder-17",
+        "deps": [
+          "T-150",
+          "T-171"
+        ],
+        "unblocks": 2
+      },
+      {
+        "id": "T-250",
+        "title": "Checkout from the EU",
+        "cluster": "QA",
+        "cluster_short": "QA",
+        "kind": "build",
+        "state": "ready",
+        "priority": "normal",
+        "owner": "qa-browser-05",
+        "deps": [
+          "T-188"
+        ],
+        "unblocks": 0
+      },
+      {
+        "id": "T-270",
+        "title": "Load test",
+        "cluster": "Ops",
+        "cluster_short": "Ops",
+        "kind": "build",
+        "state": "ready",
+        "priority": "normal",
+        "owner": null,
+        "deps": [
+          "T-188",
+          "T-260"
+        ],
+        "unblocks": 0
+      }
+    ],
+    "queue": [
+      {
+        "pool": "control",
+        "in_use": 4,
+        "total": 4,
+        "waiting": [
+          {
+            "agent": "master-build",
+            "what": "re-plan Billing",
+            "priority": "control",
+            "unblocks": 0,
+            "waited_ms": 400
+          }
+        ]
+      },
+      {
+        "pool": "bulk",
+        "in_use": 40,
+        "total": 40,
+        "waiting": [
+          {
+            "agent": "builder-40",
+            "what": "T-224",
+            "priority": "path",
+            "unblocks": 3,
+            "waited_ms": 1800
+          },
+          {
+            "agent": "auditor-07",
+            "what": "T-241 contract tests",
+            "priority": "path",
+            "unblocks": 0,
+            "waited_ms": 2100
+          },
+          {
+            "agent": "builder-52",
+            "what": "T-233 hosting FAQ page",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 3000
+          },
+          {
+            "agent": "improver-02",
+            "what": "mine sent-back merges",
+            "priority": "improve",
+            "unblocks": 0,
+            "waited_ms": 9600
+          }
+        ]
+      },
+      {
+        "pool": "bulk-2",
+        "in_use": 11,
+        "total": 14,
+        "waiting": [
+          {
+            "agent": "builder-44",
+            "what": "T-226 dunning e-mails",
+            "priority": "path",
+            "unblocks": 2,
+            "waited_ms": 8800
+          },
+          {
+            "agent": "builder-09",
+            "what": "T-205 DNS record validation",
+            "priority": "path",
+            "unblocks": 2,
+            "waited_ms": 8500
+          },
+          {
+            "agent": "builder-27",
+            "what": "T-231 pricing page tests",
+            "priority": "path",
+            "unblocks": 2,
+            "waited_ms": 8200
+          },
+          {
+            "agent": "builder-35",
+            "what": "T-218 disk quota",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 7900
+          },
+          {
+            "agent": "builder-48",
+            "what": "T-229 annual invoices",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 7600
+          },
+          {
+            "agent": "research-07",
+            "what": "T-104 DNS provider APIs",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 7300
+          },
+          {
+            "agent": "builder-13",
+            "what": "T-207 file manager rename",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 7000
+          },
+          {
+            "agent": "builder-29",
+            "what": "T-221 suspend accounts",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 6700
+          },
+          {
+            "agent": "builder-51",
+            "what": "T-234 status page",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 6400
+          },
+          {
+            "agent": "auditor-05",
+            "what": "T-243 reset flow review",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 6100
+          },
+          {
+            "agent": "builder-06",
+            "what": "T-209 SSL status card",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 5800
+          },
+          {
+            "agent": "research-15",
+            "what": "T-111 card-payment rules",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 5500
+          },
+          {
+            "agent": "builder-33",
+            "what": "T-222 resume accounts",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 5200
+          },
+          {
+            "agent": "builder-19",
+            "what": "T-235 sign-up form",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 4900
+          },
+          {
+            "agent": "builder-58",
+            "what": "T-237 domain search",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 4600
+          },
+          {
+            "agent": "ops-04",
+            "what": "T-262 backup drill",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 4300
+          },
+          {
+            "agent": "builder-11",
+            "what": "T-211 cron editor",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 4000
+          },
+          {
+            "agent": "builder-46",
+            "what": "T-230 tax lines",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 3700
+          },
+          {
+            "agent": "research-02",
+            "what": "T-106 registrar fees",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 3400
+          },
+          {
+            "agent": "builder-24",
+            "what": "T-236 account settings",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 3100
+          },
+          {
+            "agent": "builder-37",
+            "what": "T-238 order history",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 2800
+          },
+          {
+            "agent": "auditor-01",
+            "what": "T-244 MFA review",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 2500
+          },
+          {
+            "agent": "builder-55",
+            "what": "T-239 support widget",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 2200
+          },
+          {
+            "agent": "builder-14",
+            "what": "T-213 log viewer",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 1900
+          },
+          {
+            "agent": "builder-42",
+            "what": "T-232 coupon codes",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 1600
+          },
+          {
+            "agent": "research-09",
+            "what": "T-112 VAT rules",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 1300
+          },
+          {
+            "agent": "builder-30",
+            "what": "T-225 usage meter",
+            "priority": "normal",
+            "unblocks": 0,
+            "waited_ms": 1000
+          },
+          {
+            "agent": "improver-04",
+            "what": "mine sent-back merges",
+            "priority": "improve",
+            "unblocks": 0,
+            "waited_ms": 700
+          }
+        ]
+      }
+    ],
+    "rate": {
+      "provider": "bulk",
+      "rps": 6,
+      "max_rps": 12
+    },
+    "gate": {
+      "columns": [
+        "Build",
+        "Unit",
+        "End to end",
+        "Contract",
+        "Audit lens"
+      ],
+      "rows": [
+        {
+          "task": "T-198",
+          "title": "File manager uploads",
+          "checks": [
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass"
+          ],
+          "result": "merged",
+          "at": 1797603480000,
+          "position": null,
+          "reason": ""
+        },
+        {
+          "task": "T-171",
+          "title": "Plan picker",
+          "checks": [
+            "pass",
+            "pass",
+            "pass",
+            "running",
+            "waiting"
+          ],
+          "result": "checking",
+          "at": 1797603360000,
+          "position": null,
+          "reason": ""
+        },
+        {
+          "task": "T-212",
+          "title": "Invoice generation",
+          "checks": [
+            "pass",
+            "pass",
+            "pass",
+            "fail",
+            "skipped"
+          ],
+          "result": "sent_back",
+          "at": 1797602520000,
+          "position": null,
+          "reason": "Contract test billing/invoice.spec failed on the merged tree."
+        },
+        {
+          "task": "T-203",
+          "title": "DNS zone API",
+          "checks": [
+            "queued",
+            "queued",
+            "queued",
+            "queued",
+            "queued"
+          ],
+          "result": "queued",
+          "at": null,
+          "position": 2,
+          "reason": ""
+        },
+        {
+          "task": "T-219",
+          "title": "Create VPS from template",
+          "checks": [
+            "queued",
+            "queued",
+            "queued",
+            "queued",
+            "queued"
+          ],
+          "result": "queued",
+          "at": null,
+          "position": 3,
+          "reason": ""
+        }
+      ],
+      "merged_today": 124,
+      "sent_back_today": 6
+    }
+  },
+  "details": {
+    "T-150": {
+      "id": "T-150",
+      "title": "Billing contract v3",
+      "cluster": "Architecture",
+      "cluster_short": "Arch",
+      "kind": "build",
+      "state": "merged",
+      "priority": "path",
+      "owner": "architect-02",
+      "deps": [],
+      "unblocks": 6,
+      "description": "Billing API contract v3",
+      "contract": "writes contracts/billing.v3.yaml",
+      "done_test": "contract lint + 24 examples",
+      "files": [
+        "contracts/billing*"
+      ],
+      "worktree": "task/T-150 on w-01",
+      "history": [
+        {
+          "at": 1797581100000,
+          "text": "Created by master-plan from the project goal"
+        },
+        {
+          "at": 1797581400000,
+          "text": "Claimed by architect-02 on w-01"
+        },
+        {
+          "at": 1797584520000,
+          "text": "Merged: contract lint and 24 examples green"
+        }
+      ],
+      "result": null,
+      "tests": null,
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    },
+    "T-171": {
+      "id": "T-171",
+      "title": "Plan picker",
+      "cluster": "Storefront",
+      "cluster_short": "Store",
+      "kind": "build",
+      "state": "running",
+      "priority": "path",
+      "owner": "builder-02",
+      "deps": [],
+      "unblocks": 3,
+      "description": "Plan picker with monthly and annual prices",
+      "contract": "billing.v3 /plans",
+      "done_test": "web/plan-picker.test.ts",
+      "files": [
+        "apps/web/plans/**"
+      ],
+      "worktree": "task/T-171 on w-01",
+      "history": [
+        {
+          "at": 1797582600000,
+          "text": "Created by master-build from the storefront plan"
+        },
+        {
+          "at": 1797585600000,
+          "text": "Claimed by builder-02 on w-01"
+        }
+      ],
+      "result": null,
+      "tests": {
+        "passed": 9,
+        "failed": 0
+      },
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    },
+    "T-260": {
+      "id": "T-260",
+      "title": "Staging stack",
+      "cluster": "Ops",
+      "cluster_short": "Ops",
+      "kind": "build",
+      "state": "running",
+      "priority": "path",
+      "owner": "ops-02",
+      "deps": [],
+      "unblocks": 1,
+      "description": "Deploy the staging stack",
+      "contract": "ops/staging.toml",
+      "done_test": "smoke: 9 health URLs",
+      "files": [
+        "deploy/staging/**"
+      ],
+      "worktree": "task/T-260 on w-07",
+      "history": [
+        {
+          "at": 1797582600000,
+          "text": "Created by master-build from the ops plan"
+        },
+        {
+          "at": 1797594300000,
+          "text": "Claimed by ops-02 on w-07"
+        }
+      ],
+      "result": null,
+      "tests": null,
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    },
+    "T-212": {
+      "id": "T-212",
+      "title": "Invoice generation",
+      "cluster": "Billing",
+      "cluster_short": "Bill",
+      "kind": "build",
+      "state": "sent_back",
+      "priority": "normal",
+      "owner": "builder-38",
+      "deps": [
+        "T-150"
+      ],
+      "unblocks": 0,
+      "description": "Invoices with tax lines",
+      "contract": "billing.v3 /invoices",
+      "done_test": "billing/invoice.spec",
+      "files": [
+        "services/billing/invoice/**"
+      ],
+      "worktree": "task/T-212 on w-05",
+      "history": [
+        {
+          "at": 1797590400000,
+          "text": "Claimed by builder-38"
+        },
+        {
+          "at": 1797602100000,
+          "text": "Entered the merge gate"
+        },
+        {
+          "at": 1797602520000,
+          "text": "Sent back: contract test invoice.spec failed"
+        }
+      ],
+      "result": null,
+      "tests": {
+        "passed": 23,
+        "failed": 1
+      },
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    },
+    "T-224": {
+      "id": "T-224",
+      "title": "Proration",
+      "cluster": "Billing",
+      "cluster_short": "Bill",
+      "kind": "build",
+      "state": "ready",
+      "priority": "path",
+      "owner": null,
+      "deps": [
+        "T-150"
+      ],
+      "unblocks": 3,
+      "description": "Proration on plan change",
+      "contract": "billing.v3 /subscriptions",
+      "done_test": "billing/proration.spec",
+      "files": [
+        "services/billing/proration/**"
+      ],
+      "worktree": "",
+      "history": [
+        {
+          "at": 1797584520000,
+          "text": "Ready: billing contract v3 merged"
+        },
+        {
+          "at": 1797603600000,
+          "text": "Waiting for an agent: builder-40 is next"
+        }
+      ],
+      "result": null,
+      "tests": null,
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    },
+    "T-241": {
+      "id": "T-241",
+      "title": "Contract tests",
+      "cluster": "Audit",
+      "cluster_short": "Audit",
+      "kind": "build",
+      "state": "running",
+      "priority": "path",
+      "owner": "auditor-07",
+      "deps": [
+        "T-150"
+      ],
+      "unblocks": 0,
+      "description": "Contract tests for billing v3",
+      "contract": "reads billing.v3",
+      "done_test": "24 contract tests green",
+      "files": [
+        "tests/contract/billing/**"
+      ],
+      "worktree": "task/T-241 on w-08",
+      "history": [
+        {
+          "at": 1797584520000,
+          "text": "Created by master-build when contract v3 merged"
+        },
+        {
+          "at": 1797597000000,
+          "text": "Claimed by auditor-07 on w-08"
+        }
+      ],
+      "result": null,
+      "tests": null,
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    },
+    "T-188": {
+      "id": "T-188",
+      "title": "Checkout page",
+      "cluster": "Storefront",
+      "cluster_short": "Store",
+      "kind": "build",
+      "state": "paused",
+      "priority": "path",
+      "owner": "builder-17",
+      "deps": [
+        "T-150",
+        "T-171"
+      ],
+      "unblocks": 2,
+      "description": "Checkout page passes e2e/checkout.spec.ts",
+      "contract": "billing.v3 /checkout",
+      "done_test": "e2e/checkout.spec.ts (12 steps)",
+      "files": [
+        "apps/web/checkout/**"
+      ],
+      "worktree": "task/T-188 on w-02",
+      "history": [
+        {
+          "at": 1797585120000,
+          "text": "Created by master-build from the checkout plan"
+        },
+        {
+          "at": 1797585300000,
+          "text": "Claimed by builder-17 on w-02"
+        },
+        {
+          "at": 1797602940000,
+          "text": "Paused by watchdogs, 3 of 3 votes"
+        },
+        {
+          "at": 1797603000000,
+          "text": "Escalated to the overseer: tax rules unclear in contract v3"
+        }
+      ],
+      "result": null,
+      "tests": null,
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    },
+    "T-250": {
+      "id": "T-250",
+      "title": "Checkout from the EU",
+      "cluster": "QA",
+      "cluster_short": "QA",
+      "kind": "build",
+      "state": "ready",
+      "priority": "normal",
+      "owner": "qa-browser-05",
+      "deps": [
+        "T-188"
+      ],
+      "unblocks": 0,
+      "description": "Checkout as a visitor from Germany, VAT shown",
+      "contract": "reads billing.v3",
+      "done_test": "e2e/checkout-eu.spec.ts",
+      "files": [
+        "tests/e2e/eu/**"
+      ],
+      "worktree": "task/T-250 on w-02",
+      "history": [
+        {
+          "at": 1797585120000,
+          "text": "Created by master-build from the checkout plan"
+        },
+        {
+          "at": 1797601200000,
+          "text": "Reserved for qa-browser-05 on w-02"
+        }
+      ],
+      "result": null,
+      "tests": null,
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    },
+    "T-270": {
+      "id": "T-270",
+      "title": "Load test",
+      "cluster": "Ops",
+      "cluster_short": "Ops",
+      "kind": "build",
+      "state": "ready",
+      "priority": "normal",
+      "owner": null,
+      "deps": [
+        "T-188",
+        "T-260"
+      ],
+      "unblocks": 0,
+      "description": "Load test: 500 sign-ups a minute",
+      "contract": "ops/load.toml",
+      "done_test": "p95 under 400 ms",
+      "files": [
+        "tests/load/**"
+      ],
+      "worktree": "",
+      "history": [
+        {
+          "at": 1797582600000,
+          "text": "Created by master-build from the ops plan"
+        },
+        {
+          "at": 1797603600000,
+          "text": "Waiting for an agent"
+        }
+      ],
+      "result": null,
+      "tests": null,
+      "lease_mode": "serial",
+      "reads": [],
+      "exclusive": [],
+      "actual_files": [],
+      "lease_rev": 0,
+      "base_sha": "",
+      "parent": "",
+      "helpers": []
+    }
+  }
+}

@@ -1,0 +1,270 @@
+# A script of the fake provider with many kinds of faults, for tests. To see a whole small project go through,
+# take ../tryout instead: its script answers for the auditor and the overseer too.
+#
+#   FAKE_KEY=sk-fake-local andaime fake-provider --listen 127.0.0.1:8099 \
+#       --script examples/fake/linkshort.toml --key-env FAKE_KEY
+#
+# and in andaime.toml:
+#
+#   [providers.fake]
+#   base_url = "http://127.0.0.1:8099/v1"
+#   api_key_env = "FAKE_KEY"
+#   model = "fake-large"
+#   fast_model = "fake-small"
+#
+# The planner plans two tasks. Each builder writes one Python file (the code and its unit
+# tests), runs the tests with `shell`, and finishes. Faults fire at low probability, seeded, so
+# the recovery paths get exercised and a run repeats. Rules are matched in order; the first that
+# matches answers. Tool names and arguments follow Andaime's tools: adapt them here if they
+# change.
+
+seed = 2026
+# Requests for any other model get a 404, as from a real provider.
+models = ["fake-large", "fake-small"]
+
+[stream]
+chunk_chars = 24
+first_token_ms = 150
+tokens_per_sec = 400
+
+# As an account's limit: 2 request starts a second; past it, 429.
+[start_limit]
+per_sec = 2
+burst = 1
+
+# ---------------------------------------------------------------------- faults, every request
+
+[[fault]]
+kind = "rate_limit"
+probability = 0.03
+retry_after_secs = 1
+
+[[fault]]
+kind = "rate_limit"
+probability = 0.01
+retry_after_secs = 2
+retry_after_date = true
+
+# The big model's shared capacity runs out now and then: the agent should switch model.
+[[fault]]
+kind = "model_limit"
+model = "fake-large"
+probability = 0.01
+
+[[fault]]
+kind = "http_error"
+status = 502
+html = true
+probability = 0.01
+
+[[fault]]
+kind = "http_error"
+status = 503
+probability = 0.01
+
+[[fault]]
+kind = "empty"
+probability = 0.02
+
+[[fault]]
+kind = "drop"
+probability = 0.02
+
+[[fault]]
+kind = "slow_first_token"
+delay_ms = 2500
+probability = 0.05
+
+# ---------------------------------------------------------------------- the planner
+
+# After add_tasks has run: the plan is done.
+[[rule]]
+name = "plan-done"
+tools = ["add_tasks"]
+last_message = "tool"
+[[rule.reply]]
+text = "The plan is in: two tasks that can run in parallel."
+[[rule.reply.call]]
+name = "finish"
+arguments = { summary = "Planned linkshort as two tasks: T-1 (the link store) and T-2 (short codes)." }
+
+[[rule]]
+name = "plan"
+tools = ["add_tasks"]
+# The first plan request answers lazily, so the lazy-turn recovery runs once.
+[[rule.fault]]
+kind = "lazy"
+on = [1]
+[[rule.reply]]
+reasoning = "Two independent pieces: storing links, and turning ids into short codes."
+text = "Planning linkshort as two tasks."
+[[rule.reply.call]]
+name = "add_tasks"
+[[rule.reply.call.arguments.tasks]]
+key = "T-1"
+title = "Link store"
+kind = "build"
+cluster = "build"
+description = "An in-memory store of short codes and their URLs, refusing anything but http and https."
+files = ["store.py"]
+done_test = "python3 -m unittest -v store"
+[[rule.reply.call.arguments.tasks]]
+key = "T-2"
+title = "Short codes"
+kind = "build"
+cluster = "build"
+description = "Encode ids as base-62 short codes and decode them back."
+files = ["codes.py"]
+done_test = "python3 -m unittest -v codes"
+
+# ---------------------------------------------------------------------- the builders
+#
+# A builder's task packet is its first user message: it says the task's number (T-001) and its title. The rules
+# that follow a tool result come first; the write rules last, so they also answer the first
+# turn and every error (an invented path refused, broken arguments, a failed write).
+
+[[rule]]
+name = "build-finish"
+tools = ["write", "shell", "finish"]
+first_user_regex = '\b(?P<task>T-\d+)\b'
+tool_result_regex = '\[exit code: 0\]'
+[[rule.reply]]
+text = "The tests pass."
+[[rule.reply.call]]
+name = "finish"
+arguments = { summary = "{{task}} is done: the file is written and its unit tests pass." }
+
+[[rule]]
+name = "build-failed"
+tools = ["write", "shell", "finish"]
+first_user_regex = '\b(?P<task>T-\d+)\b'
+tool_result_regex = '\[exit code: (?P<code>\d+)\]'
+[[rule.reply]]
+[[rule.reply.call]]
+name = "finish"
+arguments = { summary = "{{task}}: the tests failed with exit code {{code}}; see the shell output." }
+
+# After the write: run the module's tests. The module comes from the write's result.
+[[rule]]
+name = "build-test"
+tools = ["write", "shell", "finish"]
+tool_result_regex = '^(Created|Updated) (?P<module>\w+)\.py'
+[[rule.reply]]
+text = "Running the tests."
+[[rule.reply.call]]
+name = "shell"
+arguments = { command = "python3 -m unittest -v {{module}}", timeout_secs = 60 }
+
+[[rule]]
+name = "build-store"
+tools = ["write", "shell", "finish"]
+first_user = "Link store"
+[[rule.fault]]
+kind = "absolute_path"
+probability = 0.1
+[[rule.fault]]
+kind = "malformed_args"
+probability = 0.05
+[[rule.reply]]
+text = "Writing the store with its tests."
+[[rule.reply.call]]
+name = "write"
+[rule.reply.call.arguments]
+path = "store.py"
+content = '''
+"""An in-memory link store for linkshort."""
+import unittest
+
+
+class Store:
+    def __init__(self):
+        self._links = {}
+
+    def put(self, code, url):
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("not a web address: " + url)
+        self._links[code] = url
+
+    def get(self, code):
+        return self._links.get(code)
+
+
+class StoreTest(unittest.TestCase):
+    def test_round_trip(self):
+        store = Store()
+        store.put("abc", "https://example.com")
+        self.assertEqual(store.get("abc"), "https://example.com")
+
+    def test_unknown_code(self):
+        self.assertIsNone(Store().get("nope"))
+
+    def test_other_schemes_are_refused(self):
+        with self.assertRaises(ValueError):
+            Store().put("x", "ftp://example.com")
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+
+[[rule]]
+name = "build-codes"
+tools = ["write", "shell", "finish"]
+first_user = "Short codes"
+[[rule.fault]]
+kind = "absolute_path"
+probability = 0.1
+[[rule.fault]]
+kind = "malformed_args"
+probability = 0.05
+[[rule.reply]]
+text = "Writing the short codes with their tests."
+[[rule.reply.call]]
+name = "write"
+[rule.reply.call.arguments]
+path = "codes.py"
+content = '''
+"""Short codes for linkshort: numbers in base 62."""
+import string
+import unittest
+
+ALPHABET = string.digits + string.ascii_lowercase + string.ascii_uppercase
+
+
+def encode(n):
+    if n < 0:
+        raise ValueError("negative")
+    out = ""
+    while True:
+        n, r = divmod(n, 62)
+        out = ALPHABET[r] + out
+        if n == 0:
+            return out
+
+
+def decode(code):
+    n = 0
+    for ch in code:
+        n = n * 62 + ALPHABET.index(ch)
+    return n
+
+
+class CodesTest(unittest.TestCase):
+    def test_round_trip(self):
+        for n in (0, 1, 61, 62, 3843, 10**12):
+            self.assertEqual(decode(encode(n)), n)
+
+    def test_small_numbers(self):
+        self.assertEqual(encode(0), "0")
+        self.assertEqual(encode(61), "Z")
+        self.assertEqual(encode(62), "10")
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+
+# ---------------------------------------------------------------------- anyone else
+
+[fallback]
+text = "andaime-fake has no rule for this request (model {{model}}, turn {{turn}})."

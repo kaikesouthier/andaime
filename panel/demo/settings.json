@@ -1,0 +1,158 @@
+{
+  "page": {
+    "run": {
+      "project": "hostforge",
+      "goal": "A full web hosting company site: a storefront with plans and checkout, a control panel for files, DNS and SSL, billing with invoices and proration, and VPS provisioning on the staging cluster.",
+      "done_test": "pnpm e2e",
+      "checks": [
+        {
+          "name": "Build",
+          "command": "pnpm build",
+          "timeout_secs": 600
+        },
+        {
+          "name": "Unit",
+          "command": "pnpm test --run",
+          "timeout_secs": 900
+        },
+        {
+          "name": "End to end",
+          "command": "pnpm e2e --affected",
+          "timeout_secs": 1800
+        },
+        {
+          "name": "Contract",
+          "command": "pnpm contract:check",
+          "timeout_secs": 600
+        }
+      ]
+    },
+    "budget": [
+      {
+        "provider": "deepseek",
+        "day": "2026-12-18",
+        "dollars": 4.12,
+        "target": 5,
+        "cap": 20,
+        "balance": 37.5,
+        "state": "normal"
+      }
+    ],
+    "roles": [
+      {
+        "role": "overseer",
+        "main": {
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro"
+        },
+        "fallback": null,
+        "rescue": null
+      },
+      {
+        "role": "master",
+        "main": {
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro"
+        },
+        "fallback": {
+          "provider": "driftwood",
+          "model": "qwen-3.8-max"
+        },
+        "rescue": null
+      },
+      {
+        "role": "watchdog",
+        "main": {
+          "provider": "deepseek",
+          "model": "deepseek-flash"
+        },
+        "fallback": null,
+        "rescue": null
+      },
+      {
+        "role": "worker",
+        "main": {
+          "provider": "driftwood",
+          "model": "qwen-3.8-max"
+        },
+        "fallback": null,
+        "rescue": {
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro"
+        }
+      }
+    ],
+    "search": {
+      "first_host": "search.example",
+      "first_api_key_env": "OWN_SEARCH_KEY",
+      "first_api_key_set": true,
+      "searxng_host": "searx.example",
+      "searxng_api_key_env": "SEARXNG_API_KEY",
+      "searxng_api_key_set": true,
+      "brave_configured": false
+    },
+    "tokens": [
+      {
+        "id": "01kcr8g4m2pq7v3x9t5b6n1yza",
+        "label": "compose-lab",
+        "created_at": 1797597000000,
+        "expires_at": 1798201800000,
+        "max_uses": 5,
+        "uses": 2,
+        "revoked": false
+      },
+      {
+        "id": "01kcr6w0e8hk2s5d4f7j3c9qxb",
+        "label": "w-07",
+        "created_at": 1797595080000,
+        "expires_at": 1797598680000,
+        "max_uses": 1,
+        "uses": 1,
+        "revoked": false
+      },
+      {
+        "id": "01kcnz3t7y1b8m6q2w4e5r9pdc",
+        "label": "rack-2 spare",
+        "created_at": 1797498000000,
+        "expires_at": 1798102800000,
+        "max_uses": 3,
+        "uses": 0,
+        "revoked": false
+      },
+      {
+        "id": "01kckh5v2n9c4x7z1a8s3d6fgd",
+        "label": "",
+        "created_at": 1797438000000,
+        "expires_at": 1797524400000,
+        "max_uses": 1,
+        "uses": 0,
+        "revoked": false
+      },
+      {
+        "id": "01kch2q8r5t1y4u7i0o3p6a9sf",
+        "label": "laptop test",
+        "created_at": 1797328800000,
+        "expires_at": 1797415200000,
+        "max_uses": 1,
+        "uses": 0,
+        "revoked": true
+      },
+      {
+        "id": "01kcf0b3n6m9k2j5h8g1f4d7sg",
+        "label": "first workers",
+        "created_at": 1797235200000,
+        "expires_at": 1797321600000,
+        "max_uses": 6,
+        "uses": 6,
+        "revoked": false
+      }
+    ],
+    "web_proxy": {
+      "configured": true,
+      "host": "proxy.example.net",
+      "port": 8080,
+      "env": "WEB_PROXY_URL",
+      "session_ttl_secs": 600
+    }
+  }
+}
