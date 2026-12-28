@@ -1,7 +1,7 @@
 // Measures what is wrong with a page, for `look`. Every finding must be true: a false alarm costs
 // an agent more than a missed problem, so whatever cannot be known for sure is left out. Runs
 // after the picture was taken: it scrolls, and lets every element be hit.
-async (page, { touch }) => {
+async (page, { touch, asked }) => {
   const { doc, root, everything, up, chain, style, short, box, seen, pin, pinned, texts, path, name, scrollTo } = page;
   scrollTo(0);
   const found = [];
@@ -497,6 +497,12 @@ async (page, { touch }) => {
     return alike(a.el, b.el) || (apart && words.find((t) => inside(t.el, around)) === from);
   };
   const turned = (el) => [...chain(el)].some((e) => moves(e) || style(e).rotate !== "none");
+  // "Current balance€5.01": a name and its amount, each with a look of its own, or in a box of its own.
+  const amounts = (a, b) => {
+    const [from, to] = [words[a.i], words[b.i]];
+    return /\p{L}{3}:?$/u.test(from.words) && /^(?:[\p{Sc}]|R\$|US\$)\s?\d|^\d+(?:[.,]\d+)?\s?(?:%|[KMGT]i?B\b|ms\b|EUR\b|USD\b)/u.test(to.words) && from.el !== to.el &&
+      !/\s$/.test(from.node.data) && !/^\s/.test(to.node.data) && !a.el.closest(CODE);
+  };
   lines.forEach((a, n) => {
     for (let m = 0; m < lines.length; m++) {
       const b = lines[m];
@@ -504,7 +510,9 @@ async (page, { touch }) => {
       const gap = b.left - a.right;
       if (gap < -2 || gap > 1.5 || glued.length >= 40) continue;
       const [from, to] = [words[a.i].words, words[b.i].words];
-      if (from.length < 2 || to.length < 2 || !/[\p{L}\p{N}]$/u.test(from) || !/^[\p{L}\p{N}]/u.test(to)) continue;
+      if (from.length < 2 || to.length < 2) continue;
+      if (amounts(a, b) && !turned(a.el) && !turned(b.el)) glued.push({ a, b, from, to });
+      if (amounts(a, b) || !/[\p{L}\p{N}]$/u.test(from) || !/^[\p{L}\p{N}]/u.test(to)) continue;
       // A number and its unit, and the two halves of a name in one link, belong together.
       if ((/\d$/.test(from) && to.length <= 4) || (control(a.el) && control(a.el) === control(b.el))) continue;
       const [one, two] = [block(a.el), block(b.el)];
@@ -561,6 +569,8 @@ async (page, { touch }) => {
   // "TODO" alone is a word in Spanish and Portuguese.
   const PLACEHOLDER = [
     /lorem ipsum/i, /\bTODO[:(]|\[TODO\]|^TODO$|\bFIXME\b/, /\[(CONFIRM|TBD|PLACEHOLDER|INSERT)\b[^\]]*\]/i, /\bexample\.invalid\b/i,
+    /\b(?:in|for|until|by|after) (?:this|the next|a later) (?:milestone|sprint)\b/i, /\b(?:deze|volgende|latere) (?:mijlpaal|sprint)\b/i, /\b(?:nest[ea]|dest[ea]|pr[óo]xim[oa]) (?:marco|sprint)\b/i,
+    /\b(?:not (?:yet )?implemented(?: yet)?|nog niet ge[ïi]mplementeerd|ainda n[ãa]o (?:foi )?implementad[oa])\b/i,
     /^inline svg (showing|of|with|depicting|representing|illustrating)\b/i, /\[object \w+\]/, /\{\{[^{}]+\}\}|\{%[^%]+%\}|\$\{[^{}]+\}/,
   ];
   const BROKEN = /(^|[\s$€£:(])(undefined|NaN)($|[\s.,;:%)])/;
@@ -623,12 +633,43 @@ async (page, { touch }) => {
       break;
     }
   }
+  // The short words of a screen that nobody translated: "Sign out" beside "Opslaan". None of them is a word of the other
+  // languages too, as "Download" and "Status" are.
+  const SCREEN = new Set(("sign in|sign out|sign up|signed in as|log out|loading|save|save changes|cancel|delete|edit|close|search|settings|overview|billing|invoices|running|stopped|" +
+    "pending|failed|enabled|disabled|read more|learn more|back|next|previous|submit|create|create account|remove|yes|view all|see all|show more|show less|updated|unknown|never|today|yesterday|" +
+    "try again|retry|not found|page not found|request failed|recent events|recent activity|change password|username|your account|add|apply|confirm|copied|location|price|pricing|monthly|hourly|" +
+    "features|documentation|about|about us|contact us|get started|order now|privacy policy|terms of service|skip to content|skip to main content|current balance|need help").split("|"));
+  const plainWords = (text) => text.toLowerCase().replace(/[\s.…:!?→›»]+$/u, "").replace(/\s*\(\d+\)$/, "");
+  const screened = words.filter((t) => {
+    const lang = (t.el.closest("[lang]")?.getAttribute("lang") || "").toLowerCase().split("-")[0];
+    return small.has(lang) && lang !== "en" && !t.el.closest(`${CODE}, [translate=no], .notranslate, a[hreflang], [aria-hidden=true]`) && SCREEN.has(plainWords(t.words));
+  });
+  // One word alone may be a name.
+  if (new Set(screened.map((t) => plainWords(t.words))).size > 1 || screened.some((t) => t.words.includes(" "))) {
+    add("wrong_language", [screened], (all) => `${[...new Set(all.map((t) => `"${short(t.words, 30)}"`))].slice(0, 6).join(", ")} ${all.length > 1 ? "stand" : "stands"} in English on a page in ` +
+      `${NAMES[all[0].el.closest("[lang]").getAttribute("lang").toLowerCase().split("-")[0]]}: translate every word of the screen, those a service sends too`);
+  }
+  // "€5.01" where people write "€ 5,01".
+  const own2 = (root.getAttribute("lang") || "").toLowerCase().split("-")[0];
+  const points = !["nl", "de", "pt", "fr", "it"].includes(own2) ? [] : words.filter((t) => /(?:R\$|[€£$])\s?\d{1,3}\.\d{2}(?![\d.,])|\b\d{1,3}\.\d{2}\s?(?:€|EUR|BRL|USD)(?!\p{L})/u.test(t.words) &&
+    !t.el.closest(`${CODE}, [translate=no], .notranslate`));
+  add("wrong_language", points.length ? [points] : [], (all) => `${[...new Set(all.map((t) => `"${short(t.words, 24)}"`))].slice(0, 3).join(", ")} ${all.length > 1 ? "are" : "is"} written the English way on a page in ` +
+    `${NAMES[own2]}, where the cents come after a comma: format amounts, numbers and dates by the page's language (\`Intl.NumberFormat\`)`);
+  // A page whose text is marked as another language's: true, and of no use to who chose this one.
+  const other = !small.has(own2) || !elements.some((el) => el.matches("a[hreflang], a[lang], link[hreflang], select [lang], button[lang]")) ? [] : words.filter((t) => {
+    const lang = (t.el.closest("[lang]")?.getAttribute("lang") || "").toLowerCase().split("-")[0];
+    return lang !== own2 && small.has(lang) && !t.el.closest(`${CODE}, nav, header, footer, a[lang], blockquote, q`);
+  });
+  if (other.reduce((n, t) => n + t.words.length, 0) > words.reduce((n, t) => n + t.words.length, 0) / 2) {
+    add("wrong_language", [other], (all) => `more than half of this page is in another language than ${NAMES[own2]}, and marked as such, from "${short(all[0].words, 50)}" on: ` +
+      `who chose ${NAMES[own2]} cannot read it. Translate it, or say at its top in ${NAMES[own2]} why it is not`);
+  }
   add("wrong_language", by(foreign, (t) => `${t.lang} ${t.other}`), (group) => {
     const { lang, other } = group[0];
     const most = group.reduce((sum, t) => sum + t.words.length, 0) > letters / 2;
     const which = group.slice(0, 3).map((t) => `"${short(t.words, 60)}"`).join(", ") + (group.length > 3 ? `, and ${group.length - 3} more` : "");
     return `${most ? "most of this page" : `${group.length} text${group.length > 1 ? "s" : ""}`} in ${NAMES[other]}, though the page says it is in ` +
-      `${NAMES[lang]}: ${which}. Translate, or say what is meant to stay so with \`lang="${other}"\``;
+      `${NAMES[lang]}: ${which}. Translate it. Only a name or a quote stays as it is, marked with \`lang="${other}"\``;
   });
 
   // --- The browser's own look -------------------------------------------------------------------------
@@ -1569,6 +1610,247 @@ async (page, { touch }) => {
   }
   add("long_lines", long, (l) => `${name(l.el)} has lines of about ${l.longest} characters; 60 to 80 read well`);
 
+  // --- Too near its neighbour ----------------------------------------------------------------------------
+  // Boxes that touch each other. Parts that are meant to be one piece, such as a field with its button or a
+  // tab and its page, have no round corners where they meet.
+  const SIDES = ["Top", "Right", "Bottom", "Left"];
+  const CORNERS = { Top: ["TopLeft", "TopRight"], Right: ["TopRight", "BottomRight"], Bottom: ["BottomLeft", "BottomRight"], Left: ["TopLeft", "BottomLeft"] };
+  const shaded = (s) => s.boxShadow !== "none" && s.boxShadow.split(/,(?![^(]*\))/).some((one) => {
+    if (/inset/.test(one) || rgba(/[a-z-]+\([^)]*\)/.exec(one)?.[0] ?? "#0000")[3] <= 0.02) return false;
+    // Without blur or spread it is a line along one side.
+    const [, , blur = 0, spread = 0] = (one.replace(/[a-z-]+\([^)]*\)/, "").match(/-?[\d.]+px/g) ?? []).map(parseFloat);
+    return blur + spread >= 1;
+  });
+  const lifted = (el) => {
+    const s = style(el);
+    return /absolute|fixed|sticky/.test(s.position) || s.float !== "none" || s.transform !== "none" || s.translate !== "none" ||
+      SIDES.some((side) => s[`margin${side}`].startsWith("-"));
+  };
+  const frames = elements.filter((el) => el !== root && el !== doc.body && !el.ownerSVGElement && !PICTURES.has(el.tagName) &&
+    !el.matches(TICKS) && !/^(inline|contents|table-(?!caption).*)$/.test(style(el).display) && box(el).width >= 40 && box(el).height >= 20 &&
+    !el.closest("[aria-hidden=true]") && !lifted(el) && seen(el)).map((el) => {
+    const shade = shaded(style(el));
+    return { el, b: box(el), held: pin(el), on: layer(el), drawn: SIDES.filter((side) => shade || ends(el, side)) };
+  }).filter((f) => f.drawn.length);
+  const boxed = frames.filter((f) => f.drawn.length === 4);
+  /** Whether `f` has a round corner on `side`, where `o` lies along it. */
+  const roundTo = (f, side, o) => CORNERS[side].some((corner) => {
+    if (parseFloat(style(f.el)[`border${corner}Radius`]) < 3) return false;
+    const x = /Left/.test(corner) ? f.b.left : f.b.right;
+    const y = /Top/.test(corner) ? f.b.top : f.b.bottom;
+    return /Top|Bottom/.test(side) ? x > o.b.left - 4 && x < o.b.right + 4 : y > o.b.top - 4 && y < o.b.bottom + 4;
+  });
+  const shares = (from, to, lo, hi) => Math.min(to, hi) - Math.max(from, lo);
+  const twin = (a, b) => a.el.parentElement === b.el.parentElement && a.el.tagName === b.el.tagName && a.el.className === b.el.className;
+  const stuckTo = [];
+  const meet = (a, b, side, other) => {
+    const down = side === "Bottom";
+    const gap = down ? b.b.top - a.b.bottom : b.b.left - a.b.right;
+    const button = down && a.el.matches(FIELDS) && b.el.matches("button, [role=button], input[type=submit], a");
+    if (gap < -1.5 || gap >= (button ? 4 : 2) || a.held !== b.held || a.on !== b.on || inside(a.el, b.el) || inside(b.el, a.el)) return;
+    const along = down ? shares(a.b.left, a.b.right, b.b.left, b.b.right) : shares(a.b.top, a.b.bottom, b.b.top, b.b.bottom);
+    const least = down ? Math.min(a.b.width, b.b.width) : Math.min(a.b.height, b.b.height);
+    if (along < Math.max(18, least / 2)) return;
+    // The days of a calendar, the keys of a keyboard.
+    if (twin(a, b) && [a, b].every((f) => f.b.width <= 64 && f.b.height <= 64)) return;
+    const together = a.el.closest("table, [role=table], [role=grid], [role=tablist], [role=radiogroup], [role=menu], [role=listbox]");
+    if (together && together === b.el.closest("table, [role=table], [role=grid], [role=tablist], [role=radiogroup], [role=menu], [role=listbox]")) return;
+    // Square boxes of one width, one on the other, are made as one: a name and its file.
+    const uneven = Math.abs(a.b.left - b.b.left) > 3 || Math.abs(a.b.right - b.b.right) > 3;
+    // Parts that fill one frame from side to side are the parts of it.
+    const frame = boxed.filter((f) => inside(a.el, f.el) && inside(b.el, f.el)).sort((x, y) => x.b.width * x.b.height - y.b.width * y.b.height)[0];
+    const fills = (f) => (down ? f.b.left - frame.b.left < 2.5 && frame.b.right - f.b.right < 2.5 : f.b.top - frame.b.top < 2.5 && frame.b.bottom - f.b.bottom < 2.5);
+    if (frame && fills(a) && fills(b)) return;
+    // A border left out just there says that the two are joined.
+    const open = (f, at) => !line(style(f.el), at) && SIDES.some((s) => line(style(f.el), s));
+    if (open(a, side) || open(b, other)) return;
+    const framed = (f) => SIDES.every((s) => line(style(f.el), s));
+    if (!roundTo(a, side, b) && !roundTo(b, other, a) && !(down && gap > -0.5 && !twin(a, b) && uneven && framed(a) && framed(b))) return;
+    stuckTo.push({ a, b, gap: Math.max(0, Math.round(gap)), down });
+  };
+  const byTop = frames.filter((f) => f.drawn.includes("Top")).sort((a, b) => a.b.top - b.b.top);
+  const byLeft = frames.filter((f) => f.drawn.includes("Left")).sort((a, b) => a.b.left - b.b.left);
+  const near = (list, from, to, at) => {
+    let [lo, hi] = [0, list.length];
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (list[m].b[at] < from) lo = m + 1;
+      else hi = m;
+    }
+    const some = [];
+    for (; lo < list.length && list[lo].b[at] < to; lo++) some.push(list[lo]);
+    return some;
+  };
+  for (const a of frames) {
+    if (a.drawn.includes("Bottom")) for (const b of near(byTop, a.b.bottom - 1.5, a.b.bottom + 4, "top")) meet(a, b, "Bottom", "Top");
+    if (a.drawn.includes("Right")) for (const b of near(byLeft, a.b.right - 1.5, a.b.right + 2, "left")) meet(a, b, "Right", "Left");
+  }
+  // Of boxes in boxes that all end at the same place, the largest are told.
+  const size = (f) => f.b.width * f.b.height;
+  const related = (a, b) => inside(a.el, b.el) || inside(b.el, a.el);
+  const apartTold = [];
+  for (const p of stuckTo.sort((x, y) => size(y.a) + size(y.b) - size(x.a) - size(x.b))) {
+    if (!apartTold.some((q) => related(p.a, q.a) && related(p.b, q.b))) apartTold.push(p);
+  }
+  apartTold.sort((x, y) => x.a.b.top - y.a.b.top);
+  add("stuck_together", apartTold, ({ a, b, gap, down }) => `${name(a.el)} and ${name(b.el)} ${down ? "below" : "beside"} it are two boxes with ` +
+    `${gap || "no"}${gap ? " px" : " room"} between them. Give the box around both a \`gap\`, as everywhere on the site`);
+
+  // Words at the edge of a box they are not in: a heading on top of a table, a sentence that runs into a button.
+  const touching = [];
+  const letters2 = /[\p{L}\p{N}].*[\p{L}\p{N}]/u;
+  const ownBox = (t, f) => {
+    for (const a of chain(t.el)) {
+      if (inside(f.el, a)) return false;
+      if (a !== t.el && style(a).display === "contents") continue;
+      if (SIDES.some((side) => ends(a, side)) || shaded(style(a)) || lifted(a)) return true;
+    }
+    return true;
+  };
+  for (const t of words) {
+    if (!letters2.test(t.words) || t.el.closest(`${CODE}, [aria-hidden=true], caption, legend, label, figcaption, dt, option`)) continue;
+    const s = style(t.el);
+    const [first, last] = [t.boxes[0], t.boxes.at(-1)];
+    const lead = Math.max(0, ((parseFloat(style(block(t.el)).lineHeight) || 1.2 * parseFloat(s.fontSize)) - first.height) / 2);
+    const hit = boxed.map((f) => {
+      if (f.el.matches(FIELDS) || f.held !== pin(t.el)) return null;
+      const wideEnough = (r) => shares(r.left, r.right, f.b.left, f.b.right) >= Math.min(20, r.width * 0.8);
+      const under = first.top - lead - f.b.bottom;
+      const above = f.b.top - last.bottom - lead;
+      if (under > -2 && under < 1.5 && wideEnough(first)) return { f, where: "right below" };
+      if (above > -2 && above < 1.5 && wideEnough(last) && !f.el.matches(CONTROLS)) return { f, where: "right above" };
+      const beside = [first, last].find((r) => r.top + r.height / 2 > f.b.top && r.top + r.height / 2 < f.b.bottom &&
+        ((f.b.left - r.right > -1 && f.b.left - r.right < 2.5) || (r.left - f.b.right > -1 && r.left - f.b.right < 2.5)));
+      return beside && !/[([/“‘"'-]$/.test(t.words) && !/^[)\].,;:!?/”’"'-]/.test(t.words) ? { f, where: "against" } : null;
+    }).filter(Boolean).find(({ f }) => !inside(t.el, f.el) && !inside(f.el, t.el) && !ownBox(t, f) &&
+      !(control(t.el) && control(t.el) === control(f.el)) && !(t.el.closest("table") && t.el.closest("table") === f.el.closest("table")));
+    if (hit && !touching.some((o) => block(o.t.el) === block(t.el) && o.f === hit.f)) touching.push({ t, ...hit });
+  }
+  add("stuck_together", touching, ({ t, f, where }) => `"${short(t.words)}" in \`${path(t.el)}\` stands ${where} the edge of ${name(f.el)}, ` +
+    "with no room between them");
+
+  // The name of a field that stands nearer to the field above than to its own.
+  const astray = [];
+  for (const field of controls) {
+    const label = field.matches(FIELDS) && !field.matches(TICKS) && field.labels?.[0];
+    if (!label || !seen(label)) continue;
+    const own = said(label).filter((t) => !inside(t.el, field));
+    if (!own.length) continue;
+    const [l, f] = [extent(own), box(field)];
+    if (l.bottom > f.top + 2) continue;
+    const beyond = [...controls.filter((o) => o !== field && o.matches(`${FIELDS}, button`) && !o.matches(TICKS) && !inside(o, label)).map((o) => ({ el: o, r: box(o) })),
+      ...words.filter((t) => !inside(t.el, label)).flatMap((t) => t.boxes.map((r) => ({ el: t.el, r })))]
+      .filter((o) => o.r.bottom <= l.top + 2 && shares(o.r.left, o.r.right, l.left, l.right) > 8).sort((a, b) => b.r.bottom - a.r.bottom)[0];
+    if (!beyond || !beyond.el.matches(`${FIELDS}, button`)) continue;
+    const [above, below] = [l.top - beyond.r.bottom, f.top - l.bottom];
+    if (above < 24 && above < below - 1.5) astray.push({ label, above, below, prev: beyond.el });
+  }
+  add("stuck_together", astray, (a) => `the label ${name(a.label)} stands ${Math.max(0, Math.round(a.above))} px below ${name(a.prev)} and ${Math.round(a.below)} px ` +
+    "above its own field: it has to be nearer to its own");
+
+  // A heading nearer to what ends above it than to what it is the heading of.
+  const leaning = [];
+  for (const el of elements) {
+    if (!el.matches(HEADS) || !seen(el) || el.closest(`[aria-hidden=true], nav, table, ${CONTROLS}`)) continue;
+    const mine = said(el);
+    if (!mine.length) continue;
+    const h = extent(mine);
+    const around = boxed.filter((f) => inside(el, f.el)).sort((a, b) => size(a) - size(b))[0];
+    const others = [...solid.filter((s) => !inside(s.el, el)), ...boxed.filter((f) => !inside(el, f.el) && !inside(f.el, el)).map((f) => ({ el: f.el, r: f.b, frame: true }))]
+      .filter((o) => shares(o.r.left, o.r.right, h.left, h.right) > 8 && (!around || inside(o.el, around.el)) && pin(o.el) === pin(el));
+    const above = others.filter((o) => o.r.bottom <= h.top + 3).sort((a, b) => b.r.bottom - a.r.bottom)[0];
+    const below = others.filter((o) => o.r.top >= h.bottom - 3).sort((a, b) => a.r.top - b.r.top)[0];
+    if (!above || !below) continue;
+    // A short line over a heading, a sign or a label belongs to it.
+    const ended = above.frame || above.el.matches(FIELDS) || (block(above.el).innerText || "").length >= 60;
+    const [up, down] = [h.top - above.r.bottom, below.r.top - h.bottom];
+    if (ended && up < 20 && up + 8 < down && 1.6 * up < down && down < 80) leaning.push({ el, up: Math.max(0, Math.round(up)), down: Math.round(down), above: above.el });
+  }
+  add("stuck_together", leaning, (l) => `the heading ${name(l.el)} stands ${l.up} px below ${name(l.above)}, which it has nothing to do with, and ${l.down} px above ` +
+    "its own text: turn that round");
+
+  // --- Lines that end or begin where no line may --------------------------------------------------------------
+  // No browser begins a line with ")" or ends one with "(": the sentence is in pieces, each a block of its own.
+  const pieces = [];
+  const inOrder = [...words].sort((a, b) => (a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  inOrder.forEach((t, i) => {
+    const next = inOrder[i + 1];
+    if (!next || t.el.closest(`${CODE}, [aria-hidden=true]`) || next.el.closest(`${CODE}, [aria-hidden=true]`) || pinned(t.el) !== pinned(next.el)) return;
+    const [end, start] = [t.boxes.at(-1), next.boxes[0]];
+    if (start.top < end.bottom - 3 || start.top - end.bottom > 60 || shares(end.left - 400, end.right + 400, start.left, start.right) <= 0) return;
+    if (/[([]$/.test(t.words) || /^[)\]](?:$|[\s.,;:])/.test(next.words) || /^[,;](?:$|\s)/.test(next.words)) pieces.push({ t, next });
+  });
+  add("broken_word", pieces, ({ t, next }) => `the sentence "${short(`${t.words} ${next.words}`, 60)}" is torn apart: "${short(t.words.slice(-20), 20)}" ends a line in ` +
+    `\`${path(t.el)}\` and "${short(next.words, 20)}" begins the next. Its parts are blocks or flex items of their own: keep one sentence in one block, with inline links`);
+
+  // --- Two marks before one entry --------------------------------------------------------------------------------
+  const MARK = /^["']?[•·▪◦‣∙●○–—*✓✔→›»-]\s*["']?$/u;
+  const marked = elements.filter((el) => {
+    const s = style(el);
+    if (s.display !== "list-item" || s.listStyleType === "none" || !seen(el) || box(el).left < 14) return false;
+    const before = getComputedStyle(el, "::before");
+    const dot = before.content !== "none" && before.content !== "normal" && (MARK.test(before.content) || (before.content === '""' &&
+      parseFloat(before.width) >= 2 && parseFloat(before.width) <= 12 && parseFloat(before.height) <= 12 && (rgba(before.backgroundColor)[3] > 0 || before.backgroundImage !== "none")));
+    return dot || /^[•·▪◦‣∙●]\s/u.test(said(el)[0]?.words ?? "");
+  });
+  add("shown_twice", by(marked, (el) => el.parentElement), (group) => `each entry of \`${path(group[0].parentElement)}\` has two marks before it, the list's own ` +
+    `and one that was added, such as "${short(group[0].innerText)}": take \`list-style\` or the other away`);
+
+  // --- In the wrong place, or too large for what it says ----------------------------------------------------
+  // A button as wide as the page for one word.
+  const vast = wide < 1000 ? [] : controls.filter((el) => el.matches("button, a, [role=button], input[type=submit]") && box(el).width >= 640 && box(el).height < 90 &&
+    ends(el, "Left") && ends(el, "Right") && (el.innerText || el.value || "").trim().length <= 28 && !el.querySelector("img, picture") &&
+    !el.matches("[aria-expanded], [aria-haspopup], [role=tab]") && !el.closest("summary, table, ul, ol, nav, [role=menu], [role=tablist], [role=listbox]"));
+  add("stretched", vast, (el) => `${name(el)} is ${Math.round(box(el).width)} px wide for so few words: let it be as wide as they are (\`justify-self: start\`)`);
+  // A line of the page at the edge of the screen, while its header, its text and its footer stand in one column.
+  if (wide >= 1024 && style(root).direction !== "rtl") {
+    const spots = (list) => list.map((t) => Math.min(...t.boxes.map((r) => r.left)));
+    const heads = words.filter((t) => t.el.closest("h1, h2") && !pinned(t.el) && !t.el.closest("nav, aside, dialog"));
+    const edges = words.filter((t) => t.el.closest("header, [role=banner], footer, [role=contentinfo]") && !t.el.closest("main, article, section"));
+    const column = Math.min(...spots(heads), Infinity);
+    if (Number.isFinite(column) && column > 100 && edges.length && Math.min(...spots(edges)) > Math.max(100, 0.6 * column)) {
+      const strays = words.filter((t) => letters2.test(t.words) && !pinned(t.el) && !t.el.closest("aside, table, pre, dialog, header, footer, [role=dialog], [aria-hidden=true]") &&
+        spots([t])[0] < column / 3 && spots([t])[0] >= 0 && style(block(t.el)).textAlign !== "center");
+      const rows = new Set(strays.map((t) => Math.round(t.boxes[0].top / 12)));
+      const letters = (list) => list.reduce((n, t) => n + t.words.length, 0);
+      if (strays.length && rows.size <= 4 && letters(strays) < 0.1 * letters(words)) {
+        add("out_of_line", [strays], (all) => `"${short(all.map((t) => t.words).join(" "), 60)}" in \`${path(all[0].el)}\` stands ${Math.round(spots([all[0]])[0])} px from the edge of the ` +
+          `screen, while the page's own column begins at ${Math.round(column)} px: put it into the container the rest is in`);
+      }
+    }
+  }
+  // A card that goes from edge to edge of a phone.
+  if (wide < 700) {
+    const full = boxed.filter((f) => f.b.left <= 1 && f.b.right >= wide - 1 && f.b.height >= 40 && !f.held && f.on === root && !f.el.matches("dialog, main, header, footer") &&
+      ["TopLeft", "TopRight", "BottomLeft", "BottomRight"].every((c) => parseFloat(style(f.el)[`border${c}Radius`]) >= 4) && said(f.el).length);
+    add("no_margin", full.filter((f) => !full.some((o) => o !== f && inside(f.el, o.el))), (f) => `the box ${name(f.el)} has round corners and touches both sides of the screen: ` +
+      "it stands outside the page's container");
+  }
+  // A name whose value is missing.
+  const empty = elements.filter((el) => el.localName === "dd" && !said(el).length && !el.querySelector(`img, svg, canvas, video, progress, meter, ${CONTROLS}`) &&
+    !el.closest("[aria-busy=true]") && el.previousElementSibling?.localName === "dt" && seen(el.previousElementSibling) && said(el.previousElementSibling).length &&
+    ["::before", "::after"].every((w) => /^(none|normal|"")$/.test(getComputedStyle(el, w).content)) && el.checkVisibility());
+  add("nameless_cells", empty, (el) => `"${short(el.previousElementSibling.innerText)}" in \`${path(el.parentElement)}\` stands there without a value: say "none" or leave the line out`);
+
+  // --- An error where the page should be ------------------------------------------------------------------------
+  // Whoever did something on the page before looking may have come to see just that.
+  const FAILS = [
+    /\b(?:failed|unable) to (?:load|fetch|get|reach|connect|retrieve)\b/i, /\b(?:could ?n[o'’]t|could not|cannot|can['’]t) (?:be )?(?:load|fetch|reach|connect|retriev)\w*/i,
+    /\brequest failed\b/i, /\bsomething went wrong\b/i, /\binternal server error\b/i, /\b(?:kan|kon|kunnen|konden)\b.{0,50}\bniet\b.{0,20}\b(?:laden|geladen|ophalen|opgehaald|bereiken|bereikt)\b/i,
+    /\ber (?:is|ging) iets (?:mis|fout)/i, /\bn[ãa]o (?:foi poss[íi]vel|conseguimos|p[ôo]de|puderam)\b.{0,40}\b(?:carreg|obter|busc|conect)/i, /\b(?:algo deu errado|falha ao (?:carregar|buscar|obter))\b/i,
+    /\bkonnten? .{0,50}\bnicht (?:geladen|abgerufen|erreicht)\b/i, /\betwas ist schief\s?gelaufen\b/i, /\bno se (?:pudo|pudieron|ha podido) (?:cargar|obtener|conectar)/i, /\balgo (?:sali[óo]|ha ido) mal\b/i,
+    /\bimpossible de (?:charger|r[ée]cup[ée]rer|joindre)\b/i, /\bune erreur (?:est survenue|s['’]est produite)\b/i, /\bimpossibile caricare\b/i, /\bsi [èe] verificato un errore\b/i,
+  ];
+  if (!asked) {
+    const failing = words.filter((t) => {
+      if (t.words.length > 160 || t.el.closest(`${CODE}, article, [aria-hidden=true], ${CONTROLS}`) || !FAILS.some((f) => f.test(t.words))) return false;
+      // A sentence about errors in a text is none.
+      return t.el.closest('[role=alert], [role=status], [class*="error" i], [class*="alert" i], [class*="danger" i], [class*="fail" i]') ||
+        boxed.some((f) => inside(t.el, f.el) && said(f.el).reduce((n, p) => n + p.words.length, 0) < 220);
+    });
+    add("error_shown", failing.length ? [failing] : [], (all) => `the page says ${all.slice(0, 2).map((t) => `"${short(t.words, 60)}"`).join(" and ")}: nobody has seen yet how ` +
+      "it looks when it works. Give it the data it needs (the recipe, a seed, a stand-in for the service), then look again. If the error is what you came to see, all is well");
+  }
   doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((s) => s !== hits);
   scrollTo(0);
   return {

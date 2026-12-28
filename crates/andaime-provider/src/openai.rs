@@ -28,6 +28,12 @@ use tokio_util::sync::CancellationToken;
 const MAX_EVENT_BYTES: usize = 16 << 20;
 /// Most bytes of an error body read for its message.
 const MAX_ERROR_BODY: usize = 64 << 10;
+/// A connection on which nothing came for this long is asked whether the other side is still there, then this
+/// often and this many times: the operating system does it, and the server's own does the answering, so a model
+/// that thinks for minutes is not disturbed.
+const KEEPALIVE: Duration = Duration::from_secs(15);
+const KEEPALIVE_AGAIN: Duration = Duration::from_secs(5);
+const KEEPALIVE_TRIES: u32 = 3;
 /// How long a finished response may take to deliver its last bytes so the connection can be
 /// reused. After that it is closed.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -155,6 +161,11 @@ impl OpenAiClient {
         let http = reqwest::Client::builder()
             .connect_timeout(connect_timeout)
             .tcp_nodelay(true)
+            // A machine that lost its power closes nothing: without these questions an answer from it is
+            // waited for until `idle_timeout`.
+            .tcp_keepalive(KEEPALIVE)
+            .tcp_keepalive_interval(KEEPALIVE_AGAIN)
+            .tcp_keepalive_retries(KEEPALIVE_TRIES)
             .user_agent(concat!("andaime/", env!("CARGO_PKG_VERSION")))
             // An API endpoint has no reason to redirect, and following would send the prompt
             // (and, on some redirects, the key) to a host the server picks.

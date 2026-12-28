@@ -782,7 +782,9 @@ proven and in all, and how many things wait for the owner.
 - **How a task ends** (`run/tools/closing.rs`). `finish` sends the work to the gate. With
   `outcome` = `already_satisfied` the controller itself runs the task's done-test on the current
   main and closes the task only if it passes and says something about this task. With `blocked` the
-  task is paused and the overseer decides.
+  task is paused and the overseer decides. Before that (`tools/newer.rs`), when main has newer files of the
+  owner's than the checkout (the brief, `[project.gate] owned`), the latest main is merged into it and the
+  agent tries again.
 - **Research documents land in groups** (`run/dispatch/landing.rs`). A research task that changed
   only plain documents under `docs/` skips its own gate attempt: the waiting ones are merged
   together, the project's checks run once on the result with the tools the repository declares,

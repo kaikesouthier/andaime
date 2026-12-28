@@ -5,7 +5,21 @@ While the first number is 0, a new version may change settings; it says so here.
 
 ## Not released yet
 
-Nothing so far.
+## 0.2.0
+
+28 December 2026. Settings stay as they were.
+
+- An AI server that disappears is out within about a minute, also when it closes no connection, and all that waited for it
+  go to the next one at once. It is back as soon as a trial answer works.
+- The page check names boxes, fields and buttons that touch, words at an edge, a card from edge to edge of a phone, texts nobody
+  translated, and an error that stands where the page should be.
+- Products with pages begin with their palette and shared parts, made by one agent and shown on one page. What several pages
+  have wrong in the same way is mended in the shared part.
+- When you change a file of yours on main, a piece of work that began before it gets the new one before it may say that it
+  cannot be done.
+- The finished program for Linux is on the release page: no need to build it.
+- With hundreds of open tasks the controller compares them much faster; that was half of its processor time.
+- After a restart, projects no longer say that workers keep dropping because of what happened days ago.
 
 ## 0.1.0
 

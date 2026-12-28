@@ -2,8 +2,11 @@
 //!
 //! A turn is planned once and may then wait for minutes: turns of projects that are tied to one server
 //! stand in its line, and nobody of them can go anywhere else. One that can looks around while it
-//! waits. The first other route with a free stream gets it ([`SchedulerSlots::left_for`]).
+//! waits. The first other route with a free stream gets it ([`SchedulerSlots::left_for`]). When its own
+//! server is taken out meanwhile, it goes at once, even to a line: a hundred turns that each find out by
+//! themselves that nobody answers there would take many minutes.
 
+use crate::breaker::Breaker;
 use crate::scheduler::{Scheduler, Stream, Ticket};
 use crate::session::{Gate, ModelRoute, RouteKey, route_key};
 use andaime_provider::{SlotGuard, SlotSource};
@@ -32,10 +35,15 @@ pub(crate) struct SchedulerSlots {
     gate: Option<Arc<dyn Gate>>,
     /// The routes the request may go to instead, the best one first.
     others: Vec<ModelRoute>,
+    /// The breaker of its own route, unless it is the probe that finds out whether that one is back.
+    own: Option<Arc<Breaker>>,
     /// A stream it holds already, for its first attempt.
     held: Mutex<Option<Stream>>,
-    left: Mutex<Option<(RouteKey, Stream)>>,
+    left: Mutex<Option<Left>>,
 }
+
+/// The route a request left its line for, and the stream it has there, if one was free.
+pub(crate) type Left = (RouteKey, Option<Stream>);
 
 impl SchedulerSlots {
     pub(crate) fn new(
@@ -45,7 +53,7 @@ impl SchedulerSlots {
         gate: Option<Arc<dyn Gate>>,
     ) -> Self {
         let (held, left) = (Mutex::new(None), Mutex::new(None));
-        Self { scheduler, ticket, stop, gate, others: Vec::new(), held, left }
+        Self { scheduler, ticket, stop, gate, others: Vec::new(), own: None, held, left }
     }
 
     /// With a stream of its route that it holds already, and `others` to go to when it has to wait.
@@ -55,23 +63,36 @@ impl SchedulerSlots {
         self
     }
 
-    /// The route the request left its line for, with a stream there. It did not start then.
-    pub(crate) fn left_for(&self) -> Option<(RouteKey, Stream)> {
+    /// Leaves for one of those when `own`, the breaker of its route, opens.
+    pub(crate) fn unless_open(mut self, own: Arc<Breaker>) -> Self {
+        self.own = Some(own);
+        self
+    }
+
+    /// The route the request left its line for. It did not start then.
+    pub(crate) fn left_for(&self) -> Option<Left> {
         self.left.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
     /// A stream of the route; none when the request leaves the line for another one.
     async fn stream(&self) -> Option<Stream> {
+        if self.leaves() {
+            return None;
+        }
         // It keeps its place meanwhile.
         let mut waiting = pin!(self.scheduler.acquire(self.ticket.clone()));
         let mut look = pin!(tokio::time::sleep(LOOK_AFTER));
         loop {
             tokio::select! {
                 biased;
-                stream = &mut waiting => return Some(stream),
+                stream = &mut waiting => return (!self.leaves()).then_some(stream),
                 () = &mut look, if !self.others.is_empty() => {
+                    if self.leaves() {
+                        return None;
+                    }
                     if let Some(found) = self.others.iter().find_map(|route| self.free(route)) {
-                        *self.left.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
+                        let (key, stream) = found;
+                        self.leave_for(key, Some(stream));
                         return None;
                     }
                     look.as_mut().reset(Instant::now() + LOOK_EVERY);
@@ -80,11 +101,34 @@ impl SchedulerSlots {
         }
     }
 
+    fn leave_for(&self, key: RouteKey, stream: Option<Stream>) {
+        *self.left.lock().unwrap_or_else(PoisonError::into_inner) = Some((key, stream));
+    }
+
+    /// Whether the server of its line was taken out and another one is in use: the request goes there.
+    fn leaves(&self) -> bool {
+        if !self.own.as_ref().is_some_and(|own| own.is_open()) {
+            return false;
+        }
+        if let Some((key, stream)) = self.others.iter().find_map(|route| self.free(route)) {
+            self.leave_for(key, Some(stream));
+            return true;
+        }
+        let answers = |route: &&ModelRoute| !route.breaker.is_open() && route.breaker.blocked_for().is_zero();
+        let Some(other) = self.others.iter().find(answers) else { return false };
+        self.leave_for(route_key(other), None);
+        true
+    }
+
     /// A stream of `route`, if it could send the request at once.
     fn free(&self, route: &ModelRoute) -> Option<(RouteKey, Stream)> {
         let load = route.provider.load();
         let full = load.capacity > 0 && load.in_use.saturating_add(load.queued) >= load.capacity;
-        if full || load.start_wait_ms > START_WAIT_MS || !route.breaker.blocked_for().is_zero() {
+        if full
+            || load.start_wait_ms > START_WAIT_MS
+            || route.breaker.is_open()
+            || !route.breaker.blocked_for().is_zero()
+        {
             return None;
         }
         let stream = route.scheduler.try_acquire(self.ticket.priority)?;

@@ -1850,6 +1850,8 @@ struct Crowded {
     other: (Arc<Script>, Arc<Scheduler>),
     taken: (Stream, Stream),
     pause: Arc<Pause>,
+    /// Those of the first route and of the other one.
+    breakers: [Arc<Breaker>; 2],
     running: Vec<tokio::task::JoinHandle<Ended>>,
 }
 
@@ -1865,6 +1867,7 @@ async fn crowded(n: usize) -> Crowded {
     let (a, b) = (Arc::clone(&main.scheduler), Arc::clone(&other.scheduler));
     let taken = (a.acquire(taken("a")).await, b.acquire(taken("b")).await);
     let pause = Arc::new(Pause(tokio::sync::watch::Sender::new(false)));
+    let breakers = [&main, &other].map(|route| Arc::clone(&route.breaker));
     let routes = Routes { main, fallback: None, rescue: None, pool: vec![other] };
     let mut running = Vec::new();
     for _ in 0..n {
@@ -1882,7 +1885,45 @@ async fn crowded(n: usize) -> Crowded {
         }));
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    Crowded { main: (p, a), other: (q, b), taken, pause, running }
+    Crowded { main: (p, a), other: (q, b), taken, pause, breakers, running }
+}
+
+fn goes_away(breaker: &Breaker) {
+    for _ in 0..10 {
+        breaker.record(true);
+    }
+    assert!(breaker.is_open());
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_a_server_goes_away_all_who_wait_for_it_go_to_the_other_ones_line() {
+    let c = crowded(3).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    let lines = (Arc::clone(&c.main.1), Arc::clone(&c.other.1));
+    let waiting = || (lines.0.snapshot().waiting.len(), lines.1.snapshot().waiting.len());
+    assert_eq!(waiting(), (2, 1), "the third took the shorter line from the start");
+    goes_away(&c.breakers[0]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(waiting(), (0, 3), "nobody finds out by asking the dead one");
+    drop(c.taken.0);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!((waiting(), c.main.0.seen().len()), ((0, 3), 0), "a stream free there means nothing now");
+    // It answers a turn of somebody else's again: those who wait take its free stream.
+    c.breakers[0].record(false);
+    for session in c.running {
+        assert_eq!(session.await.unwrap(), Ended::Finished);
+    }
+    assert_eq!((c.main.0.seen().len(), c.other.0.seen().len()), (3, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_all_servers_went_away_a_turn_stays_where_it_waits() {
+    let c = crowded(1).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    goes_away(&c.breakers[1]);
+    goes_away(&c.breakers[0]);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!((c.main.1.snapshot().waiting.len(), c.other.1.snapshot().waiting.len()), (1, 0));
 }
 
 #[tokio::test(start_paused = true)]

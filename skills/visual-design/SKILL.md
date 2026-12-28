@@ -12,32 +12,33 @@ The project's own look comes first. The numbers here are for places where it has
 ## Look at pictures
 
 1. Before the change, take pictures of the page and of a finished neighbour page. After a layout change, also after taking something out: 375, 768 and 1440 px wide, light and dark if there are both.
-2. Is the picture real? `innerWidth` is the width you asked for and the styles are there. Use hard test data: a name of 40 letters, an amount in millions, an id without spaces, no rows, one row, many rows.
-3. A long full-page picture is shrunk before a model sees it, and small faults vanish. Use it for edges and gaps; for the rest look at pieces one screen high. Parts that fade in on scroll stay empty in it: scroll to the end first.
-4. `document.documentElement.scrollWidth` must not exceed `clientWidth`. That alone is no proof: with `overflow-x: hidden`, or when the content scrolls in its own box, the numbers fit while content is out of sight. Never hide overflow to make them fit. `references/page-check.md` has a script that finds what sticks out, is cut, or is too pale.
+2. Is the picture real? `innerWidth` is the width you asked for and the styles are there. Does it show data? A page that says "could not load" shows nothing of your work: give it its data first. Then hard data: a name of 40 letters, an amount in millions, an id without spaces, no rows, one, many.
+3. A long picture is shrunk before a model sees it, and small faults vanish: use it for edges and gaps, else look at pieces one screen high. What fades in on scroll stays empty in it: scroll to the end first.
+4. Never hide overflow to make a page fit: then content is out of sight. `references/page-check.md` has a script that finds what sticks out, is cut, or is too pale.
 
 Answer for each picture. Mend each "no" in what you build or change; an older one elsewhere goes into the report.
 
-- Phone: can every value be read whole, and every action of the wide view be reached? Is there one menu, the phone's, and does the page's own content start on the first screen? Does nothing overlap or run into its neighbour?
-- Desktop: do header, sections and footer share the same left and right edge, within 1 px? Do columns side by side end within about 240 px of each other, unless the short one is sticky or a menu? Is no block left alone beside an empty half? Are cards of one group equally high, their buttons on one line, none alone in the last row? A page only meant for reading may stay one centred column.
-- All: shrunk to a quarter, does the title or the main action still stand out first? Is there at most one kind of filled main button in a view, and does all that can be pressed look like it? Do title height, side margins and heading sizes match the neighbour page?
+- Phone: can every value be read whole, and every action of the wide view be reached? Is there one menu, the phone's, and does the page's own content start on the first screen? Does nothing overlap or touch its neighbour?
+- Desktop: do header, sections and footer share the same left and right edge, within 1 px? Do columns side by side end within about 240 px of each other, unless the short one is sticky or a menu? No block alone beside an empty half? Are cards of one group equally high, their buttons on one line, none alone in the last row?
+- All: shrunk to a quarter, does the title or the main action still stand out first? Is there at most one kind of filled main button in a view, and does all that can be pressed look like it? Do title height, side margins and heading sizes match the neighbour page? Is every word in the page's language, numbers and dates too?
 
 ## Use what the project has
 
-- Find the tokens (`grep -rnE '^\s*--[a-z]' --include='*.css' --exclude-dir=node_modules .`, or the theme file) and the shared button, card, table, field, tabs, alert and container before you write a style. If one lacks something, extend it there, not on your page.
-- Then search your own additions. `git diff` leaves out new files until you `git add -N` them; name the base branch if you have committed:
+- Find the tokens (`grep -rnE '^\s*--[a-z]' --include='*.css' --exclude-dir=node_modules .`, or the theme file) and the shared button, card, table, field, tabs, alert and container before you write a style. A page gets no colour, distance, card or button of its own. If a part lacks something, extend it there. If there are no shared parts yet, make them first: `references/new-look.md`, 6.
+- What several pages have wrong comes from a shared part or its missing `gap`. Mend it there, once, and look at three pages that use it.
+- Then search your own additions (`git add -N` new files first; name the base branch if you have committed):
   `git diff -U0 | grep -nE '^\+.*(#[0-9a-fA-F]{3,8}\b|(rgb|hsl|oklch)a?\(|style=|[0-9]px)'`
-  Each hit becomes a token or shared class. Allowed: what the project itself writes out, such as 1px lines and breakpoints, and values that come from data, such as the length of a bar.
-- Choose tokens by role (surface, muted text, border). A name with `light`, `dark` or a shade number in it is right in one theme only, unless the project switches it.
-- A class without a rule and a token without a value give no error, the style is just missing. The script in the skill `frontend`, `references/open-the-page.md`, lists both. Tailwind never generates names put together from pieces (`"text-" + tone`): write them whole.
-- The switch for dark mode must really set what the stylesheet asks for. Try system dark with nothing stored, then the switch, then a reload.
+  Each hit becomes a token or shared class, but for 1px lines, breakpoints and values from data, such as the length of a bar.
+- Choose tokens by role (surface, muted text, border). A name with `light`, `dark` or a shade number is right in one theme only.
+- A class without a rule and a token without a value give no error: the script in the skill `frontend`, `references/open-the-page.md`, lists both. Tailwind never generates names put together from pieces (`"text-" + tone`): write them whole.
 
 ## Layout that holds
 
 - Write `minmax(0, 1fr)`, not `1fr`, and give flex children that hold text or a table `min-width: 0`. Otherwise one long word pushes the page sideways. A wide table scrolls in its own box.
 - Ids, addresses and links: `overflow-wrap: anywhere`, not `break-word`, which does not let a grid or flex child shrink. Not on whole tables: names break into single letters.
-- Space shows what belongs together: inside a group at most half of the space between groups, and a heading nearer to its own text than to the text above.
-- After taking a part out, look at the place: double gap, two equal grounds that now touch, a column count that no longer fits, a menu entry that points to nothing.
+- **Space belongs to the parent.** What stacks blocks gives them one `gap`, and they have no outer margins: so an alert never touches the table below it. Inside a group at most half of the gap between groups; a heading or label nearer to its own than to what is above.
+- A button is as wide as its words, except in a narrow form or on a phone.
+- After taking a part out, look at the place: double gap, a column count that no longer fits, a menu entry that points to nothing.
 
 ## Numbers if the project has none
 

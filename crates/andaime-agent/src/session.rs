@@ -1323,7 +1323,8 @@ impl Session {
             let probe = matches!(admitted, Admit::Probe);
             let others = planned.iter().map(|other| other.route.clone());
             let others = others.filter(|other| self.no_worse(other)).collect();
-            let slots = Arc::new(self.slots(route, ctl).or_elsewhere(held, others));
+            let slots = self.slots(route, ctl).or_elsewhere(held, others);
+            let slots = Arc::new(if probe { slots } else { slots.unless_open(Arc::clone(&route.breaker)) });
             self.journal.activity(Activity::Thinking { model: &route.model }).await;
             let ceiling = Ceiling::of(&req);
             let sent = Sent::of(&req);
@@ -1346,7 +1347,8 @@ impl Session {
                 return None;
             }
             if let Some((free, stream)) = slots.left_for() {
-                // A long line here and a free stream there: it goes there, and this one is the next choice.
+                // A long line here and a free stream there, or this server is out: it goes there, and this one
+                // is the next choice.
                 if probe {
                     route.breaker.abandon_probe();
                 }
@@ -1356,7 +1358,7 @@ impl Session {
                 planned.push_front(candidate);
                 if let Some(next) = next {
                     planned.push_front(next);
-                    found = Some(stream);
+                    found = stream;
                 }
                 continue;
             }

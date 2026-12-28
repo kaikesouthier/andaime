@@ -100,7 +100,8 @@ impl Scope {
     pub fn is_any_path(&self) -> bool {
         match self {
             Self::Any => true,
-            Self::Path { raw, exact: false, .. } => normalize_path(raw).is_empty(),
+            // One with a literal part names something.
+            Self::Path { raw, prefix, exact: false } => prefix.is_empty() && normalize_path(raw).is_empty(),
             _ => false,
         }
     }
@@ -143,6 +144,18 @@ impl Scope {
             (Self::Any, _) | (_, Self::Any) => true,
             (Self::Resource { name: a, .. }, Self::Resource { name: b, .. }) => a == b,
             (Self::Resource { .. }, Self::Path { .. }) | (Self::Path { .. }, Self::Resource { .. }) => false,
+            (Self::Path { prefix: a, .. }, Self::Path { prefix: b, .. }) => {
+                // Whatever one of them names begins with its literal part. Nearly all pairs end here, and there are
+                // many: every pass of the dispatcher and the gate compares each open task with all the others. Seen
+                // live: taking both paths apart first was more than half of what the controller did all day.
+                (a.starts_with(b.as_str()) || b.starts_with(a.as_str())) && self.may_share(other)
+            }
+        }
+    }
+
+    /// [`Scope::write_overlap`] of two paths, looked at closely.
+    fn may_share(&self, other: &Self) -> bool {
+        match (self, other) {
             (Self::Path { raw: a_raw, exact: a_exact, .. }, Self::Path { raw: b_raw, exact: b_exact, .. }) => {
                 let a_norm = normalize_path(a_raw);
                 let b_norm = normalize_path(b_raw);
@@ -169,6 +182,7 @@ impl Scope {
                     _ => true,
                 }
             }
+            _ => self.overlaps(other),
         }
     }
 
@@ -756,6 +770,62 @@ mod tests {
         assert!(s("resource:db").write_overlap(&s("resource:db")));
         assert!(!s("resource:db").write_overlap(&s("resource:cache")));
         assert!(!s("resource:db").write_overlap(&s("src/**")));
+    }
+
+    /// The literal parts alone settle most pairs; they never say anything else than the close look does.
+    #[test]
+    fn the_quick_look_at_two_paths_answers_as_the_close_one() {
+        let all = [
+            "src/a.rs",
+            "./src/a.rs",
+            "src\\a.rs",
+            " src/a.rs ",
+            "src/a.rs.bak",
+            "src",
+            "src/",
+            "src/**",
+            "src/*.rs",
+            "src/*",
+            "s*",
+            "**",
+            "*.rs",
+            "**/*.rs",
+            "?rc/a.rs",
+            "src/{a,b}.rs",
+            "src/[ab].rs",
+            "app/[id]/page.tsx",
+            "app/[id]/**",
+            "app/[id]",
+            "app/**",
+            "app/i/page.tsx",
+            "products/x/**",
+            "products/xy/**",
+            "products/x/fixed.tsv",
+            "docs/*.md",
+            "docs/a.md",
+            "/etc/passwd",
+            "/etc/**",
+            "~/x",
+            "../src/a.rs",
+            "src/../src/a.rs",
+            "src/../**",
+            "C:/x",
+            "C:/**",
+            "Src/a.rs",
+        ];
+        let scopes = all.map(Scope::of);
+        let mut settled = 0;
+        for a in &scopes {
+            for b in &scopes {
+                assert_eq!(a.write_overlap(b), a.may_share(b), "{} and {}", a.raw(), b.raw());
+                settled += usize::from(!a.write_overlap(b));
+            }
+        }
+        assert!(settled > 500, "{settled} pairs have nothing in common");
+        for any in ["", "  ", "./", "././"] {
+            assert!(Scope::of(any).is_any_path() && Scope::of(any).write_overlap(&Scope::of("src/a.rs")), "{any:?}");
+        }
+        assert!(scopes.iter().all(|s| !s.is_any_path()));
     }
 
     #[test]

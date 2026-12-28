@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alles plakt aan elkaar</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+header { display: block; padding: 12px 0; } main { max-width: none; padding: 48px 0; } .bar, .page, .foot { max-width: 1000px; margin: 0 auto; padding: 0 24px; } h2 { margin: 48px 0 16px; } h3 { margin: 0; }
+.box { border: 1px solid #8390a8; border-radius: 8px; padding: 16px; } .box > :first-child { margin-top: 0; } .box > :last-child { margin-bottom: 0; }
+.alarm { background: #fdecea; border: 1px solid #b42318; } .pair { display: grid; grid-template-columns: 1fr 1fr; } .line { display: flex; align-items: center; }
+form { gap: 0; } form label { margin: 6px 0 14px; }
+.money { display: flex; } .money b { font-weight: 700; } .torn { display: grid; } .dots li::before { content: "• "; } .tight { margin: 0; } .sum { margin: 48px 0 4px; }
+.wide { width: 100%; } .lost { padding: 0 8px; } dl { display: grid; grid-template-columns: 160px 1fr; } dd { margin: 0; }
+.edge { border: 1px solid #8390a8; border-radius: 12px; padding: 16px; margin: 24px 0; }
+</style>
+</head>
+<body>
+<header><div class="bar"><a href="good">Getijden</a> <a href="good">Sign out</a></div></header>
+<p class="lost">Start / Haven</p>
+<main>
+<div class="page">
+<h1>De haven van vandaag</h1>
+<div class="box alarm" role="alert"><p>De gegevens van de haven konden niet worden geladen.</p></div><div class="box details"><p>Naam van de haven en de diepte ervan</p></div>
+<h2>Naast elkaar</h2>
+<div class="pair"><div class="box"><h3>Vloed</h3><p>Om zes uur.</p></div><div class="box"><h3>Eb</h3><p>Om twaalf uur.</p></div></div>
+<h2>Een veld en zijn knop</h2>
+<form class="ask"><label for="port">Poort</label><input id="port"><label for="depth">Diepte</label><input id="depth"><button class="go" type="button">Opslaan</button></form>
+<h2>Woorden tegen een rand</h2>
+<div class="line"><span>De gegevens van de server</span><button type="button">Opnieuw proberen</button></div>
+<p class="money"><span>Huidig tegoed</span><b>€5.01</b></p>
+<h2 class="sum">De tabel eronder</h2>
+<div class="box"><p>Dit is wat er in de tabel staat, en het is een hele zin die zegt wat er in de kast te vinden is.</p></div>
+<h3 class="tight">Vastgeplakt</h3>
+<p>Deze kop staat tegen de doos erboven.</p>
+<h2>Een zin in stukken</h2>
+<div class="torn"><span>Uitvoering van de overeenkomst (</span><a href="good">artikel 6</a><span>)</span></div>
+<ul class="dots"><li>Eerste reden</li><li>Tweede reden</li></ul>
+<h2>Te breed</h2>
+<button class="wide" type="button">Verversen</button>
+<dl><dt>Diepte</dt><dd>4 meter</dd><dt>Soort</dt><dd></dd></dl>
+<p>Recent events</p>
+<p>Dit onderdeel komt in deze mijlpaal nog niet.</p>
+</div>
+<div class="edge">Een doos met ronde hoeken over het hele scherm.</div>
+</main>
+<footer><div class="foot"><p>Van de haven</p></div></footer>
+</body>
+</html>

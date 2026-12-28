@@ -694,7 +694,7 @@ impl FinishTool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::testgit::TestGit;
     use super::*;
     use crate::run::ControllerTool;
@@ -709,7 +709,7 @@ mod tests {
 
     /// A worker that gives each repo action, and the shell, a fixed answer.
     #[derive(Default)]
-    struct Answers {
+    pub(in crate::run::tools) struct Answers {
         by_action: Mutex<HashMap<String, ToolOutput>>,
         asked: Mutex<Vec<String>>,
         /// Whether the worker can show pages.
@@ -717,7 +717,7 @@ mod tests {
     }
 
     impl Answers {
-        fn set(&self, action: &str, answer: &Value) {
+        pub(in crate::run::tools) fn set(&self, action: &str, answer: &Value) {
             self.by_action.lock().unwrap().insert(action.into(), ToolOutput::ok(answer.to_string()));
         }
 
@@ -726,7 +726,7 @@ mod tests {
             self.by_action.lock().unwrap().insert("shell".into(), out);
         }
 
-        fn asked(&self) -> Vec<String> {
+        pub(in crate::run::tools) fn asked(&self) -> Vec<String> {
             std::mem::take(&mut self.asked.lock().unwrap())
         }
     }
@@ -760,10 +760,10 @@ mod tests {
         }
     }
 
-    struct World {
-        kit: Kit,
-        git: TestGit,
-        link: Arc<Answers>,
+    pub(in crate::run::tools) struct World {
+        pub(in crate::run::tools) kit: Kit,
+        pub(in crate::run::tools) git: TestGit,
+        pub(in crate::run::tools) link: Arc<Answers>,
         tool: FinishTool,
         /// Who makes its tasks.
         by: &'static str,
@@ -772,7 +772,7 @@ mod tests {
     }
 
     impl World {
-        async fn new() -> Self {
+        pub(in crate::run::tools) async fn new() -> Self {
             let kit = Kit::new().await;
             let git = TestGit::new(&kit).await;
             kit.add_agent("builder-01").await;
@@ -782,7 +782,13 @@ mod tests {
         }
 
         /// A task running under builder-01, whose checkout is clean at `head`.
-        async fn task(&self, kind: &str, done_test: &str, files: &[&str], head: &str) -> (String, Caller) {
+        pub(in crate::run::tools) async fn task(
+            &self,
+            kind: &str,
+            done_test: &str,
+            files: &[&str],
+            head: &str,
+        ) -> (String, Caller) {
             let ctx = &self.kit.ctx;
             ctx.store.set_agent_work("builder-01", None, None).await.unwrap();
             let data = TaskData {
@@ -809,13 +815,13 @@ mod tests {
             (id.clone(), Caller { agent: "builder-01".into(), session: 1, role, task: Some(id) })
         }
 
-        async fn finish(&self, caller: &Caller, exec: &str, more: Value) -> HostResult {
+        pub(in crate::run::tools) async fn finish(&self, caller: &Caller, exec: &str, more: Value) -> HostResult {
             let mut args = json!({"summary": "s", "done": "d", "confidence": "high", "tests": ""});
             args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             self.tool.call(&self.kit.ctx, caller, exec, &args).await
         }
 
-        async fn row(&self, id: &str) -> TaskRow {
+        pub(in crate::run::tools) async fn row(&self, id: &str) -> TaskRow {
             self.kit.ctx.store.task(id).await.unwrap().unwrap()
         }
 
@@ -1117,7 +1123,7 @@ mod tests {
         w.link.asked();
         let r = w.finish(&caller, "c1", json!({"outcome": "blocked", "reason": "the API it names is gone"})).await;
         assert!(!r.is_error && r.end, "{}", r.content);
-        assert_eq!(w.link.asked(), ["commit"], "what there is so far is pushed");
+        assert_eq!(w.link.asked(), ["checkout_status", "commit"], "what there is so far is pushed");
         let row = w.row(&id).await;
         assert_eq!((row.state, row.owner.as_deref()), (TaskState::Paused, None));
         let failure = row.data.last_failure.unwrap();

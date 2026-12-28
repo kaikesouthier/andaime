@@ -668,6 +668,9 @@ The installer asks nothing this time. It keeps your settings, installs the new p
 that run go on by themselves. If you set the controller up with `--no-worker`, say so again. The variable writes the time
 into the program, so that it can tell which of two is newer.
 
+You need not build it: in place of the second line, put the
+[finished program](https://github.com/kaikesouthier/andaime/releases) at `target/release/andaime`.
+
 **Workers on other machines**, one by one: drain, run `install-worker.sh` again with the new program (it needs no token
 now), end the drain. This is enough for two or three.
 

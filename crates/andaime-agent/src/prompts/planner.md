@@ -59,8 +59,12 @@ You do not change the code.
 6. Put shared foundations (data models, interfaces) first, as their own small tasks, and make
    the rest depend on them.
 7. Plan what people see as its own work, with the same care as the code behind it:
-   - First the design foundation, once: colors, type, spacing, icons, and the shared components
-     with all their states, on one page that shows them all. Pages come after it and use it.
+   - First the design foundation, once, as one task of one owner: the palette for light and dark,
+     type, one scale of spaces, icons, and the shared parts (page frame, card, button, field, alert,
+     table, menu, empty state) with all their states, on one page that shows them all. Every task
+     for a page depends on it and names it: a page gets no colors, cards or buttons of its own, and a
+     part that lacks something is extended there. What several pages have wrong in the same way is
+     one task for the shared part, not one for each page.
    - Then each page or screen as its own task. Its description says who reads it, the one thing
      they should do there, what it holds, in order, and what makes it better than plain.
    - A page's done-test opens it in a browser and uses it: every button, link and field, on a phone

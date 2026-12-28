@@ -71,12 +71,41 @@ a guide on how to read it.
 - **Write it down before you do it.** Whatever happens must survive a restart in the middle.
 - **An error says what to do next.** It is read by a person, or by a model that has to go on.
 - **Plain words** in the panel, the messages and the docs. Short sentences.
+- **A file has one job and at most about 500 lines**, tests in a file of their own beside it. Some older files are longer: when
+  you change one of them, take out what your change touches. A split moves code and changes nothing else, in a commit of
+  its own.
 - A change of how Andaime works changes `docs/ARCHITECTURE.md` in the same commit, and what users notice gets a line in
   [CHANGELOG.md](CHANGELOG.md).
+
+**A commit does one thing** and says it in English, as an order: `fix: compare open tasks by the start of their paths`. In front
+stands what kind it is: `feat`, `fix`, `docs`, `test`, `refactor`, `perf` or `chore`. Why it was needed goes below, if the first line
+does not say it. Every commit builds and passes its tests.
 
 A **new dependency** needs a reason, and a licence that `deny.toml` allows.
 
 A **skill** is a good first contribution. [skills/README.md](skills/README.md) says how to write one.
+
+## Versions
+
+The number says what an update means for you, by [Semantic Versioning](https://semver.org). While the first number is 0:
+
+| Change | Next number after 0.2.0 |
+|---|---|
+| Only faults mended | 0.2.1 |
+| Something new, or a setting, a command or the database works in another way | 0.3.0 |
+
+From 1.0.0 on, what breaks an existing setup raises the first number, and something new the second.
+
+Every version that goes out has all of this, made in this order:
+
+1. Its own section in [CHANGELOG.md](CHANGELOG.md), with the day. What was under "Not released yet" moves there. If settings change
+   or something must be done by hand, the section says so first.
+2. The number in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, in one commit with the section: `chore: release 0.3.0`.
+3. All checks green on that commit.
+4. The tag `v0.3.0` on it, and a release page with the section as its text. The tag starts the build of the finished program, which
+   refuses a tag that does not fit the number or has no section.
+
+A tag is never moved and a released file never replaced by another build: a mistake gets the next number.
 
 ## Licence
 

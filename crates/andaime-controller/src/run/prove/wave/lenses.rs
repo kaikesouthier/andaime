@@ -145,9 +145,13 @@ pub(super) const LENSES: [Lens; 20] = [
     plans(
         "docs/plan/look-and-words.md",
         "How it looks and speaks",
-        "How should it look and sound? Decide the colours, type, spacing and the few building blocks that every page \
-         or output is made of, and the tone, with examples of the most important texts: the first screen, a result, \
-         an error, an empty page. For a tool: what it prints, for people and for programs. For a report: its form.",
+        "How should it look and sound? For pages, one idea taken from the subject itself, then what all of them are \
+         made of: a palette by role (ground, surface, text, muted, line, action, good, warning, bad) with measured \
+         values for light and dark, the sizes of type, one scale of spaces, and every shared part with its states: \
+         page frame, stack, grid, card, button, field, alert, table, menu, empty and loading. Say in which folder they \
+         live and at which address one page shows them all. Then the tone, with the most important texts: the first \
+         screen, a result, an error, an empty page. For a tool: what it prints, for people and for programs. For a \
+         report: its form.",
     ),
     finds(
         "docs/research/feel.md",
@@ -176,7 +180,7 @@ mod tests {
         assert_eq!((files.len(), LENSES.iter().filter(|l| l.plans).count()), (20, 10));
         for l in &LENSES {
             assert!(l.file.starts_with(if l.plans { "docs/plan/" } else { "docs/research/" }), "{}", l.file);
-            assert!(!l.asks.contains("  ") && l.asks.len() < 600, "{}: {}", l.file, l.asks.len());
+            assert!(!l.asks.contains("  ") && l.asks.len() < 850, "{}: {}", l.file, l.asks.len());
         }
     }
 }

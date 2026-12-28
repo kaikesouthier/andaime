@@ -13,7 +13,7 @@ that works on one task with tools. A **provider** is the service that runs the m
 
 ## Build Andaime
 
-There are no ready-made packages yet, so you build it. Most of the time goes into step 3, more on a small machine.
+Most of the time goes into step 3, more on a small machine. There you can also take the finished program instead.
 
 1. Install the tools. On Debian or Ubuntu:
 
@@ -31,6 +31,14 @@ There are no ready-made packages yet, so you build it. Most of the time goes int
    git clone https://github.com/kaikesouthier/andaime
    cd andaime
    cargo build --release
+   ```
+
+   Or take the finished program (Debian 12, Ubuntu 24.04 or newer, on x86-64). Then Rust, the C compiler and CMake are
+   not needed. In place of the last line:
+
+   ```sh
+   mkdir -p target/release
+   curl -fL https://github.com/kaikesouthier/andaime/releases/latest/download/andaime-x86_64-linux.tar.gz | tar -xz -C target/release
    ```
 
 4. Look whether it works:

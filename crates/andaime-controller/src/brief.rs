@@ -148,9 +148,7 @@ pub(crate) async fn keeps_out(
     kept: &[String],
     files: &[String],
 ) -> Result<Option<String>, StoreError> {
-    let brief = owned(store, project).await?;
-    let all = brief.into_iter().chain(kept.iter().map(String::as_str));
-    let touched: Vec<&str> = all.filter(|own| files.iter().any(|file| lies_in(file, own))).collect();
+    let touched = owners_among(store, project, kept, files).await?;
     if touched.is_empty() {
         return Ok(None);
     }
@@ -160,6 +158,21 @@ pub(crate) async fn keeps_out(
          checkout origin/{MAIN} -- {paths}`, and delete what you added there), and say in your notes what you wanted \
          changed in it"
     )))
+}
+
+/// What of the owner's lies among `files`: the brief, and those of `kept` that are one of them or hold one.
+///
+/// # Errors
+/// The store failed.
+pub(crate) async fn owners_among(
+    store: &Store,
+    project: &str,
+    kept: &[String],
+    files: &[String],
+) -> Result<Vec<String>, StoreError> {
+    let brief = owned(store, project).await?;
+    let all = brief.into_iter().chain(kept.iter().map(String::as_str));
+    Ok(all.filter(|own| files.iter().any(|file| lies_in(file, own))).map(str::to_owned).collect())
 }
 
 /// Whether the owner can keep `path` to themself: a file or folder of the repository, in words that a shell takes

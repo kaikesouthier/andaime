@@ -3,7 +3,9 @@
 //! It counts the turns of the last `window` and how many failed for reasons that are the
 //! provider's (dropped streams, empty replies, content-filter stops, failed requests). Above
 //! `threshold` (with at least `min_turns` turns) it opens: new turns wait, except one probe turn
-//! every `probe_every`. The first good probe closes it again.
+//! every `probe_every`. The first good probe closes it again. `min_turns` failures with no good turn
+//! between them open it as well, however many good ones the window still holds: a server that has
+//! just gone would otherwise be asked for as long as its last good minutes count.
 
 use crate::reach::Reach;
 use serde::{Deserialize, Serialize};
@@ -68,6 +70,8 @@ pub struct Breaker {
 struct State {
     /// The window's turns: when, and whether the provider failed it.
     turns: VecDeque<(Instant, bool)>,
+    /// How many of them the provider failed since its last good one.
+    failed_since: u32,
     open_since: Option<Instant>,
     /// When the last probe went out, while open.
     last_probe: Option<Instant>,
@@ -175,6 +179,7 @@ impl Breaker {
             }
             BreakerOutcome::Success => {
                 st.cooldown_until = None;
+                st.failed_since = 0;
                 if st.open_since.is_some() {
                     // A good turn while open is the probe coming back: close.
                     st.open_since = None;
@@ -193,12 +198,15 @@ impl Breaker {
                 }
                 st.turns.push_back((now, true));
                 Self::prune(&mut st, now, window);
+                st.failed_since =
+                    st.failed_since.saturating_add(1).min(u32::try_from(st.turns.len()).unwrap_or(u32::MAX));
                 let total = st.turns.len();
                 let bad = st.turns.iter().filter(|(_, b)| *b).count();
                 let min = usize::try_from(self.cfg.min_turns).unwrap_or(usize::MAX);
                 #[expect(clippy::cast_precision_loss, reason = "turn counts in a window are small")]
                 let share = if total == 0 { 0.0 } else { bad as f64 / total as f64 };
-                if total >= min && share > self.cfg.threshold {
+                let gone = st.failed_since >= self.cfg.min_turns.max(1);
+                if total >= min && (share > self.cfg.threshold || gone) {
                     st.open_since = Some(now);
                     st.last_probe = Some(now);
                     tracing::warn!(provider = %self.provider, bad, total, "the circuit breaker opened");
@@ -257,6 +265,12 @@ impl Breaker {
             Duration::ZERO
         };
         cooldown.max(breaker)
+    }
+
+    /// Whether it is open: only a probe may go out until one comes back well.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.state().open_since.is_some()
     }
 
     /// Releases a probe slot taken by [`check`](Self::check) when the attempt is abandoned before
@@ -324,6 +338,30 @@ mod tests {
         b.record(false);
         assert!(!b.snapshot().open, "a good probe closes it");
         assert_eq!(b.check(), Admit::Pass);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_went_away_is_out_after_ten_failures_whatever_it_did_before() {
+        let b = breaker();
+        for _ in 0..200 {
+            b.record(false);
+        }
+        for _ in 0..9 {
+            assert!(!b.record(true));
+        }
+        b.record(false);
+        for _ in 0..9 {
+            assert!(!b.record(true), "18 of 219, and a good one between them");
+        }
+        assert!(b.record(true) && b.is_open(), "ten in a row");
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert_eq!(b.check(), Admit::Probe);
+        b.record(false);
+        assert!(!b.is_open());
+        for _ in 0..9 {
+            assert!(!b.record(false));
+        }
+        assert!(!b.record(true), "it begins anew");
     }
 
     #[tokio::test(start_paused = true)]

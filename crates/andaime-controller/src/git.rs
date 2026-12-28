@@ -16,7 +16,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -556,6 +556,22 @@ impl Repos {
         let range = format!("{from}...{to}");
         let out = self.git(Some(&path), &["diff", "--name-only", "-z", "--no-renames", &range]).await?;
         Ok(out.split('\0').filter(|name| !name.is_empty()).map(str::to_owned).collect())
+    }
+
+    /// Files changed on the way to `to` that `from` does not have in the same form by now: what a merge of `to`
+    /// would change there. A file that was copied from the newer `from` is none of them.
+    ///
+    /// # Errors
+    /// There is no repository, or git failed.
+    pub async fn new_to(&self, project: &str, from: &str, to: &str) -> Result<Vec<String>, GitError> {
+        let mut files = self.changed_files(project, from, to).await?;
+        if !files.is_empty() {
+            let path = self.existing(project)?;
+            let out = self.git(Some(&path), &["diff", "--name-only", "-z", "--no-renames", from, to, "--"]).await?;
+            let differ: HashSet<&str> = out.split('\0').collect();
+            files.retain(|file| differ.contains(file.as_str()));
+        }
+        Ok(files)
     }
 
     /// What came onto main after the commit `from` up to `to`, the newest first: at most `most`, and how

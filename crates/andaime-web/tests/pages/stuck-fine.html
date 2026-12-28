@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What touches on purpose</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+h2 { margin: 48px 0 16px; } h3 { margin: 0 0 8px; } .band { padding: 48px max(24px, calc(50% - 456px)); margin: 0; } .deep { background: #14213d; color: #fff; } .deep h2, .pale h2 { margin-top: 0; } .pale { background: #e2e8f5; color: #14213d; }
+.join { display: flex; } .join input { border-radius: 8px 0 0 8px; } .join button { border-radius: 0 8px 8px 0; }
+.tabs { display: flex; gap: 4px; } .tabs button { border-radius: 8px 8px 0 0; background: #e2e8f5; color: #14213d; } .tabs button[aria-selected=true] { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-bottom: 0; }
+.sheet { border: 1px solid var(--line); border-radius: 0 12px 12px 12px; background: var(--card); padding: 24px; }
+.rows { list-style: none; margin: 0; padding: 0; } .rows li { border: 1px solid var(--line); border-bottom-width: 0; padding: 12px 16px; } .rows li:first-child { border-radius: 8px 8px 0 0; } .rows li:last-child { border-radius: 0 0 8px 8px; border-bottom-width: 1px; }
+.days { display: grid; grid-template-columns: repeat(7, 40px); } .days span { height: 40px; border-radius: 8px; background: #e2e8f5; color: #14213d; padding-left: 10px; line-height: 40px; }
+.code { border-radius: 8px 8px 0 0; background: #14213d; color: #fff; padding: 8px 16px; } .code + pre { margin: 0; padding: 16px; background: #e2e8f5; color: #14213d; border-radius: 0 0 8px 8px; overflow: auto; }
+.steps { display: grid; gap: 16px; } .chat { display: grid; gap: 3px; justify-items: start; } .chat p { margin: 0; padding: 8px 14px; border-radius: 16px; background: #e2e8f5; color: #14213d; }
+.eyebrow { margin: 0; font-size: 14px; } .eyebrow + h3 { margin: 0 0 24px; } .field { display: grid; gap: 6px; } .ask { gap: 20px; } .check { display: flex; gap: 8px; align-items: center; font-weight: 400; } .check input { width: auto; }
+.inline { padding: 2px 6px; border-radius: 6px; background: #e2e8f5; color: #14213d; } .marks { list-style: none; padding: 0; } .marks li::before { content: "✓ "; }
+.sum { display: grid; grid-template-columns: 1fr auto; max-width: 320px; } dl { display: grid; grid-template-columns: 160px 1fr; } dd { margin: 0; } .notice { border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+.load { width: 100%; max-width: 420px; } .site { padding: 0 24px; }
+</style>
+</head>
+<body>
+<header><a href="good">Harbour</a><nav aria-label="Main"><ul><li><a href="good">Tides</a></li><li><a href="good" lang="nl" hreflang="nl">Nederlands</a></li></ul></nav></header>
+<main>
+<h1>What touches on purpose</h1>
+<h2>A field and its button</h2>
+<form class="join"><input aria-label="Harbour"><button type="button">Find</button></form>
+<h2>Tabs and their page</h2>
+<div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true">High</button><button type="button" role="tab" aria-selected="false">Low</button></div><div class="sheet" role="tabpanel"><p>High water at six.</p></div>
+<h2>One list</h2>
+<ul class="rows"><li>Monday</li><li>Tuesday</li><li>Wednesday</li></ul>
+<h2>A calendar</h2>
+<div class="days"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span></div>
+<h2>A file</h2>
+<div class="code">tide.sh</div><pre>tide --today</pre>
+<h2>What two people wrote</h2>
+<div class="chat"><p>Is the harbour open?</p><p>And is there water?</p></div>
+<h2>Boxes with room</h2>
+<div class="steps"><div class="card"><p class="eyebrow">Step one</p><h3>Look at the sky</h3><p>It tells more than the paper, most of the time.</p></div><div class="card"><h3>Look at the water</h3><p>It is there twice a day.</p></div></div>
+<h2>A form</h2>
+<form class="ask"><div class="field"><label for="a">Name</label><input id="a"></div><div class="field"><label for="b">Boat</label><input id="b"></div><label class="check"><input type="checkbox"> I have read the rules (all of them)</label><button type="button">Save the boat</button></form>
+<h2>Words and marks</h2>
+<p>The depth (see <a href="good">the chart</a>), as <code class="inline">depth</code>, and <span class="inline">new</span> is what it says; it costs <b>€5.01</b> and 4 GB of paper.</p>
+<ul class="marks"><li>Open all night</li><li>Water on the pier</li></ul>
+<div class="sum"><span>Harbour fee</span><span>€5.01</span><span>Electricity</span><span>€2.00</span></div>
+<dl><dt>Depth</dt><dd>4 metres</dd><dt>Light</dt><dd><svg width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="yes"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg></dd></dl>
+<h2>When it does not work</h2>
+<p>If the chart could not be loaded, wait for a minute: something went wrong at the harbour office, and it is mended by hand every time.</p>
+<div class="notice"><p>The office is closed today.</p></div>
+<h2>More of it</h2>
+<button class="load" type="button">Show older tides</button>
+<blockquote lang="nl"><p>Wie de zee kent, gaat niet zonder een kaart naar buiten.</p></blockquote>
+</main>
+<section class="band deep"><h2>One colour</h2><p>And the next begins where it ends.</p></section>
+<section class="band pale"><h2>And another</h2><p>As sections do.</p></section>
+<footer>Made by the harbour</footer>
+</body>
+</html>

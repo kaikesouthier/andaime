@@ -6,6 +6,7 @@
 //! enter the gate a second time.
 
 mod closing;
+mod newer;
 mod ready;
 #[cfg(test)]
 pub(super) mod testgit;
@@ -630,6 +631,9 @@ impl FinishTool {
         }
         match end {
             End::Blocked(reason) => {
+                if let Some(told) = self.owner_changed(ctx, caller, exec_id, &task).await {
+                    return Ok(told);
+                }
                 let claim = Box::pin(claim::answer(ctx, &self.link, (caller, exec_id), &task, &reason)).await?;
                 if let Some(told) = claim {
                     return Ok(HostResult::ok(told));
@@ -1226,8 +1230,8 @@ async fn owners_page(ctx: &RunCtx, sha: &str, changed: &[String]) -> Option<Stri
     })
 }
 
-/// The files a commit changed: the controller's own diff of the pushed commit (base main to
-/// head) when it holds that commit, otherwise the worker's reported list (fake links and
+/// The files a commit changed and main does not have so already: the controller's own diff of the pushed commit
+/// (base main to head) when it holds that commit, otherwise the worker's reported list (fake links and
 /// repository-less fixtures).
 async fn changed_files(ctx: &RunCtx, sha: &str, reported: Vec<String>) -> Vec<String> {
     if sha.is_empty() || !full_sha(sha) {
@@ -1250,7 +1254,7 @@ async fn changed_files(ctx: &RunCtx, sha: &str, reported: Vec<String>) -> Vec<St
             return reported;
         }
     };
-    match ctx.repos.changed_files(project, &main, sha).await {
+    match ctx.repos.new_to(project, &main, sha).await {
         Ok(files) => files,
         Err(e) => {
             tracing::warn!(commit = %sha, error = %e, "could not diff the commit; using the worker's file list");

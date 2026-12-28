@@ -110,7 +110,10 @@ fn about_form(map: bool) -> String {
          each {line}, all at the same time and none knowing the others, so no two share a folder. Together they are the \
          first slice: the thinnest thing that starts and does something real. The first such {first} is also the frame: \
          the files at the root, what `## How it starts` runs, and `ci.sh` with the project's quick checks. The more \
-         that can truly be built apart, the more agents work.\n"
+         that can truly be built apart, the more agents work.\n- Where people see pages, the look is a {first} of its \
+         own, right after the frame: the palette, the shared parts with all their states, and a page that shows them. \
+         It says what they are called, so all others build their pages from them at once, and none makes a colour, a \
+         card or a button of its own.\n"
     )
 }
 
@@ -156,7 +159,8 @@ pub(super) fn for_piece(piece: &Piece, first: bool, others: &[&Piece], left: &st
         "\n### How\n\n- Stay in your folders. What the others make is not there yet: build against the names, addresses \
          and forms the plan gives, exactly as they stand there. Where the plan leaves something open, take the simplest \
          and say so in your report.\n- Only what the first slice needs, but real: no page that pretends, no stand-in \
-         for another part that stays in the product.\n- Leave quick tests of your own beside it, and finish as soon as \
+         for another part that stays in the product.\n- Pages are made of the shared parts the plan names, by their \
+         names, and get no colours, cards or buttons of their own, even while those are not there yet.\n- Leave quick tests of your own beside it, and finish as soon as \
          they pass: soon and small is worth more than complete.\n",
     );
     if !others.is_empty() {

@@ -41,6 +41,7 @@ p { max-width: 60ch; } /* not li: cards and menus are lists too */
 .container { box-sizing: border-box; width: 100%; max-width: calc(var(--content) + 2 * var(--edge)); margin-inline: auto; padding-inline: var(--edge); }
 ```
 
+- One idea from the subject carries the look: a sea chart for a firm named after an island, doors for a panel of rooms. Its colours follow from it.
 - Colours by role, about ten: ground, surface, text, muted text, line, field border, accent, text on accent, danger, success. `references/dark-mode.md` has a measured example for both themes.
 - A size made only of `vw` does not grow when people zoom, so keep the `rem` part.
 - One container class for header, sections and footer. Without `width: 100%` it shrinks to its content when its parent is a flex column. A section with its own ground is as wide as the window, its content sits in the container.
@@ -72,13 +73,14 @@ Signs as of 2026. One of them is no fault; three or more on a page and it looks 
 
 ## 6. Go in this order
 
-1. Build one full section and the header with real content. Look at 375 and 1440 px. Correct the tokens, not the section.
-2. Build the rest from the same parts.
-3. Three tests on the pictures:
+1. Make the parts before any page, in one place that pages only use: `page` (the container), `stack`, `row` and `grid` (each gives its children one `gap`; no part has an outer margin), card, button, link, field with label, help and error, alert, table, tabs, menu, badge, empty, loading. Each in every state: rest, focus, off, working, wrong, very long words.
+2. Show all of them on one page, in both themes, each with its markup to copy. Whoever builds a page begins there, and adds a missing part there.
+3. Build one full section and the header from them, with real content. Look at 375 and 1440 px. Correct the parts, not the section. Then the rest.
+4. Three tests on the pictures:
    - Put the name of a firm in another trade in the place of the real one. If nothing looks wrong, the page says nothing of its own: go back to "what do only these people have".
    - Shrink the picture until text cannot be read. You should still see what comes first, second and third, and tell the sections apart.
    - Count the sections with the same build. More than two in a row: rebuild one according to its content.
-4. Stop there. An ornament you cannot give a reason for goes out.
+5. Stop there. An ornament you cannot give a reason for goes out.
 
 Sources (read December 2026):
 https://carbondesignsystem.com/elements/spacing/overview/

@@ -146,6 +146,8 @@ pub enum Kind {
     /// The page asked for sent the browser to a sign-in page.
     SignIn,
     StillLoading,
+    /// It says that something failed, so nobody has seen how it looks when it works.
+    ErrorShown,
     FailedRequest,
     ConsoleError,
     NoViewport,
@@ -156,6 +158,8 @@ pub enum Kind {
     NamelessCells,
     BrokenWord,
     GluedText,
+    /// Two boxes, or a box and the words beside it, with no room between them.
+    StuckTogether,
     BrokenImage,
     BrokenLink,
     PlaceholderText,
@@ -169,6 +173,8 @@ pub enum Kind {
     UnevenSections,
     /// What stands in one row, or below each other, is a few pixels off: a logo's sign and its word.
     OutOfLine,
+    /// A button as wide as the page, for one word.
+    Stretched,
     /// Two fields of one form with so much air between them that they look like two forms.
     FarApart,
     /// It can be pressed, and nothing about it says so.
@@ -596,7 +602,8 @@ impl<T: Transport> Driver<'_, T> {
             self.pretend(view, 0).await?;
         }
 
-        let measured = self.script(PROBLEMS_JS, &[json!({"touch": view.touch()})]).await;
+        let measured =
+            self.script(PROBLEMS_JS, &[json!({"touch": view.touch(), "asked": !visit.actions.is_empty()})]).await;
         let mut measured: Measured = self.answer(measured, "the page could not be measured")?;
         let mut problems = std::mem::take(&mut measured.found);
         if !settled.waiting.is_empty() {

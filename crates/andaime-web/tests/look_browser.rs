@@ -472,6 +472,50 @@ async fn an_empty_half_and_things_shown_twice_are_named() {
 /// finished them.
 #[tokio::test]
 #[ignore = "needs a Chromium or Edge on this machine"]
+async fn what_sticks_together_or_stands_in_the_wrong_place_is_named() {
+    let views = vec![view("/stuck", 1440, Theme::Light), view("/stuck", 375, Theme::Light)];
+    let report = see(views, Vec::new(), true).await;
+    let [wide, phone] = &report.seen[..] else { panic!("two views") };
+    for seen in [wide, phone] {
+        let stuck = said(seen, Kind::StuckTogether);
+        for pair in [
+            "`div.box.alarm` \"De gegevens van de haven konden niet wo…\" and `div.box.details`",
+            "beside it are two boxes with no room",
+            "\"Vastgeplakt\" in `h3.tight` stands right below the edge of",
+            "\"Diepte\" stands 8 px below `input#port` and 17 px above its own field",
+            "the heading `h3.tight` \"Vastgeplakt\" stands 2 px below",
+        ] {
+            assert!(stuck.contains(pair), "{}: no {pair}: {stuck}", seen.view);
+        }
+        assert!(said(seen, Kind::GluedText).contains("\"Huidig tegoed\" and \"€5.01\""), "{:#?}", seen.problems);
+        let torn = said(seen, Kind::BrokenWord);
+        assert!(
+            torn.contains("\"an de overeenkomst (\" ends a line") && torn.contains("\")\" begins the next"),
+            "{torn}"
+        );
+        assert!(said(seen, Kind::ShownTwice).contains("`ul.dots` has two marks"), "{:#?}", seen.problems);
+        assert!(said(seen, Kind::NamelessCells).contains("\"Soort\""), "{:#?}", seen.problems);
+        assert!(said(seen, Kind::PlaceholderText).contains("deze mijlpaal"), "{:#?}", seen.problems);
+        let words = said(seen, Kind::WrongLanguage);
+        assert!(words.contains("\"Sign out\", \"Recent events\" stand in English on a page in Dutch"), "{words}");
+        assert!(words.contains("\"€5.01\" is written the English way"), "{words}");
+        assert!(said(seen, Kind::ErrorShown).contains("nobody has seen yet"), "{:#?}", seen.problems);
+    }
+    let stuck = said(wide, Kind::StuckTogether);
+    assert!(stuck.contains("\"De gegevens van de server\" in `div.line > span` stands against"), "{stuck}");
+    assert!(said(wide, Kind::Stretched).contains("`button.wide` \"Verversen\" is 9"), "{:#?}", wide.problems);
+    let lost = said(wide, Kind::OutOfLine);
+    assert!(lost.contains("in `p.lost` stands 8 px from the edge"), "{lost}");
+    assert!(said(phone, Kind::NoMargin).contains("`div.edge`"), "{:#?}", phone.problems);
+
+    // Whoever did something first may have come to see just that error.
+    let press = Action::Click("button.wide".into());
+    let after = see(vec![view("/stuck", 1440, Theme::Light)], vec![press], true).await;
+    assert!(!kinds(&after.seen[0]).contains(&Kind::ErrorShown), "{:#?}", after.seen[0].problems);
+}
+
+#[tokio::test]
+#[ignore = "needs a Chromium or Edge on this machine"]
 async fn what_only_a_careless_page_has_is_named() {
     let report = see([1440, 375].map(|width| view("/loose", width, Theme::Light)).to_vec(), Vec::new(), true).await;
     for seen in &report.seen {
@@ -596,7 +640,7 @@ async fn a_sign_in_page_is_not_the_page_that_was_asked_for() {
 #[tokio::test]
 #[ignore = "needs a Chromium or Edge on this machine"]
 async fn what_only_looks_wrong_is_no_problem() {
-    for page in ["/traps", "/tidy"] {
+    for page in ["/traps", "/tidy", "/stuck-fine"] {
         let views = [320, 375, 768, 1440].map(|width| view(page, width, Theme::Light));
         let report = see(views.to_vec(), Vec::new(), true).await;
         assert_eq!(report.seen.len(), 4);

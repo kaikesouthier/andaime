@@ -84,6 +84,8 @@ pub struct Facts {
     pub store: AttentionFacts,
     /// The workers online now.
     pub online: HashSet<String>,
+    /// When each worker was last connected.
+    pub seen: HashMap<String, i64>,
     /// The budgeted accounts' day.
     pub spend: Vec<Spend>,
     pub now_ms: i64,
@@ -151,7 +153,8 @@ pub async fn gather(
         .map(|e| e.subject.as_str())
         .collect();
     let facts = store.attention_facts(run_id, subjects.into_iter().map(str::to_owned).collect()).await?;
-    Ok(triage(events, &Facts { store: facts, online, spend, now_ms, settled_covers, own }))
+    let seen = store.list_workers().await?.into_iter().filter_map(|w| Some((w.id, w.last_seen_at?))).collect();
+    Ok(triage(events, &Facts { store: facts, online, seen, spend, now_ms, settled_covers, own }))
 }
 
 /// Whose an event is. A flag the overseer raised carries its matter as its subject.
@@ -198,7 +201,11 @@ pub fn resolved(e: &EventRow, facts: &Facts) -> bool {
         // No worker could take the agent: it has one now, or it is gone.
         "agent" if e.title.starts_with("No worker can take") => agent.is_none_or(|a| a.worker_id.is_some()),
         "gate" | "task" => task_moved(facts, &e.subject, e.at),
-        "worker" if e.title.ends_with("went offline") => facts.online.contains(&e.subject),
+        // It is there, or was since. Seen live: in the seconds after a restart nobody is connected yet, and nine
+        // projects told their owner that seven workers keep dropping, by what had happened days ago.
+        "worker" if e.title.ends_with("went offline") => {
+            facts.online.contains(&e.subject) || facts.seen.get(&e.subject).is_some_and(|t| after(*t))
+        }
         // With no budgeted provider there is no spend to watch: every spend item is resolved.
         "owner" if e.subject.parse::<Matter>().ok() == Some(Matter::Spend) => facts.spend.is_empty(),
         "budget" => {
@@ -434,6 +441,10 @@ mod tests {
         assert!(!resolved(&offline, &f));
         f.online.insert("w-02".into());
         assert!(resolved(&offline, &f), "it is back");
+        let mut f = Facts { seen: HashMap::from([("w-02".to_owned(), 500)]), ..facts() };
+        assert!(!resolved(&offline, &f), "it was last seen when it left");
+        f.seen.insert("w-02".into(), 501);
+        assert!(resolved(&offline, &f), "it was back, and nobody is connected right after a restart");
 
         let day = 86_400_000;
         let target = event(2, day + 10, Level::Warn, "budget", "deepseek", "deepseek spend is past its daily target");

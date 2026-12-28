@@ -19,13 +19,15 @@ It runs on Linux machines of your own, with model providers of your choice. *And
 scaffolding.
 
 > [!NOTE]
-> Andaime is young (0.1). It runs models that cost money, it makes mistakes, and what it builds needs a
+> Andaime is young (0.2). It runs models that cost money, it makes mistakes, and what it builds needs a
 > person's eye before anybody relies on it.
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/art/screenshots/overview-light.png">
   <img src="docs/art/screenshots/overview.png" alt="The Overview of a project in the panel: which goals work, what waits for the owner, and the agents at work on the machines" width="100%">
 </picture>
+</p>
 
 ## What you get
 
@@ -133,10 +135,12 @@ Short texts say how good work of a kind is done, from databases to accessibility
 
 ## How a project comes to be
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/art/journey-light.png">
   <img src="docs/art/journey-dark.png" alt="Eight steps: the brief, goals in plain words, a test from outside for each goal, builders side by side, the merge gate, the product used again as a customer would, a critic who looks at it, and you, who decide" width="100%">
 </picture>
+</p>
 
 You write a **brief**: what the product is, who uses it, what they can do. Agents first find things out and
 plan, then list the **goals** and write a **test** for each. Builders work on what does not pass yet. A goal
@@ -144,10 +148,12 @@ that worked once must keep working. When all goals work and nothing is left to d
 
 ## Nothing lands unseen
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/art/gate-light.png">
   <img src="docs/art/gate-dark.png" alt="Four finished changes are checked as one. Three land. The fourth broke a goal that worked: it goes back to its agent with the reason, and comes again in the next round" width="100%">
 </picture>
+</p>
 
 The checks are yours: any command that ends with 0 when all is well. Changes that passed land in groups, after
 one more run of the checks on all of them together. If that run fails, the gate finds the change at fault and
@@ -157,10 +163,12 @@ lands the others. [How it works](docs/HOW_IT_WORKS.md#the-merge-gate) tells the 
 
 ## One controller, any number of machines
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/art/machines-light.png">
   <img src="docs/art/machines-dark.png" alt="The controller in the middle holds the queue, the database and the model keys. It asks the model providers, you open its panel in your browser, and workers on any number of machines dial in to it" width="100%">
 </picture>
+</p>
 
 The controller holds the projects, the keys and the panel. The workers run commands. For a first project one
 machine can be both.
@@ -176,6 +184,14 @@ git clone https://github.com/kaikesouthier/andaime
 cd andaime
 cargo build --release
 bash examples/tryout/run.sh
+```
+
+**Without building it:** each [release](https://github.com/kaikesouthier/andaime/releases) has the finished program for Linux on
+x86-64 (Debian 12, Ubuntu 24.04 or newer). Then no Rust, C compiler or CMake is needed. In place of `cargo build --release`:
+
+```sh
+mkdir -p target/release
+curl -fL https://github.com/kaikesouthier/andaime/releases/latest/download/andaime-x86_64-linux.tar.gz | tar -xz -C target/release
 ```
 
 Open the address it prints, sign in with the token it prints, and watch two builders and an auditor make two
@@ -213,7 +229,8 @@ all of it with an example.
   nothing pushes it to GitHub for you.
 - **Existing code from afar.** You can import a repository, but only from a folder on the controller.
 - **Windows and macOS.** They are for the browser. The controller and the workers belong on Linux.
-- **Installing without a build.** There are no ready-made packages yet; you compile it once.
+- **Packages.** There is one finished program, for Linux on x86-64, and no package for `apt` or the like. For other machines you
+  compile it once.
 
 ## Security in four bullets
 
