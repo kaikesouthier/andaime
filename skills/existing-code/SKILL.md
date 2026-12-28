@@ -66,8 +66,8 @@ Good means: the task is done on the path that really runs, and everything the ta
 
 ## More
 
-- `references/rewrite.md`: before you restructure, rename widely or delete: record the old behaviour, compare old with
-  new, prove that code is dead.
+- `references/rewrite.md`: before you restructure, split a long file, rename widely or delete: record the old behaviour,
+  compare old with new, prove that code is dead.
 - `references/side-by-side.md`: when old and new must both work for a time: an interface others use, stored data, a
   design replaced in parts.
 - `references/upgrade.md`: a new version of a library, framework or language.

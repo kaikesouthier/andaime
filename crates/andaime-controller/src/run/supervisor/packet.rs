@@ -74,6 +74,8 @@ pub struct Before {
     pub replaced: Vec<(String, Vec<String>)>,
     /// The outcome it is a piece of the way to.
     pub outcome: Option<String>,
+    /// The files it is expected to change that are too long already, and what to do about it.
+    pub long: Option<String>,
     /// All about the test it is to write, for a task that writes one.
     pub test: Option<String>,
     /// All about the document it is to write, for a task of the project's first wave.
@@ -177,6 +179,9 @@ pub fn packet(
              as it needs. That is allowed: do not hand the task back for it, and do not take it out again."
         )
     };
+    if let Some(long) = before.long.as_ref().filter(|_| mode != LeaseMode::Serial) {
+        let _ = writeln!(s, "\n{long}");
+    }
     let place = workspace.map_or_else(|| format!("The folder `{dir}` on your worker"), |ws| format!("`{ws}`"));
     let _ = writeln!(s, "\n## Workspace\n\n{place}, on the branch `{branch}`.");
     if !before.own.is_empty() {
@@ -445,6 +450,16 @@ mod tests {
         let cut = Before { asked: Some("This task was made from T-003.".into()), ..Before::default() };
         let p = packet((&task("build"), LeaseMode::Serial), ("task/T-007", &cut), None, "x", None, &[], &[]);
         assert!(p.contains("Store links.\n\n## What was first asked for\n\nThis task was made from T-003.\n"), "{p}");
+    }
+
+    #[test]
+    fn long_files_are_named_to_who_may_put_new_code_beside_them() {
+        let before = Before { long: Some("`src/web.py` has 900 lines.".into()), ..Before::default() };
+        let of = |mode| packet((&task("build"), mode), ("task/T-007", &before), None, "x", None, &[], &[]);
+        let told = of(LeaseMode::Optimistic);
+        let files = told.split("## Files").nth(1).unwrap().split("## Workspace").next().unwrap();
+        assert!(files.contains("`src/web.py` has 900 lines."), "{told}");
+        assert!(!of(LeaseMode::Serial).contains("900 lines"), "it may write no file of its own");
     }
 
     #[test]

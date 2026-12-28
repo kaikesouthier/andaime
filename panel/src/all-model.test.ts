@@ -30,7 +30,7 @@ import type { AllAgent, AllHead, AllPage, AllProject } from './types.ts';
 const project = (id: string): AllProject => must(ALL.projects.find((p) => p.id === id), id);
 const withHead = (p: AllProject, head: Partial<AllHead>): AllProject => ({ ...p, head: { ...p.head, ...head } });
 const agent = (id: string, patch: Partial<AllAgent> = {}): AllAgent => ({ id, state: 'idle', worker: null, task: null, title: '', ...patch });
-const pageOf = (...projects: AllProject[]): AllPage => ({ projects, workers: [] });
+const pageOf = (...projects: AllProject[]): AllPage => ({ projects, workers: [], numbers: null });
 
 describe('the data', () => {
   it('puts changes into the page and leaves the rest as it is', () => {
@@ -54,6 +54,10 @@ describe('the data', () => {
     expect(now.agents[0]?.state).toBe('tool');
     expect(now.agents.at(-1)?.id).toBe('clinic_new');
     expect(mergeAll(next, { projects: [], removed: [], workers: [] }).workers).toEqual([]);
+    const numbers = { written_per_sec: 900, per_min: 2_000_000, total: 5_000_000, today: 3_000_000 };
+    const counted = mergeAll(next, { projects: [], removed: [], numbers });
+    expect(counted.numbers).toEqual(numbers);
+    expect(mergeAll(counted, { projects: [], removed: [] }).numbers).toBe(numbers);
   });
 });
 

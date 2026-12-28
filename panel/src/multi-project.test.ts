@@ -179,7 +179,7 @@ const shown = (): string | undefined =>
   document.querySelector('.page[aria-busy]') ? undefined : panel?.store.get().overview?.project.name;
 
 describe('all work', () => {
-  const page = { projects: ALL.projects.filter((p) => ['hostforge', 'clinic'].includes(p.id)), workers: [] };
+  const page = { projects: ALL.projects.filter((p) => ['hostforge', 'clinic'].includes(p.id)), workers: [], numbers: null };
   const withAll = (): ReturnType<typeof multiApi> => {
     const api = multiApi();
     return (url, init) => (url.startsWith('/api/all') ? json(200, page) : api(url, init));

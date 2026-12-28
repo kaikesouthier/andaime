@@ -13,7 +13,7 @@ use crate::run::prove::write::{self, TRY_TEST};
 use crate::run::repo;
 use crate::run::search::{WEB_SEARCH, may_search};
 use crate::run::tools::NOTE;
-use crate::run::{Caller, Cluster, ModelRole, RunEvent, shown, skills};
+use crate::run::{Caller, Cluster, ModelRole, RunEvent, shape, shown, skills};
 use crate::sandbox::fit;
 use andaime_agent::{Ctl, JournalError, PathRules, Priority, Saved, Session, Spec, Ticket, system_prompt};
 use andaime_core::{ChatMessage, ContentPart, ToolSpec};
@@ -566,6 +566,7 @@ impl Supervisor {
         let gate_runs = ctx.settings.left_to_the_gate(&task.data.done_test);
         let mut before = Before { gate_runs, asked, own: changed(&branch).await, laid, ..Before::default() };
         before.outcome = tell_builder(ctx, task).await?;
+        before.long = shape::told(ctx, &task.data.files).await;
         before.test = write::tell_writer(ctx, task).await?;
         before.wave = wave::tell(ctx, task).await?;
         before.plan = wave::pointer(ctx, task).await?;

@@ -8,8 +8,10 @@
 //! can never lose one another.
 
 mod blobs;
+mod lines;
 
 pub use blobs::{Changed, Held, Listed};
+pub use lines::Lines;
 
 use crate::serve::Peer;
 use axum::body::Body;

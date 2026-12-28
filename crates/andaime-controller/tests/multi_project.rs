@@ -47,6 +47,7 @@ fn config(dir: &Path) -> Config {
         pool: Vec::new(),
         fallback: None,
         rescue: None,
+        choices: Vec::new(),
         allow_budgeted: false,
     });
     cfg.validated().unwrap()

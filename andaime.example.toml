@@ -419,6 +419,8 @@ model = "big-model"
 # pool = [
 #   { provider = "second", model = "other-model" },
 # ]
+# Models that only a project which names them works with, for example for a second opinion:
+# choices = [{ provider = "second", model = "third-model" }]
 
 # Role pools: a role's `pool` lists more routes in order of preference. Those with the primary's
 # model share its load: the one whose answer is expected first gets the request. The others are

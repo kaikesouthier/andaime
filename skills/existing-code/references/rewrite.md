@@ -85,3 +85,21 @@ Go through this list for each piece you replaced:
 
 Sources (read December 2026): https://git-scm.com/docs/git-archive · https://knip.dev/guides/handling-issues ·
 https://github.com/jendrikseipp/vulture · https://pkg.go.dev/golang.org/x/tools/cmd/deadcode
+
+## Taking a long file apart
+
+- **Begin with the part that costs most:** a file that is long and in many of the last changes
+  (`git log -60 --format= --name-only | sort | uniq -c | sort -rn | head`). A table of data or generated code may stay long.
+- **Cut where the parts talk least:** one page, one table, one command in each file, up to about 500 lines. The name says
+  the job. `utils`, `helpers` and `part2` are no jobs.
+- **Move one part in one commit, its text unchanged.** Proof: `git diff --color-moved` shows moved blocks and little else
+  than imports.
+- **Keep the old door.** The long file imports the moved names, so callers and tests work as they are.
+- **What both sides need** goes into a third file that imports neither. If the new file has to import the long one, the
+  cut is in the wrong place.
+- **What works by being loaded** (routes, commands, handlers that register themselves) is gone when nobody imports its new
+  file. Compare the list of routes or commands before and after.
+- **Tests that replace a name** (`mock.patch("long.name")`) reach only the old place: they stay green and test nothing. Point
+  them to where the name is used now.
+- **Others change this file too.** Take a part that no open branch touches, and hand it in at once.
+- **Done:** the long file is shorter by what you moved, as many tests ran as before, and the program starts.

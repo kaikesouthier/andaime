@@ -1465,6 +1465,9 @@ pub struct RoleSection {
     pub fallback: Option<ModelRef>,
     #[serde(default)]
     pub rescue: Option<ModelRef>,
+    /// For the workers: more models that a project may choose for its agents. Who does not name one gets none.
+    #[serde(default)]
+    pub choices: Vec<ModelRef>,
     /// Explicitly allow this role's main, fallback and pool routes on budgeted (paid) providers.
     /// Off by default: workers run only on the unbudgeted bulk provider. When on, every budgeted
     /// route still goes through its account's daily cap and usage accounting; a capped route is
@@ -1817,8 +1820,8 @@ impl Config {
 
     /// Has the agents of `project` work with `models` and no other, whoever serves them: one name, or several
     /// with commas between them, the one to prefer first. They are among those `[roles.worker]` names, so a
-    /// project cannot choose one the owner did not allow. Without a name they work with all of them, like
-    /// every project.
+    /// project cannot choose one the owner did not allow. Without a name they work like those of every project:
+    /// with all of them but its `choices`.
     ///
     /// # Errors
     /// One of them is not among those.
@@ -1833,7 +1836,7 @@ impl Config {
             return Ok(());
         }
         let mut there = vec![usual.main()];
-        there.extend(usual.pool.iter().chain(&usual.fallback).cloned());
+        there.extend(usual.pool.iter().chain(&usual.fallback).chain(&usual.choices).cloned());
         let names: BTreeSet<&str> = there.iter().map(|route| route.model.as_str()).collect();
         let mut routes: Vec<ModelRef> = Vec::new();
         for model in models.split(',').map(str::trim) {
@@ -1852,6 +1855,7 @@ impl Config {
             pool: routes.collect(),
             fallback: None,
             rescue: None,
+            choices: Vec::new(),
             allow_budgeted: usual.allow_budgeted,
         }));
         Ok(())
@@ -2352,6 +2356,20 @@ impl Config {
                     ));
                 }
             }
+            for (i, route) in r.choices.iter().enumerate() {
+                let key = format!("roles.{name}.choices[{i}]");
+                if role != ModelRole::Worker {
+                    return Err(invalid(key, "only the worker role has models to choose from"));
+                }
+                self.validate_model_ref(&key, route)?;
+                let first = r.choices.iter().position(|other| other == route);
+                if first != Some(i) || *route == r.main() || r.pool.iter().chain(&r.fallback).any(|m| m == route) {
+                    return Err(invalid(
+                        key,
+                        format!("`{}` / `{}` is already another route of role `{name}`", route.provider, route.model),
+                    ));
+                }
+            }
             let takes_rescue =
                 matches!(role, ModelRole::Worker | ModelRole::Master | ModelRole::Planner | ModelRole::Audit);
             for (field, route) in [("fallback", &r.fallback), ("rescue", &r.rescue)] {
@@ -2384,6 +2402,9 @@ impl Config {
             }
             for (i, p) in w.pool.iter().enumerate() {
                 routes.push((format!("roles.worker.pool[{i}]"), p.clone()));
+            }
+            for (i, c) in w.choices.iter().enumerate() {
+                routes.push((format!("roles.worker.choices[{i}]"), c.clone()));
             }
             for (key, route) in routes {
                 if self.is_budgeted(&route.provider) {
@@ -2868,6 +2889,9 @@ pub fn project_config_toml(p: &ProjectConfig) -> Result<String, ConfigError> {
             }
             if !r.pool.is_empty() {
                 t.insert("pool".into(), Value::Array(r.pool.iter().map(model_ref).collect()));
+            }
+            if !r.choices.is_empty() {
+                t.insert("choices".into(), Value::Array(r.choices.iter().map(model_ref).collect()));
             }
             if r.allow_budgeted {
                 t.insert("allow_budgeted".into(), Value::Boolean(true));
@@ -3940,6 +3964,27 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_is_only_for_the_project_that_names_it() {
+        let text = "[providers.p]\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n\
+                    [roles.worker]\nprovider = \"p\"\nmodel = \"m\"\nchoices = [{ provider = \"p\", model = \"rare\" }]\n";
+        let cfg = Config::parse(text).unwrap();
+        let mut project = cfg.legacy_project_config();
+        project.roles = None;
+        assert_eq!(cfg.effective_config(&project).roles.worker.unwrap().models(), ["m"], "nobody gets it unasked");
+        cfg.works_with(&mut project, "rare").unwrap();
+        project.project.ai_only = vec!["rare".into()];
+        assert_eq!(cfg.effective_config(&project).roles.worker.unwrap().models(), ["rare"]);
+        assert!(cfg.works_with(&mut project, "dear").unwrap_err().contains("allow m, rare"));
+        let twice = text.replace("\"rare\"", "\"m\"");
+        assert!(err(&twice).starts_with("roles.worker.choices[0]"), "{}", err(&twice));
+        let other = format!(
+            "{text}[roles.planner]\nprovider = \"p\"\nmodel = \"m\"\n\
+                             choices = [{{ provider = \"p\", model = \"rare\" }}]\n"
+        );
+        assert!(err(&other).starts_with("roles.planner.choices[0]"), "{}", err(&other));
+    }
+
+    #[test]
     fn a_run_needs_roles_and_a_goal_and_playbooks_are_read_next_to_the_file() {
         let mut cfg = Config::default();
         assert!(!cfg.wants_run());
@@ -3951,6 +3996,7 @@ mod tests {
             pool: Vec::new(),
             fallback: None,
             rescue: None,
+            choices: Vec::new(),
             allow_budgeted: false,
         });
         assert!(cfg.wants_run());

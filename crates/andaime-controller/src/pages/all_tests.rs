@@ -291,3 +291,38 @@ async fn a_push_with_five_projects_and_three_hundred_agents_is_small() {
     assert!(most < 30_000, "{most} bytes");
     rig.shutdown.cancel();
 }
+
+#[tokio::test]
+async fn who_may_see_the_providers_sees_the_tokens_of_all_projects_move() {
+    let rig = two_projects().await;
+    let (admin, member) = (
+        person(&rig, "boss", GlobalRole::Admin, &[]).await,
+        person(&rig, "ana", GlobalRole::Member, &["bakery"]).await,
+    );
+    let usage = |read, written| andaime_core::Usage {
+        input_tokens: read,
+        output_tokens: written,
+        ..andaime_core::Usage::default()
+    };
+    let today = crate::run::budget::utc_day(now_ms());
+    for (day, read) in [("2026-01-01", 5000), (today.as_str(), 700)] {
+        rig.state.store.add_usage(day, "p", "m", "worker", Some("bakery"), &usage(read, 300)).await.unwrap();
+    }
+
+    let mut feed = on(&rig);
+    let page = next(&mut feed, &rig, &admin).await.unwrap();
+    let numbers = json!({"written_per_sec": 0, "per_min": 0, "total": 6300, "today": 1000});
+    assert_eq!(page["data"]["numbers"], numbers);
+
+    // An answer of a model is no event: the page looks by itself.
+    let budget = rig.state.projects.model_hub().budget();
+    budget.record(andaime_core::UsageRole::Worker, "p", "m", &usage(60_000, 6000));
+    tokio::time::timeout(Duration::from_secs(5), feed.wait()).await.unwrap();
+    let changes = next(&mut feed, &rig, &admin).await.unwrap();
+    assert_eq!((&changes["type"], &changes["data"]["projects"]), (&json!("all_changes"), &json!([])));
+    assert!(changes["data"]["numbers"]["written_per_sec"].as_u64().unwrap() > 0, "{changes}");
+    assert!(changes["data"]["numbers"]["per_min"].as_u64().unwrap() >= 66_000, "{changes}");
+
+    let theirs = next(&mut on(&rig), &rig, &member).await.unwrap();
+    assert_eq!(theirs["data"]["numbers"], Value::Null, "a member does not see what the others use");
+}

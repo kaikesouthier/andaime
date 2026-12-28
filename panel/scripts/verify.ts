@@ -144,9 +144,11 @@ const KB = 1024;
  * Taking out the buttons and dialogs for what the controller does not take from the panel (network
  * profiles, playbook proposals, the run, budgets, role models) brought app.js back from 430 to 411 KB
  * (143 KB gzipped) and app.css from 105 to 104 KB.
+ *
+ * The numbers over the mesh of "All work" took app.js from 416 to 418 KB.
  */
 const BUDGETS: readonly (readonly [string, number])[] = [
-  ['dist/app.js', 416 * KB],
+  ['dist/app.js', 418 * KB],
   ['dist/login.js', 10.5 * KB],
   ['app.css', 106 * KB],
 ];

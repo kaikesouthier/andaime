@@ -189,6 +189,7 @@ fallback = { provider = "main", model = "small-model" }
   an earlier one as soon as it can. When all are full, a request stands in the line of the first one, unless an answer is
   due 15 seconds sooner elsewhere; and it leaves the line for whichever has a place free first.
 - `fallback` is used when a model says that its own limit is reached.
+- `choices` are models that only a project gets which names them (`model` in its settings): for a second opinion, or a trial.
 - A request with a picture goes only to those with `accepts_images = true`, and a long one only to those whose
   `context_window` holds it.
 

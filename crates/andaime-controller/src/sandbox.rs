@@ -193,13 +193,13 @@ impl SandboxPlan {
 }
 
 /// The image that serves a run that asks for `wanted` on a worker that has `has`, if it does:
-/// `wanted` itself, or the worker's own build of Andaime's image when that is what is wanted, in
-/// the same version. Its files may differ a little there, as while the workers are updated one
-/// after another.
+/// `wanted` itself, or the worker's own build of Andaime's image when that is what is wanted,
+/// whatever its version. The controller is updated first and its workers after it, one after
+/// another: were only its own version good enough, no agent could work until they all have it.
 #[must_use]
 pub fn image_on<'i>(has: &'i str, wanted: &str) -> Option<&'i str> {
-    let same_version = || sandbox_image_version(has).is_some_and(|v| sandbox_image_version(wanted) == Some(v));
-    (has == wanted || same_version()).then_some(has)
+    let ours = |image: &str| sandbox_image_version(image).is_some();
+    (has == wanted || (ours(has) && ours(wanted))).then_some(has)
 }
 
 /// Whether a worker whose sandboxes can do `caps` can run `sandbox`: sandboxes ready, the
@@ -286,13 +286,14 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_runs_its_own_build_of_the_same_version_of_our_image() {
+    fn a_worker_runs_its_own_build_of_our_image() {
         let (plain, one, two) = ("andaime-sandbox:0.1.0", "andaime-sandbox:0.1.0-0123456789ab", DEFAULT_IMAGE);
         let next = "andaime-sandbox:9.9.9-0123456789ab";
         assert_eq!(image_on(plain, one), Some(plain));
         assert_eq!(image_on(one, plain), Some(one));
         assert_eq!(image_on(two, two), Some(two));
-        assert_eq!(image_on(next, one), None);
+        // While an update goes round, some workers have the version before or the next.
+        assert_eq!((image_on(next, one), image_on(one, next)), (Some(next), Some(one)));
         // An image of the owner's is only itself.
         assert_eq!(image_on("mine:1", "mine:1"), Some("mine:1"));
         assert_eq!(
@@ -313,7 +314,9 @@ mod tests {
         assert_eq!(err.to_string(), "it cannot run sandboxes (docker: not found)");
         assert_eq!(fit(&SandboxCaps::default(), &offline).unwrap_err().to_string(), "it cannot run sandboxes");
         let older = SandboxCaps { image: "andaime-sandbox:0.0.1".into(), ..caps(true, true) };
-        assert!(matches!(fit(&older, &offline), Err(Unfit::Image { .. })));
+        assert_eq!(fit(&older, &offline), Ok(()), "a worker that is updated later works on until then");
+        let owners = SandboxCaps { image: "mine:1".into(), ..caps(true, true) };
+        assert!(matches!(fit(&owners, &offline), Err(Unfit::Image { .. })));
         let own_build = SandboxCaps { image: "andaime-sandbox:0.1.0-0123456789ab".into(), ..caps(true, true) };
         let run = Sandbox { image: "andaime-sandbox:0.1.0".into(), ..offline.clone() };
         assert_eq!(fit(&own_build, &run), Ok(()), "a config that names the version keeps working");

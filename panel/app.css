@@ -556,8 +556,13 @@ dl.kv dd.mono,dl.kv dd a{font-size:12px}
 .machine .att-list{gap:10px;opacity:.85}
 
 /* All work: a row for each project, all of it the link, and the cards of all projects side by side. */
-.all-fact{margin:0;font-size:14px;color:var(--muted)}
-.all-fact strong{font-size:20px;font-variant-numeric:tabular-nums;color:var(--text)}
+/* Five numbers in a row; on a phone the first has a row of its own. */
+.stats.all-n{grid-template-columns:repeat(2,minmax(0,1fr))}
+.all-n:not(.few) .card:first-child{grid-column:1/-1}
+@container page (width >= 700px){
+  .stats.all-n{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+  .all-n:not(.few) .card:first-child{grid-column:auto}
+}
 .all-rows{padding:6px}
 .wr-list{list-style:none;margin:0;padding:0}
 .wr-list li+li{border-top:1px solid var(--line-soft)}

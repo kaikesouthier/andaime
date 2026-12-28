@@ -31,7 +31,7 @@ export function mergeAll(page: AllPage, changes: AllChanges): AllPage {
     if (!head) continue;
     all.set(c.id, { id: c.id, head, desk: c.desk ?? was?.desk ?? { cards: [], asks: [] }, agents: mergeAgents(was?.agents ?? [], c.agents, c.gone) });
   }
-  return { projects: [...all.values()].sort(byId), workers: changes.workers ?? page.workers };
+  return { projects: [...all.values()].sort(byId), workers: changes.workers ?? page.workers, numbers: changes.numbers ?? page.numbers };
 }
 
 // ---- A project ---------------------------------------------------------------------------------

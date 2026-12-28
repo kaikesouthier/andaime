@@ -17,7 +17,8 @@ use andaime_controller::overview::{
     Tests, Throughput, Workers,
 };
 use andaime_controller::pages::all::{
-    AllChanges, AllPage, Ask as AllAsk, Change, Desk as AllDesk, Goals, Head, Machine, News, Overseer, Seat, Whole,
+    AllChanges, AllPage, Ask as AllAsk, Change, Desk as AllDesk, Goals, Head, Machine, News, Numbers, Overseer, Seat,
+    Whole,
 };
 use andaime_controller::pages::fleet::{FleetData, Release, Updates, Workers as FleetWorkers};
 use andaime_controller::pages::history::RatePoint;
@@ -38,6 +39,7 @@ use andaime_controller::run::api::{
     LastCall, Layer, Rate, StatusBlock, Streams, TaskCounts, TaskDetail, TaskKind, TaskRow, TasksPage,
 };
 use andaime_controller::run::live::LiveTurn;
+use andaime_controller::run::meter::Speed;
 use andaime_controller::run::prove::Standing;
 use andaime_controller::run::prove::look::Shown as BriefLook;
 use andaime_controller::run::prove::shown::{Line, Running, Shown, Slice, Step};
@@ -1019,12 +1021,15 @@ fn all_work() -> Value {
         Machine { id: "w-02".into(), state: "offline", running: 0, slots: 0 },
     ];
     let nothing = AllDesk::default();
+    let speed = Speed { written_per_sec: 540, per_min: 1_900_000 };
+    let numbers = Numbers { speed, total: 5_200_000_000, today: 610_000_000 };
     let page = AllPage {
         projects: vec![
             Whole { id: "broken", head: broken, desk: &nothing, agents: &[] },
             Whole { id: "demo", head: running.clone(), desk: &desk, agents: &agents },
         ],
         workers: &workers,
+        numbers: Some(numbers),
     };
     let changes = AllChanges {
         projects: vec![
@@ -1039,11 +1044,12 @@ fn all_work() -> Value {
         ],
         removed: vec!["broken"],
         workers: Some(&workers),
+        numbers: Some(numbers),
     };
     json!({
         "all": {"type": "all", "data": page},
         "all_changes": {"type": "all_changes", "data": changes},
-        "nothing": {"type": "all_changes", "data": AllChanges { projects: vec![], removed: vec![], workers: None }},
+        "nothing": {"type": "all_changes", "data": AllChanges { projects: vec![], removed: vec![], workers: None, numbers: None }},
         "page_error": {"type": "page_error", "page": "all", "detail": null, "error": "internal error", "status": 500},
     })
 }

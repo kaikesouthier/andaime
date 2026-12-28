@@ -1,17 +1,18 @@
-// "All work": every project at once. The full mesh is the stage; under it a row for each project,
+// "All work": every project at once. The key numbers, then the full mesh as the stage; under it a row for each project,
 // and what needs the owner in any of them, answered here. The controller sends the projects this
 // user may see, over the live socket (`all`, then `all_changes`; `all-model.ts` puts them together).
 
-import { RowOrder, doneToday, headline, needsLine, needsOf } from './all-model.ts';
+import { RowOrder, headline, needsLine, needsOf } from './all-model.ts';
 import { UnauthorizedError } from './api.ts';
 import { KeyedList, h, setAttr, setHidden, setText } from './dom.ts';
-import { DEMO_NOW, fmtCount } from './format.ts';
+import { DEMO_NOW } from './format.ts';
 import type { Page, PageContext } from './page.ts';
 import { can, denyReason, permissionContext } from './permissions-model.ts';
 import type { PermissionContext } from './permissions-model.ts';
 import type { AppState } from './store.ts';
 import type { AllProject } from './types.ts';
 import { createAllMesh } from './views/all-mesh.ts';
+import { createAllNumbers } from './views/all-numbers.ts';
 import { createErrorBanner } from './views/banners.ts';
 import { createDeskCards } from './views/desk-cards.ts';
 import type { DeskCards } from './views/desk-cards.ts';
@@ -30,11 +31,10 @@ export function createAll(ctx: PageContext): Page {
   const heading = h('h1', { tabindex: -1 }, 'All work');
   const sample = h('span', { class: 'sample', title: 'Made-up projects, not this controller’s data', hidden: !ctx.demo }, 'Sample data');
   const lead = h('p', { class: 'ov-now' });
-  const doneCount = h('strong');
-  const done = h('p', { class: 'all-fact', hidden: true }, doneCount, ' finished today');
   const needs = h('button', { class: 'ov-pill', type: 'button', hidden: true });
-  const header = h('header', { class: 'hdr' }, h('div', { class: 'hdr-l' }, h('div', { class: 'hdr-t' }, heading, sample), lead), h('div', { class: 'hdr-r' }, done, needs));
+  const header = h('header', { class: 'hdr' }, h('div', { class: 'hdr-l' }, h('div', { class: 'hdr-t' }, heading, sample), lead), h('div', { class: 'hdr-r' }, needs));
   const error = createErrorBanner('Could not load the projects.', ctx.retry);
+  const numbers = createAllNumbers();
 
   // ---- The stage and the rows ----
   const mesh = createAllMesh({
@@ -103,7 +103,7 @@ export function createAll(ctx: PageContext): Page {
     (you.querySelector<HTMLElement>('button') ?? youHead).focus({ preventScroll: true });
   });
 
-  const el = h('div', { class: 'page' }, header, error.el, mesh.el, h('section', { class: 'panel all-rows', 'aria-label': 'Projects' }, rows.el, waiting), you);
+  const el = h('div', { class: 'page' }, header, error.el, numbers.el, mesh.el, h('section', { class: 'panel all-rows', 'aria-label': 'Projects' }, rows.el, waiting), you);
 
   function render(): void {
     // What nobody sees is drawn once they do.
@@ -113,13 +113,13 @@ export function createAll(ctx: PageContext): Page {
     setAttr(el, 'aria-busy', loading && state.allError === null ? 'true' : null);
     error.update(state.allError);
     setText(lead, all ? headline(all) : state.allError === null ? 'Looking at your projects' : '');
-    setHidden(done, loading);
     setHidden(waiting, !loading || state.allError !== null);
     setHidden(you, loading);
     mesh.el.classList.toggle('no-wk', !ctx.can('controller.view'));
+    setHidden(numbers.el, loading && state.allError !== null);
+    numbers.update(all);
     mesh.update(all);
     if (!all) return;
-    setText(doneCount, fmtCount(doneToday(all)));
     const need = needsLine(all);
     setText(needs, need);
     setHidden(needs, need === '');

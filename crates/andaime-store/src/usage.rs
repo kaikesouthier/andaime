@@ -191,6 +191,25 @@ impl Store {
             .await
     }
 
+    /// The tokens that were read and written on every day together, and those of `day`.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn tokens_used(&self, day: &str) -> Result<(u64, u64), StoreError> {
+        let day = day.to_owned();
+        self.db
+            .read(move |c| {
+                c.query_row(
+                    "SELECT TOTAL(input) + TOTAL(output), TOTAL(CASE WHEN day = ?1 THEN input + output END)
+                     FROM usage_daily",
+                    [day],
+                    |r| Ok((count(r, 0)?, count(r, 1)?)),
+                )
+                .ctx("add up the usage of every day")
+            })
+            .await
+    }
+
     /// Every role's tokens on `day`, per provider and model, by provider, model then role.
     ///
     /// # Errors
@@ -279,6 +298,8 @@ mod tests {
         assert_eq!(day[1].model, "pro");
         assert_eq!(s.usage_on("2026-12-19").await.unwrap().len(), 1);
         assert!(s.usage_on("2026-12-20").await.unwrap().is_empty());
+        assert_eq!(s.tokens_used("2026-12-18").await.unwrap(), (4 * 120, 3 * 120));
+        assert_eq!(s.tokens_used("2026-12-20").await.unwrap(), (4 * 120, 0));
     }
 
     #[tokio::test]

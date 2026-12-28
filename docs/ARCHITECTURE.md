@@ -282,7 +282,7 @@ too. In its place `sites` names the only sites they may open (`[project] sites`)
 profile `own-sites`, without web search, which needs nothing in the controller's file and starts no other project
 again. A new project can be made with either from the start (`POST /api/projects`), so none of its agents ever had
 another. The installs of declared tools go around it. `model` has all its agents work with that model alone, one of
-those `[roles.worker]` names, or with several of them (`"one, two"`, the preferred one first), and with no other also
+those `[roles.worker]` names (its `choices` too, which nobody gets who does not name them), or with several of them (`"one, two"`, the preferred one first), and with no other also
 when those are away: two projects with the same goal and different models make the same thing twice, apart. `""` gives
 it all of them again, like every project. `ai_only` goes further: it ties the whole project to the AI servers it names
 (of `[providers]`, or by a model), in every role, those that steer, plan and review among them. A role that has none
@@ -1241,7 +1241,11 @@ waiting ──(every dependency merged)──▶ ready ──(claimed)──▶ 
   that checkout while they are what they are; a small sample in the same place goes in. A branch that brings more
   than 1,000 new files is stopped once at `finish`, with the folders they are in and how to take them out
   (`closing::heap`): a test's databases once landed as 8,400 small files, for the auditor sees only the start of so
-  long a list. Its git
+  long a list. `run/shape.rs` keeps the repository easy to work in: a file of code with 800 lines or more is named in the
+  packet of a task that is expected to change it, and `finish` stops once for a branch that makes such a file more than 40
+  lines longer, writes a new one of that length, or brings leftovers (a hidden folder of its own at the top, a `.diff`, a
+  log). The agent that calls `finish` again without a change has answered, and after two such stops a task is left in
+  peace. A task that may write only the files it names is not asked to take one apart. Its git
   commands carry the worker's certificate in `-c` options, never in a config file. Workers
   that advertise `checkout_commit`/`verify_checkout` also materialize an exact commit in a
   clean throwaway checkout (`checkout_commit`, only below the workspace and never in an
@@ -1755,7 +1759,9 @@ project's own page. Rows keep their places for a while, so that nobody clicks on
   (`all_changes`: heads, desks, agents by id, `gone`, `removed`), at most once a second, or every 500 ms for a question to
   the owner. What is read of a project is shared by all sockets: its state and agents are read after its events, its
   goals, cards and what landed at most every 2 s, everything again after 15 s. Nothing is read while nobody has the page
-  open, and never the execs. The number at work is the Overview's (`seats`).
+  open, and never the execs. The numbers over the mesh (`pages/all/numbers.rs`) move every 2 s: how fast all agents read
+  and write is counted in memory as answers end (`run/meter.rs`), all tokens so far are in `usage_daily`. They go to
+  those who may see the providers. The number at work is the Overview's (`seats`).
 - **Whose it is.** Each message is made for the person as they are then. A project that is not theirs is in no count,
   name, card or error; one that is taken from them is `removed`. The machines go to those who may see the fleet; others see
   the workers their own agents are on, and how many of their own commands run there.
@@ -2292,8 +2298,8 @@ what it built. It stays while the task is open.
 - **Turned on** with `[sandbox] enabled = true` in `andaime.toml`. The same section sets the
   limits of every agent's sandbox: `cpus` (2), `memory_mb` (8192; a worker gives one sandbox at
   most half of its machine's), `pids` (4096, threads included), and `image`,
-  by default the image of the controller's version. A worker with another build of that version
-  runs its own image of it, so workers can be updated one after another, and a file that names
+  by default Andaime's own. A worker runs its own build of that, whatever its version, so agents
+  work on while the workers are updated one after another, and a file that names
   `andaime-sandbox:<version>` keeps working (`sandbox::image_on`). Each value is checked as the worker checks it, so a bad one stops the
   controller at start, naming its key (`sandbox.cpus`).
 - **Network profiles** are `[network.profiles.<name>]` with `kind = "direct" | "allowlist" |

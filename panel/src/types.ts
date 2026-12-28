@@ -1752,11 +1752,24 @@ export interface AllProject {
   readonly agents: readonly AllAgent[];
 }
 
+/** What all projects together use. */
+export interface AllNumbers {
+  /** Tokens written in a second, over the last half minute. */
+  readonly written_per_sec: number;
+  /** Tokens read and written in the last minute. */
+  readonly per_min: number;
+  /** Tokens read and written since the first day, and since midnight UTC. */
+  readonly total: number;
+  readonly today: number;
+}
+
 export interface AllPage {
   /** The projects this user may see, by id. */
   readonly projects: readonly AllProject[];
   /** The workers, for who may see them; else none, and only those the agents name show. */
   readonly workers: readonly AllWorker[];
+  /** Only for who may see the providers. */
+  readonly numbers: AllNumbers | null;
 }
 
 /** What changed in one project; a new one has it all. */
@@ -1775,4 +1788,5 @@ export interface AllChanges {
   readonly removed: readonly string[];
   /** All of them, when one changed. */
   readonly workers?: readonly AllWorker[];
+  readonly numbers?: AllNumbers;
 }

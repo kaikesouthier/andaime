@@ -374,6 +374,7 @@
         ]
       }
     ],
-    "workers": [{"id": "w-01", "state": "online", "running": 11, "slots": 16}, {"id": "w-02", "state": "online", "running": 6, "slots": 8}, {"id": "w-03", "state": "online", "running": 6, "slots": 16}, {"id": "w-04", "state": "online", "running": 6, "slots": 8}, {"id": "w-05", "state": "online", "running": 6, "slots": 16}, {"id": "w-06", "state": "online", "running": 8, "slots": 12}, {"id": "w-07", "state": "offline", "running": 0, "slots": 8}]
+    "workers": [{"id": "w-01", "state": "online", "running": 11, "slots": 16}, {"id": "w-02", "state": "online", "running": 6, "slots": 8}, {"id": "w-03", "state": "online", "running": 6, "slots": 16}, {"id": "w-04", "state": "online", "running": 6, "slots": 8}, {"id": "w-05", "state": "online", "running": 6, "slots": 16}, {"id": "w-06", "state": "online", "running": 8, "slots": 12}, {"id": "w-07", "state": "offline", "running": 0, "slots": 8}],
+    "numbers": {"written_per_sec": 1180, "per_min": 2340000, "total": 8412000000, "today": 642000000}
   }
 }

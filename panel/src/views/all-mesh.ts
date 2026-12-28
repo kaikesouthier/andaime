@@ -39,7 +39,7 @@ export interface AllMesh {
   destroy(): void;
 }
 
-const NONE: AllPage = { projects: [], workers: [] };
+const NONE: AllPage = { projects: [], workers: [], numbers: null };
 
 export function createAllMesh(opts: AllMeshOptions): AllMesh {
   const motion = opts.motion === undefined ? reducedMotion() : opts.motion;

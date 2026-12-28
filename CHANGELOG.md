@@ -3,8 +3,6 @@
 What changed for people who use Andaime, the newest first. Versions follow [Semantic Versioning](https://semver.org).
 While the first number is 0, a new version may change settings; it says so here.
 
-## Not released yet
-
 ## 0.2.0
 
 28 December 2026. Settings stay as they were.
@@ -19,7 +17,13 @@ While the first number is 0, a new version may change settings; it says so here.
   cannot be done.
 - The finished program for Linux is on the release page: no need to build it.
 - With hundreds of open tasks the controller compares them much faster; that was half of its processor time.
+- "All work" begins with the numbers of all projects together: agents at work, tokens per second and per minute, all tokens so
+  far, and what was finished today.
+- `[roles.worker] choices` names models that only a project which asks for them works with, for a second opinion or a trial.
+- Products stay in files of a readable length: a builder is told which files of its task are too long already, and is stopped once
+  when its change makes one longer or leaves things behind, such as copies made to compare, `.diff` files or `node_modules`.
 - After a restart, projects no longer say that workers keep dropping because of what happened days ago.
+- Agents work on while the workers are updated to another version one after another.
 
 ## 0.1.0
 

@@ -21,8 +21,7 @@
 use super::ops::{Findings, new_op, op_update};
 use super::{Hub, HubEvent, WorkerOpError};
 use crate::releases::Releases;
-use crate::sandbox::DEFAULT_IMAGE;
-use andaime_proto::{BuildInfo, ControllerMsg, SandboxCaps, UpdateOutcome, UpdateStatus, sandbox_image_version};
+use andaime_proto::{BuildInfo, ControllerMsg, SandboxCaps, UpdateOutcome, UpdateStatus};
 use andaime_release::Manifest;
 use andaime_store::{ExecState, Level, NewEvent, StoreError, WorkerRow, now_ms};
 use serde::de::DeserializeOwned;
@@ -395,16 +394,6 @@ impl Hub {
             });
         };
         candidates.retain(|c| c.takes(release));
-        // A worker builds the sandbox image of its own version, and this controller asks for its.
-        if sandbox_image_version(DEFAULT_IMAGE) != Some(release.version.as_str())
-            && let Some(c) = candidates.iter().find(|c| c.sandbox.ready)
-        {
-            return no(format!(
-                "the release is version {}, and this controller would find no sandbox for its agents on worker {} \
-                 with it: update the controller to that version first",
-                release.version, c.row.id
-            ));
-        }
 
         let number: u64 = latest.and_then(|l| l.rollout.id.parse().ok()).unwrap_or(0) + 1;
         let waiting =

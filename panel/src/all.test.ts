@@ -40,7 +40,7 @@ afterEach(() => {
 describe('All work', () => {
   it('says how many are at work, what is done and what needs the owner, and has a row for each project', () => {
     const { el } = open(ALL);
-    expect(visibleText($(el, '.hdr'))).toBe('All work 94 agents at work in 3 projects 48 finished today 3 things need you');
+    expect(visibleText($(el, '.hdr'))).toBe('All work 94 agents at work in 3 projects 3 things need you');
     const rows = $$(el, '.wr');
     expect(rows.map((r) => r.getAttribute('href'))).toEqual(['clinic', 'hostforge', 'bakery', 'ledger', 'kingdoms'].map((id) => `/p/${id}/`));
     expect(visibleText(rows[0])).toMatch(/^Riverside Clinic 3 need you 17 of 21 goals work 8 at work Landed .+ ago: Doctors see their week on one page$/);
@@ -74,7 +74,7 @@ describe('All work', () => {
     expect(el.getAttribute('aria-busy')).toBeNull();
     expect($$(el, '.wr')).toHaveLength(1);
     expect(visibleText(el)).toContain('Needs you Nothing needs you right now.');
-    show({ projects: [], workers: [] });
+    show({ projects: [], workers: [], numbers: null });
     expect($(el, '.ov-now').textContent).toBe('No projects yet');
   });
 

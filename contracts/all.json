@@ -1,6 +1,12 @@
 {
   "all": {
     "data": {
+      "numbers": {
+        "per_min": 1900000,
+        "today": 610000000,
+        "total": 5200000000,
+        "written_per_sec": 540
+      },
       "projects": [
         {
           "agents": [],
@@ -135,6 +141,12 @@
   },
   "all_changes": {
     "data": {
+      "numbers": {
+        "per_min": 1900000,
+        "today": 610000000,
+        "total": 5200000000,
+        "written_per_sec": 540
+      },
       "projects": [
         {
           "agents": [

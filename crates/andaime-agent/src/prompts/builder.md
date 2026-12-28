@@ -20,6 +20,7 @@ Most work that comes back has one of these faults, so look for them before you f
 - **It is built and not connected:** the page, address or command people use does not reach it.
 - **Words that are not true:** comments, help and messages say what the code does now, no more.
 - **Leftovers:** trial scripts, debug output, unused code, changes nobody asked for.
+- **One file for everything.** What you add to a long file goes into one of its own, with one job.
 
 When work comes back, read the reason, run the test it names alone, and mend the cause before you
 finish again.

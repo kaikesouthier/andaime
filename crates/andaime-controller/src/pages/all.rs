@@ -10,8 +10,14 @@
 //!
 //! Every message is made for the person as they are then: a project that is not theirs is in no
 //! count, list or error, and one that is taken from them is `removed`. The worker machines go only to
-//! who may see the fleet; the others see the names their own agents carry.
+//! who may see the fleet; the others see the names their own agents carry. The tokens of all projects
+//! together ([`Numbers`]) go only to who may see the providers.
 
+mod numbers;
+
+pub use numbers::Numbers;
+
+use self::numbers::{Counted, PULSE};
 use super::live::{changed, recv, sleep_if};
 use super::{PageError, demo};
 use crate::auth::{Permission, Principal, authorize};
@@ -50,6 +56,7 @@ pub struct AllPage<'a> {
     /// By id.
     pub projects: Vec<Whole<'a>>,
     pub workers: &'a [Machine],
+    pub numbers: Option<Numbers>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -69,7 +76,12 @@ pub struct AllChanges<'a> {
     /// All of them, when one changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workers: Option<&'a [Machine]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<Numbers>,
 }
+
+const NOTHING: AllChanges<'static> =
+    AllChanges { projects: Vec::new(), removed: Vec::new(), workers: None, numbers: None };
 
 /// What changed in one project; a new one has it all.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -198,6 +210,7 @@ struct Kept {
 pub struct Known {
     projects: Mutex<BTreeMap<String, Arc<AsyncMutex<Kept>>>>,
     enrolled: AsyncMutex<Read<Vec<String>>>,
+    counted: Counted,
 }
 
 /// The last events of a project that make what is known of it old.
@@ -387,12 +400,14 @@ impl Shown {
 struct Sent {
     projects: BTreeMap<String, Shown>,
     machines: Vec<Machine>,
+    numbers: Option<Numbers>,
 }
 
 impl Sent {
     fn whole(&self) -> Result<String, serde_json::Error> {
         let projects = self.projects.iter().map(|(id, p)| p.whole(id)).collect();
-        serde_json::to_string(&json!({ "type": PAGE, "data": AllPage { projects, workers: &self.machines } }))
+        let page = AllPage { projects, workers: &self.machines, numbers: self.numbers };
+        serde_json::to_string(&json!({ "type": PAGE, "data": page }))
     }
 
     /// The message that makes the page `was` this one; `None` if it is.
@@ -401,8 +416,9 @@ impl Sent {
             projects: self.projects.iter().filter_map(|(id, p)| p.change(id, was.projects.get(id))).collect(),
             removed: was.projects.keys().filter(|id| !self.projects.contains_key(*id)).map(String::as_str).collect(),
             workers: (self.machines != was.machines).then_some(&self.machines),
+            numbers: self.numbers.filter(|_| self.numbers != was.numbers),
         };
-        if changes.projects.is_empty() && changes.removed.is_empty() && changes.workers.is_none() {
+        if changes == NOTHING {
             return Ok(None);
         }
         serde_json::to_string(&json!({ "type": "all_changes", "data": changes })).map(Some)
@@ -430,6 +446,7 @@ pub struct Feed {
     /// Everything read before this is old: the projects changed, or events were lost.
     old: Instant,
     poll: Interval,
+    pulse: Interval,
     events: Option<broadcast::Receiver<(String, RunEvent)>>,
     changes: Option<watch::Receiver<u64>>,
     hub: Option<broadcast::Receiver<HubEvent>>,
@@ -439,8 +456,11 @@ impl Feed {
     /// For a socket that does not show the page yet; `demo` for the sample run's.
     #[must_use]
     pub fn new(demo: bool) -> Self {
-        let mut poll = tokio::time::interval(LIFE);
-        poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let every = |time| {
+            let mut every = tokio::time::interval(time);
+            every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            every
+        };
         let now = Instant::now();
         Self {
             demo,
@@ -453,7 +473,8 @@ impl Feed {
             failed: None,
             since: HashMap::new(),
             old: now,
-            poll,
+            poll: every(LIFE),
+            pulse: every(PULSE),
             events: None,
             changes: None,
             hub: None,
@@ -561,6 +582,9 @@ impl Feed {
         if authorize(principal, Permission::SystemFleetRead, None).is_ok() {
             now.machines = known.machines(st).await?;
         }
+        if authorize(principal, Permission::SystemProvidersRead, None).is_ok() {
+            now.numbers = Some(known.counted.now(st).await?);
+        }
         Ok(now)
     }
 
@@ -598,6 +622,8 @@ impl Feed {
             tokio::select! {
                 () = sleep_if(self.dirty, self.next) => return,
                 _ = self.poll.tick() => self.dirty = true,
+                // Only who is shown the numbers waits for them.
+                _ = self.pulse.tick() => self.dirty |= self.sent.as_ref().is_some_and(|sent| sent.numbers.is_some()),
                 event = recv(&mut self.events) => match event {
                     Ok((project, event)) => self.note(project, &event),
                     Err(RecvError::Lagged(_)) => self.all_is_old(),

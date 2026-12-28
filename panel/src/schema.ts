@@ -1300,12 +1300,13 @@ const ALL_HEAD = {
 } as const satisfies Schema;
 const ALL_AGENTS = { array: { object: { id: str, state: AGENT_STATE, worker: { nullable: str }, task: { nullable: str }, title: str } } } as const satisfies Schema;
 const ALL_WORKERS = { array: { object: { id: str, state: str, running: num, slots: num } } } as const satisfies Schema;
+const ALL_NUMBERS = { object: { written_per_sec: num, per_min: num, total: num, today: num } } as const satisfies Schema;
 const ALL_DESK = {
   object: { cards: { array: DESK_CARD_SCHEMA }, asks: { array: { object: { id: str, says: str, why: str } } } },
 } as const satisfies Schema;
 
 export const ALL_PAGE_SCHEMA = {
-  object: { projects: { array: { object: { id: str, head: ALL_HEAD, desk: ALL_DESK, agents: ALL_AGENTS } } }, workers: ALL_WORKERS },
+  object: { projects: { array: { object: { id: str, head: ALL_HEAD, desk: ALL_DESK, agents: ALL_AGENTS } } }, workers: ALL_WORKERS, numbers: { nullable: ALL_NUMBERS } },
 } as const satisfies Schema;
 
 export const ALL_CHANGES_SCHEMA = {
@@ -1317,6 +1318,7 @@ export const ALL_CHANGES_SCHEMA = {
     },
     removed: { array: str },
     workers: { optional: ALL_WORKERS },
+    numbers: { optional: ALL_NUMBERS },
   },
 } as const satisfies Schema;
 

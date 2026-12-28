@@ -51,6 +51,7 @@
 //! the last reading stays below it.
 
 use crate::config::{Config, Env, Prices, ResolvedKey};
+use crate::run::meter::{Meter, Speed};
 use crate::run::{Spend, SpendState};
 use andaime_core::{Usage, UsageRole};
 use andaime_provider::{BalanceClient, Secret, UsageSink, current_share};
@@ -279,6 +280,8 @@ pub struct Budget {
     writes: Option<mpsc::UnboundedSender<Write>>,
     /// Bumped when an account's state or balance changes, for the panel's live pages.
     changes: watch::Sender<u64>,
+    /// What all requests used in the last minute, whoever made them.
+    meter: Meter,
 }
 
 impl std::fmt::Debug for Budget {
@@ -361,7 +364,8 @@ impl Budget {
         }
         let books = Books { day: day_number(clock.now_ms()), accounts };
         let (changes, _) = watch::channel(0);
-        Self { clock, providers, provider_accounts, books: Mutex::new(books), balances, writes: None, changes }
+        let meter = Meter::new(clock.now_ms());
+        Self { clock, providers, provider_accounts, books: Mutex::new(books), balances, writes: None, changes, meter }
     }
 
     /// The budgets of `config`, with today's usage read back from `store`, and every later
@@ -429,6 +433,7 @@ impl Budget {
     /// store's daily usage for every provider, there under `role` as well; and for the project on
     /// whose share this is called ([`on_share`](andaime_provider::on_share)), if any.
     pub fn record(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
+        self.meter.add(self.clock.now_ms(), usage);
         let (day, change) = {
             let mut books = self.books();
             // The clock is read under the lock, so the day counted never goes back.
@@ -452,6 +457,12 @@ impl Budget {
             self.announce(&name, state, spent, target, cap);
             self.changes.send_modify(|n| *n = n.wrapping_add(1));
         }
+    }
+
+    /// How much all projects together read and write now.
+    #[must_use]
+    pub fn speed(&self) -> Speed {
+        self.meter.speed(self.clock.now_ms())
     }
 
     /// Admits one request of `provider` that may read `prompt_tokens` and write `output_tokens`:

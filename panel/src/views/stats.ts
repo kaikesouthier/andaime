@@ -20,12 +20,12 @@ export interface StatProps {
   readonly track: boolean;
 }
 
-interface StatCard {
+export interface StatCard {
   readonly el: HTMLElement;
   update(p: StatProps): void;
 }
 
-function createCard(label: string, segs: readonly Seg[] | null): StatCard {
+export function createCard(label: string, segs: readonly Seg[] | null): StatCard {
   const num = h('span', null);
   const unit = h('span', { class: 'card-u' });
   const detail = h('span', { class: 'card-d sk' });

@@ -35,8 +35,9 @@ export function fmtElapsed(ms: number): string {
   return d > 0 ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`;
 }
 
-/** Tokens per minute: "950", "12.4 k", "2.1 M". */
+/** Tokens: "950", "12.4 k", "2.1 M", "8.4 B". */
 export function fmtTokens(v: number): string {
+  if (v >= 999_950_000) return `${r1(v / 1e9)} B`;
   if (v >= 999_950) return `${r1(v / 1e6)} M`;
   if (v >= 1000) return `${r1(v / 1e3)} k`;
   return fmtCount(v);

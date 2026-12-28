@@ -182,6 +182,7 @@ function crowd(page: AllPage, teams: readonly number[], work: number | null, mac
   const online = workers.filter((w) => w.state === 'online');
   return {
     workers,
+    numbers: page.numbers,
     projects: page.projects.map((p, k) => {
       const agents = Array.from({ length: teams[k] ?? 0 }, (_, i): AllAgent => {
         const id = `${p.id}_builder-${String(i + 1).padStart(2, '0')}`;

@@ -49,6 +49,7 @@ export class AllSim {
     const running = new Map<string, number>();
     for (const a of now.values()) if (a.state === 'tool' && a.worker !== null) running.set(a.worker, (running.get(a.worker) ?? 0) + 1);
     return {
+      numbers: page.numbers,
       workers: page.workers.map((w) => ({ ...w, running: Math.min(w.slots, running.get(w.id) ?? 0) })),
       projects: page.projects.map((p) => ({
         ...p,

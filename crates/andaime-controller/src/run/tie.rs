@@ -69,6 +69,7 @@ impl Tie {
             pool: routes.collect(),
             fallback,
             rescue,
+            choices: Vec::new(),
             allow_budgeted: role.allow_budgeted,
         })
     }
@@ -107,6 +108,7 @@ mod tests {
             pool: routes.collect(),
             fallback: fallback.map(route),
             rescue: None,
+            choices: Vec::new(),
             allow_budgeted: false,
         }
     }

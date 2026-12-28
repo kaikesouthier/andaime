@@ -724,6 +724,9 @@ impl FinishTool {
         if let Some(refused) = closing::heap(ctx, task_id, &sha, &changed).await? {
             return Ok(refused);
         }
+        if let Some(refused) = super::shape::stopped(ctx, task_id, &sha, lease.mode != LeaseMode::Serial).await? {
+            return Ok(refused);
+        }
         let mut aside = String::new();
         let left_out: Vec<&str> = commit
             .get("left_out")
