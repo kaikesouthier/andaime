@@ -55,6 +55,11 @@ pub(super) const fn keeps(status: u16) -> bool {
     matches!(status, 200 | 301 | 302 | 303 | 307 | 308 | 404 | 410)
 }
 
+/// How long ago `page` was read.
+pub(super) fn age(page: &Page) -> Duration {
+    Duration::from_millis(now_ms().saturating_sub(page.said.at).unsigned_abs())
+}
+
 impl Kept {
     pub(super) fn new(dir: PathBuf, keep: Duration, keep_others: Duration) -> Self {
         Self { dir, keep, keep_others: keep_others.min(keep) }
@@ -73,6 +78,11 @@ impl Kept {
 
     /// The page at `url`, if it was read and is not too old.
     pub(super) async fn get(&self, url: &str) -> Option<Page> {
+        self.get_of_any_kind(url).await.filter(|page| age(page) < self.age(page.said.status))
+    }
+
+    /// The same, and an answer that is no page as long as if it were one.
+    pub(super) async fn get_of_any_kind(&self, url: &str) -> Option<Page> {
         let (file, asked) = (self.file(url), url.to_owned());
         let page = tokio::task::spawn_blocking(move || read(&file)).await.ok()?;
         let page = match page {
@@ -83,8 +93,7 @@ impl Kept {
                 return None;
             }
         };
-        let old = u128::from(now_ms().saturating_sub(page.said.at).unsigned_abs());
-        (page.said.url == asked && old < self.age(page.said.status).as_millis()).then_some(page)
+        (page.said.url == asked && age(&page) < self.keep).then_some(page)
     }
 
     /// Keeps `page`.

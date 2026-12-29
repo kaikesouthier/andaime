@@ -12,12 +12,14 @@ import unittest.mock
 import urllib.request
 from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qsl
 
 seen = []
 PAGES = {
     "/": '<title>Shop</title><nav><a href="/buy"><span>Buy</span> now</a> <a href="//elsewhere.example/x">Partner</a></nav>'
     "<script>var a = '<a href=\"/no\">Hidden</a>';</script><main>Wel<b>come</b> ana&#64;example.com</main>",
+    "/long": "<nav>Menu</nav><main>" + "Status active. " * 20 + "Certificate valid until May</main>",
     "/buy": """<form action="/search"><input name="q" aria-label="Search"><button>Search</button></form>
       <form method="post" action="/order" enctype="{enctype}"><input type="hidden" name="csrf" value="c7">
       <label>Amount * <input name="amount" required></label>
@@ -119,6 +121,15 @@ class RobotTest(unittest.TestCase):
         self.assertEqual(page.words(), "Welcome ana@example.com")
         self.assertEqual(self.me.follow(page, "^buy now$").path, "/buy")
 
+    def test_searches_the_whole_page_and_tells_its_beginning(self):
+        # Seen live: a test searched `page.words()` for a certificate, got the first 160 characters, and ten builders
+        # worked on a product that showed it further down.
+        words = self.me.open("/long").words()
+        self.assertTrue("Certificate valid until May" in words and robot.re.search("until may$", words.lower()))
+        self.assertEqual(f"it says '{words}'", "it says '" + ("Status active. " * 11)[:160] + "...'")
+        self.assertEqual(f"{self.me.open('/long').words(13)}", "Status active...")
+        self.assertIn("a page that says 'Status active. ", robot._talks[-1].told())
+
     def test_fills_a_form_in_as_a_browser_would(self):
         page = self.order()
         self.assertEqual((page.status, page.words()), (422, "Too little"))
@@ -202,6 +213,18 @@ class RobotTest(unittest.TestCase):
                 self.join(field, value)
             said = robot._clean(refused.exception)
             self.assertIn(f"Sending the form 'Join' on /join with 'It': '{shown}': /order answered 422", said)
+
+    def test_says_what_the_page_did_not_mark_as_needed(self):
+        with self.assertRaises(Wrong) as refused:
+            self.me.send(self.me.open("/buy"), {"amount": "5"}, button="Order")
+        self.assertIn(
+            "it says 'Too little'. Left empty, as the page does not mark it as needed: 'I accept the rules', "
+            "'Remarks'. If the product takes the form only with it, the page has to say so (`required`)",
+            str(refused.exception),
+        )
+        with self.assertRaises(Wrong) as refused:
+            self.me.send(self.me.open("/buy"), {"accept": True, "amount": "5", "remarks": "none"}, button="Order")
+        self.assertNotIn("Left empty", str(refused.exception))
 
     def test_types_again_what_a_page_asks_for_again(self):
         again, code, mail = Browser().open("/code"), {"code": "123456"}, '<input type="email" name="i">'
@@ -395,6 +418,20 @@ class RobotTest(unittest.TestCase):
         *_, head, line, _ = self.ends(waits)
         self.assertRegex(head, r"ended with exit code -?\d+, printed 1 lines$")
         self.assertEqual(line, "WENT | begins with /a")
+
+    def test_watches_a_program_however_its_command_is_given(self):
+        words = [sys.executable, "-c", "print(1)"]
+        text = f'"{sys.executable}" -c "print(1)"'
+        ours = [*words, "/run/restart.sh"]
+        for restart, command, watched in [
+            ("", words, 1), ("", text, 1), ("", Path(sys.executable), 1), ("", ours, 1),
+            ("/run/restart.sh", words, 1), ("/run/restart.sh", text, 1), ("/run/restart.sh", Path(sys.executable), 1),
+            ("/run/restart.sh", ours, 0),
+        ]:
+            robot._ran.clear()
+            with unittest.mock.patch.dict(os.environ, RESTART=restart):
+                subprocess.run(command, shell=command is text, input=b"", capture_output=True)
+            self.assertEqual(len(robot._ran), watched, (restart, command))
 
     def test_what_opens_a_door_is_not_printed(self):
         for text, told in [

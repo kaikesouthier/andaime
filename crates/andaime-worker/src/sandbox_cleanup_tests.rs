@@ -3,7 +3,9 @@
 //! the cleanup cannot be confirmed, which these tests use to see that it is attempted and that
 //! its failure holds everything up. (`tests/sandbox_leftovers.rs` runs it against Docker.)
 
+use super::stop::{DockerStop, RAN_BYTES, what_ran};
 use super::*;
+use andaime_tools::RemoteStop;
 
 /// Sandboxes whose `docker` does not exist: every cleanup fails.
 fn without_docker(dir: &Path) -> Arc<Sandboxes> {

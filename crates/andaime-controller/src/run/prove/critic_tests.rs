@@ -1,12 +1,15 @@
-use super::memory::FAILS;
+use super::memory::{FAILS, Judged};
+use super::of::Of;
+use super::page::Page;
 use super::*;
+use crate::git::MAIN;
 use crate::hub::testing::enroll_as;
-use crate::run::RunSettings;
-use crate::run::gate::{ExecCall, GateWorker};
+use crate::run::gate::{ExecCall, GateWorker, a_round};
 use crate::run::plan::testkit::{Kit, call_answer};
 use crate::run::tools::testgit::TestGit;
+use crate::run::{RunSettings, shown};
 use andaime_core::ToolOutput;
-use andaime_store::NewExec;
+use andaime_store::{NewExec, NewTask, now_ms};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -14,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 /// A worker that shows pages, and keeps what it was asked.
 #[derive(Default)]
-struct Shows {
+pub(super) struct Shows {
     looks: Mutex<Vec<Value>>,
     /// No page comes up.
     dark: Mutex<bool>,
@@ -228,10 +231,13 @@ async fn what_others_changed_since_is_judged_again() {
     };
     let parts = [("A1 safe".to_owned(), of(&["src/b.rs", "src/c.rs"])), ("A1 wrong".to_owned(), of(&["src/d.rs"]))];
     let mut memory = Memory { parts: parts.into(), ..Memory::default() };
-    assert!(w.critic.outdated(&memory, &[], &works, &before).await.is_empty());
+    let outdated = async |memory: &Memory, main: &str| {
+        w.critic.outdated(w.critic.all(memory, &works).await.concat(), memory, &[], main).await
+    };
+    assert!(outdated(&memory, &before).await.is_empty());
     w.git.land("src/b.rs", "b = 1\n").await;
     let now = main(&w).await;
-    let again = w.critic.outdated(&memory, &[], &works, &now).await;
+    let again = outdated(&memory, &now).await;
     assert_eq!(
         again.iter().map(|l| (l.of.name(), l.since.clone())).collect::<Vec<_>>(),
         [("A1 safe".to_owned(), vec!["src/b.rs".to_owned()])]
@@ -244,12 +250,53 @@ async fn what_others_changed_since_is_judged_again() {
     let asked = look.of.asked(&w.kit.ctx, &look.before.named, Some("nothing was changed for it."), &look.since).await;
     assert!(asked.contains("begin with them: `src/b.rs`") && asked.contains("- Anybody could cancel"), "{asked}");
     assert!(asked.contains("reports: nothing was changed for it."), "{asked}");
+    assert!(!asked.contains("## The owner's files"), "there are none");
+    let mut ctx = w.kit.ctx.clone();
+    let mut settings = (*ctx.settings).clone();
+    settings.gate.owned = vec!["ci.sh".into()];
+    ctx.settings = Arc::new(settings);
+    let asked = look.of.asked(&ctx, &[], None, &[]).await;
+    assert!(asked.contains("## The owner's files\n\n`ci.sh`: only the owner changes these."), "{asked}");
 
     // It is good again, and with that it is done until the next change.
     w.critic.keep(&memory).await.unwrap();
     w.critic.take(look, Said::Faults(Vec::new())).await.unwrap();
     memory = w.critic.memory().await.unwrap();
-    assert!(w.critic.outdated(&memory, &[], &works, &now).await.is_empty(), "{memory:?}");
+    assert!(outdated(&memory, &now).await.is_empty(), "{memory:?}");
+}
+
+/// The task that mends it was too much for one, so others took its place.
+#[tokio::test]
+async fn what_is_mended_in_pieces_is_not_judged_meanwhile() {
+    let w = World::new(&[]).await;
+    let (store, run) = (&w.kit.ctx.store, w.kit.ctx.run_id);
+    let works = [("A1".to_owned(), "People pay.".to_owned())];
+    let main = w.kit.ctx.repos.rev("demo", MAIN).await.unwrap().unwrap();
+    let whole = w.kit.add_task("Mend all of it").await;
+    let row = store.task(&whole).await.unwrap().unwrap();
+    let piece = |title: &str| NewTask {
+        key: String::new(),
+        cluster: row.cluster.clone(),
+        title: title.into(),
+        kind: row.kind.clone(),
+        priority: row.priority.clone(),
+        deps: Vec::new(),
+        data: row.data.clone(),
+    };
+    let options = andaime_store::BatchOptions { replaces: Some(whole.clone()), marker: None };
+    let pieces =
+        store.add_tasks_with(run, vec![piece("One half"), piece("The other")], options).await.unwrap().unwrap();
+    let judged = Judged { main: "before".into(), rounds: 1, task: whole, ..Judged::default() };
+    let memory = Memory { parts: [("A1 safe".to_owned(), judged)].into(), ..Memory::default() };
+    let is_due = async || {
+        let due = w.critic.due(&memory, &store.open_tasks(run).await.unwrap(), &works, &main).await;
+        due.iter().any(|look| look.of.name() == "A1 safe")
+    };
+    for id in &pieces {
+        assert!(!is_due().await, "{id} is not through");
+        store.set_task_state(id, TaskState::Merged, None).await.unwrap();
+    }
+    assert!(is_due().await);
 }
 
 #[tokio::test]
@@ -257,15 +304,16 @@ async fn it_asks_only_while_builders_have_nothing_to_do() {
     let mut w = World::new(&["/", "/a", "/b"]).await;
     // Two builders: two pages at once, each with a task of its own.
     let open = w.kit.ctx.store.open_tasks(w.kit.ctx.run_id).await.unwrap();
-    assert_eq!(w.critic.room(&open).await, 2);
+    assert_eq!(w.critic.room(&open).await, Some(2));
     let id = w.kit.add_task("Pay").await;
     let row = w.kit.ctx.store.task(&id).await.unwrap().unwrap();
     let piece = |state| TaskRow { cluster: "core".into(), state, ..row.clone() };
-    assert_eq!(w.critic.room(&[piece(TaskState::Running), piece(TaskState::Gate)]).await, 1, "one waits for the gate");
+    let one_waits = [piece(TaskState::Running), piece(TaskState::Gate)];
+    assert_eq!(w.critic.room(&one_waits).await, Some(1), "one waits for the gate");
     let gate = a_round(&w.kit.ctx, w.critic.exec.workers().len()).await;
     let full = |n: usize| vec![piece(TaskState::Gate); n];
-    assert_eq!(w.critic.room(&full(2 * gate - 1)).await, 2);
-    assert_eq!(w.critic.room(&full(2 * gate)).await, 0, "the gate has enough to do");
+    assert_eq!(w.critic.room(&full(2 * gate - 1)).await, Some(2));
+    assert_eq!(w.critic.room(&full(2 * gate)).await, None, "the gate has enough to do");
     // It takes a group for each worker, or as many changes as it checks at once if that is more.
     let round = async |gate_parallelism: u32, gate_batch_size: u32| {
         let settings = RunSettings { gate_parallelism, gate_batch_size, ..(*w.kit.ctx.settings).clone() };
@@ -297,7 +345,7 @@ async fn it_asks_only_while_builders_have_nothing_to_do() {
 }
 
 /// A1 was seen to work.
-fn worked(main: &str) -> andaime_store::NewProofRun {
+pub(super) fn worked(main: &str) -> andaime_store::NewProofRun {
     andaime_store::NewProofRun {
         project: "demo".into(),
         outcome: "A1".into(),
@@ -328,7 +376,8 @@ async fn looks_that_only_read_share_a_checkout() {
     let main = w.kit.ctx.repos.rev("demo", MAIN).await.unwrap().unwrap();
     store.add_proof_run(worked(&main)).await.unwrap();
     let over = Judged { over: true, ..Judged::default() };
-    let parts = ["/", "A1 tests", "A1 quick", "The project clear"].map(|name| (name.to_owned(), over.clone())).into();
+    let others = ["/", "A1 tests", "A1 quick", "The project facts", "The project words", "The project clear"];
+    let parts = others.map(|name| (name.to_owned(), over.clone())).into();
     w.critic.keep(&Memory { parts, ..Memory::default() }).await.unwrap();
     for _ in 0..3 {
         w.kit.script.push(call_answer(&[("v", "verdict", json!({"decision": "approve"}))]));

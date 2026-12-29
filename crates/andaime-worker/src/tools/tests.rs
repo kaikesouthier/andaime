@@ -118,6 +118,35 @@ fn a_link_is_never_followed() {
     assert!(Tools::read(&guard, &agent.join("task")).is_err());
 }
 
+/// What an agent writes into the files of its sealed checkout asks for nothing.
+#[test]
+fn a_sealed_checkout_stays_at_what_it_declared_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let (one, two) = (root.join("one"), root.join("two"));
+    let tools = Tools::new(Docker::new(root.join("no-docker")), "w", 4, &root);
+    let packages = |checkout: &Path, sealed: bool| -> Vec<String> {
+        let declaration = tools.declared_in(&guard(&root), checkout, sealed).unwrap();
+        declaration.declared.packages.iter().map(|p| p.name.clone()).collect()
+    };
+    for checkout in [&one, &two] {
+        std::fs::create_dir(checkout).unwrap();
+        std::fs::write(checkout.join("Aptfile"), "jq\n").unwrap();
+        assert_eq!(packages(checkout, true), ["jq"]);
+        std::fs::write(checkout.join("Aptfile"), "nmap\n").unwrap();
+        std::fs::write(checkout.join("mise.toml"), "no table").unwrap();
+        assert_eq!(packages(checkout, true), ["jq"]);
+        std::fs::remove_file(checkout.join("mise.toml")).unwrap();
+        assert_eq!(packages(checkout, false), ["nmap"], "an open one is read at every call");
+    }
+    std::fs::remove_dir_all(&one).unwrap();
+    let three = root.join("three");
+    std::fs::create_dir(&three).unwrap();
+    assert!(packages(&three, true).is_empty());
+    let kept: Vec<PathBuf> = lock(&tools.sealed).keys().cloned().collect();
+    assert!(kept.len() == 2 && !kept.contains(&one), "one that is thrown away is forgotten: {kept:?}");
+}
+
 #[tokio::test]
 async fn a_failure_answers_for_a_while() {
     let dir = tempfile::tempdir().unwrap();

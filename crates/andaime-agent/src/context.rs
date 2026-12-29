@@ -28,6 +28,8 @@ pub enum Role {
     Overseer,
     /// The owner's desk: turns what needs the owner into short cards.
     Desk,
+    /// Uses a finished product to find one kind of fault in it.
+    Specialist,
 }
 
 impl Role {
@@ -41,6 +43,7 @@ impl Role {
             Self::Auditor => include_str!("prompts/auditor.md"),
             Self::Overseer => include_str!("prompts/overseer.md"),
             Self::Desk => include_str!("prompts/desk.md"),
+            Self::Specialist => include_str!("prompts/specialist.md"),
         }
     }
 
@@ -54,6 +57,7 @@ impl Role {
             Self::Auditor => "master-audit",
             Self::Overseer => "overseer",
             Self::Desk => "desk",
+            Self::Specialist => "specialist",
         }
     }
 
@@ -67,19 +71,20 @@ impl Role {
             Self::Auditor => "Audit master",
             Self::Overseer => "Overseer",
             Self::Desk => "Desk",
+            Self::Specialist => "Specialist",
         }
     }
 
     /// Whom its sessions' turns are booked to. An auditor serves the audit master, as the merge
-    /// gate's audit does; a builder is a worker. Compaction summaries book apart, as
-    /// [`UsageRole::Summary`].
+    /// gate's audit does, and so does a specialist, who judges what is merged; a builder is a
+    /// worker. Compaction summaries book apart, as [`UsageRole::Summary`].
     #[must_use]
     pub fn usage_role(self) -> UsageRole {
         match self {
             Self::Builder => UsageRole::Worker,
             Self::Researcher => UsageRole::Research,
             Self::Planner => UsageRole::Plan,
-            Self::Auditor => UsageRole::Audit,
+            Self::Auditor | Self::Specialist => UsageRole::Audit,
             Self::Overseer => UsageRole::Overseer,
             Self::Desk => UsageRole::Desk,
         }
@@ -157,6 +162,9 @@ impl LayerSizes {
 mod tests {
     use super::*;
 
+    const ROLES: [Role; 7] =
+        [Role::Builder, Role::Researcher, Role::Planner, Role::Auditor, Role::Overseer, Role::Desk, Role::Specialist];
+
     #[test]
     fn the_system_prompt_is_stable_and_layered() {
         let pb = Playbook { name: "build".into(), text: "Use the standard library.".into() };
@@ -171,12 +179,11 @@ mod tests {
 
     #[test]
     fn every_role_has_its_own_card() {
-        let roles = [Role::Builder, Role::Researcher, Role::Planner, Role::Auditor, Role::Overseer, Role::Desk];
-        for r in roles {
+        for r in ROLES {
             assert!(r.card().starts_with("# Role:"), "{r:?}");
         }
-        let cards: std::collections::HashSet<_> = roles.iter().map(|r| r.card()).collect();
-        assert_eq!(cards.len(), roles.len());
+        let cards: std::collections::HashSet<_> = ROLES.iter().map(|r| r.card()).collect();
+        assert_eq!(cards.len(), ROLES.len());
     }
 
     /// These texts are in every request of every agent, and a provider may show its model only the end
@@ -184,7 +191,9 @@ mod tests {
     #[test]
     fn the_fixed_layers_stay_small() {
         let size = |role: Role| CHARTER.chars().count() + role.card().chars().count();
-        for (role, most) in [(Role::Builder, 4_500), (Role::Researcher, 3_500), (Role::Auditor, 4_000)] {
+        let most =
+            [(Role::Builder, 4_500), (Role::Researcher, 3_500), (Role::Auditor, 4_000), (Role::Specialist, 4_000)];
+        for (role, most) in most {
             assert!(size(role) < most, "{role:?}: {} characters, at most {most}", size(role));
         }
     }
@@ -192,8 +201,7 @@ mod tests {
     #[test]
     fn nothing_volatile_is_in_the_fixed_layers() {
         // A time or a date would change between requests and defeat the prompt cache.
-        let roles = [Role::Builder, Role::Researcher, Role::Planner, Role::Auditor, Role::Overseer, Role::Desk];
-        for text in std::iter::once(CHARTER).chain(roles.iter().map(|r| r.card())) {
+        for text in std::iter::once(CHARTER).chain(ROLES.iter().map(|r| r.card())) {
             let b = text.as_bytes();
             let clock = b.windows(3).any(|w| w[0].is_ascii_digit() && w[1] == b':' && w[2].is_ascii_digit());
             assert!(!clock, "a time in a fixed layer");

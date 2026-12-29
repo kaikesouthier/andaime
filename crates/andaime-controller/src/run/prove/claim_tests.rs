@@ -94,6 +94,33 @@ async fn work_that_a_wrong_test_refuses_lands_without_it() {
     assert_eq!(l.kit.script.requests(), 1);
 }
 
+/// Seen live: all that a builder had made was there only to please the test. It took that back as it was told, and two
+/// reviewers sent the empty change back.
+#[tokio::test]
+async fn work_that_was_only_for_a_wrong_test_ends_without_a_review() {
+    let mut l = Loop::new(&["A"]).await;
+    l.git.land("src/door.rs", "shut()\n").await;
+    let (task, caller) = l.one_try().await;
+    l.doubts("it looks for `plans`, and no name says so");
+    assert!(l.says(&caller, 1).await.content.contains("You are right"));
+
+    let branch = format!("task/{task}");
+    let own = l.git.rev(&branch).unwrap();
+    *l.bench.head.lock().unwrap() = l.git.commit_all_on(&own, &branch, &[("src/door.rs", "shut()\n")]);
+    let main = l.git.land("src/wall.rs", "white()\n").await;
+    let [_, _, merged] = l.git.merge(&branch, "main", &branch).unwrap();
+    *l.bench.merged.lock().unwrap() = Some(merged);
+    let done = l.finish(&caller, "f2", json!({"outcome": "done"})).await;
+    assert!(done.end && !done.is_error, "{}", done.content);
+    let row = l.kit.ctx.store.task(&task).await.unwrap().unwrap();
+    assert_eq!((row.state, &row.data.result.unwrap()["commit"]), (TaskState::Merged, &json!(main)));
+    assert!(l.git.rev(&branch).is_none(), "its branch holds nothing");
+    assert_eq!(l.kit.script.requests(), 1, "nobody reviewed it");
+
+    l.look().await;
+    assert!(l.writers().await.remove(0).1.title.starts_with("Mend the test of A: "));
+}
+
 /// Seen live: tests and recipes change every quarter of an hour, and whoever had tried its work before that was
 /// not answered at all. A new recipe alone changes nothing of what a step showed.
 #[tokio::test]

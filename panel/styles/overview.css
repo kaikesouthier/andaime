@@ -1,0 +1,52 @@
+/* The Overview: a line on what goes on now, the mesh as the stage, three cards, and the rest folded.
+   The reviews scroll within the chart's height. */
+.ov-now{display:flex;align-items:baseline;gap:8px;margin:0;font-size:15px;line-height:1.4;color:var(--muted)}
+.ov-now strong{flex:none;color:var(--text)}
+.ov-now .dot8{align-self:center;background:#00a86b}
+.is-go>.dot8{animation:br 1.3s ease-in-out infinite}
+.is-wait>.dot8{background:#f97316}
+.is-rest>.dot8{background:#a9b8b0}
+.ov-seats{margin:2px 0 0}
+.ov-seats.is-fault{color:var(--warn);font-weight:600}
+.ov-pill{font:inherit;font-size:13px;font-weight:600;min-height:40px;padding:6px 14px;border:1px solid var(--banner-line);border-radius:999px;background:var(--banner);color:var(--warn);cursor:pointer}
+.ov-pill:hover{border-color:currentColor}
+.ov-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+@supports selector(:has(a)){.ov-row:has(>[hidden]){grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}}
+.pg-now{display:flex;flex-direction:column;gap:8px}
+.pg-says{margin:0;font-size:14px;font-weight:600;line-height:1.4;text-wrap:pretty}
+.pg-at,.pg-looks{margin:0}
+.pg-at a{font-weight:600}
+.pg-all{gap:3px}
+.sg-you{background:var(--info-bg);border:1px solid var(--info-line)}
+.shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;list-style:none;margin:0;padding:0}
+.shot{display:flex;flex-direction:column;gap:2px;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:zoom-in}
+.shot-i{display:block;width:100%;aspect-ratio:8/5;margin-bottom:4px;overflow:hidden;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:var(--soft);transition:border-color .15s ease}
+.shot:hover .shot-i{border-color:var(--accent)}
+.shot-i img{display:block;height:auto}
+.shot-r{display:flex;gap:6px;align-items:stretch}
+.shot-r .shot-i{flex:1;min-width:0}
+.shot-r .shot-p{flex:none;width:23%;aspect-ratio:auto}
+.with-phone{grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))}
+.shot-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.shot .note{font-weight:400}
+.ov-more>summary{display:flex;align-items:center;gap:8px;width:fit-content;min-height:44px;padding:0 12px 0 4px;border-radius:8px;cursor:pointer;list-style:none}
+.ov-more>summary::-webkit-details-marker{display:none}
+.ov-more>summary:hover{background:var(--chip)}
+.ov-more h2{margin:0;font-size:15px}
+.ov-more>summary>.oc-chev{transform:rotate(-90deg)}
+.ov-more[open]>summary>.oc-chev{transform:none}
+.ov-in{display:flex;flex-direction:column;gap:20px;padding-top:12px}
+.ov-run{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.ov-two{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:20px}
+.ov-rv{contain:size;min-height:280px}
+.ov-rv .rv{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding-right:4px}
+@container page (width < 1000px){
+  .ov-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ov-shots{grid-column:1/-1}
+}
+@container page (width < 760px){
+  .ov-two{grid-template-columns:minmax(0,1fr)}
+  .ov-rv{contain:none;min-height:0}
+  .ov-rv .rv{flex:none;overflow:visible;padding-right:0}
+}
+@container page (width < 640px){.ov-row{grid-template-columns:minmax(0,1fr);gap:16px}}

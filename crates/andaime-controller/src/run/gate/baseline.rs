@@ -8,12 +8,17 @@
 
 #![allow(clippy::result_large_err, clippy::too_many_arguments)]
 
+mod known;
+
+pub(super) use known::note_pass;
+
 use super::attempt::{self, AttemptOutcome, Ran};
 use super::{ExecCall, GateExec, again};
-use super::{chance, env, failure};
+use super::{chance, failure};
 use crate::run::repo::{self, REPO_TIMEOUT};
 use andaime_core::ToolOutput;
-use andaime_store::{EnvIdentity, GATE_CACHE_TTL_MS, GateCheck, now_ms};
+use andaime_store::EnvIdentity;
+use known::Book;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
@@ -119,78 +124,6 @@ pub(in crate::run) struct BaselineCheck<'a> {
     pub dir: &'a str,
 }
 
-/// The cache key of a baseline verdict: exact base tree, base commit, slot, command, timeout
-/// and environment identity. It uses a `baseline:` slot prefix so it can never collide with a
-/// gate check pass.
-#[must_use]
-pub(super) fn baseline_key(
-    run_id: i64,
-    project: &str,
-    slot: &str,
-    base_tree: &str,
-    base_commit: &str,
-    command: &str,
-    timeout_secs: u32,
-    env: &EnvIdentity,
-) -> andaime_store::CheckKey {
-    env::check_key(run_id, project, format!("baseline:{slot}"), base_tree, base_commit, command, timeout_secs, env)
-}
-
-/// Whether the run already saw this command pass on this exact base commit, as main's recorded
-/// done-test: the gate landed the base with that verdict, or settling ran it. The environments
-/// must be the same; without the check cache none is recorded, as when settling reads it.
-async fn passed_on_main(ctx: &crate::run::RunCtx, req: &BaselineCheck<'_>) -> bool {
-    if ctx.settings.done_test.as_deref().is_none_or(|cmd| cmd.trim() != req.command.trim()) {
-        return false;
-    }
-    let env = if req.cache_on && req.env.complete() { req.env.digest() } else { String::new() };
-    if env.is_empty() && req.doubt != Doubt::Nothing {
-        return false;
-    }
-    match ctx.store.main_test(ctx.run_id).await {
-        Ok(test) => test.is_some_and(|t| t.passed && t.commit == req.base_commit && t.env == env),
-        Err(e) => {
-            tracing::warn!(check = %req.name, error = %e, "could not read main's recorded done-test");
-            false
-        }
-    }
-}
-
-/// Notes in the record of a check that it passed at its first try, for [`passed_in_the_gate`]. One
-/// that passed otherwise (a second run, tests in repair left out) proves less than that.
-pub(super) fn note_pass(
-    checks: &mut [GateCheck],
-    index: usize,
-    command: &str,
-    env: &EnvIdentity,
-    info: Option<&super::GateWorker>,
-) {
-    let tag = info.and_then(|w| env::pass_tag(command, env, &w.image));
-    if let (Some(check), Some(tag)) = (checks.get_mut(index), tag) {
-        check.ran = tag;
-    }
-}
-
-/// Whether the gate saw this very command pass on exactly these files within a day, on a machine of
-/// the same kind.
-async fn passed_in_the_gate(ctx: &crate::run::RunCtx, req: &BaselineCheck<'_>) -> bool {
-    let Some(tag) = env::pass_tag(req.command, req.env, &req.info.image) else { return false };
-    let since = now_ms().saturating_sub(GATE_CACHE_TTL_MS);
-    ctx.store.passed_in_the_gate(ctx.run_id, req.base_tree, &tag, since).await.unwrap_or_else(|e| {
-        tracing::warn!(check = %req.name, error = %e, "could not read what the gate saw pass");
-        false
-    })
-}
-
-/// Whether main's tree passed this check before, on whatever worker.
-async fn passed_before(ctx: &crate::run::RunCtx, req: &BaselineCheck<'_>) -> bool {
-    let cached = ctx.store.passed_somewhere(ctx.run_id, req.base_tree, req.command).await.unwrap_or_else(|e| {
-        tracing::warn!(check = %req.name, error = %e, "could not read whether main passed a check before");
-        false
-    });
-    cached || passed_in_the_gate(ctx, req).await
-}
-
 /// Runs `check` on the base main tree, using the cached verdict when the exact key is live.
 /// Exec errors that end the whole attempt (stop, pause, worker gone) are returned as the mapped
 /// [`AttemptOutcome`]; checkout/verify/broken-run problems are `Unavailable` so the caller can
@@ -205,67 +138,19 @@ pub(in crate::run) async fn check_on_base(
     req: &BaselineCheck<'_>,
     failed: Option<(&ToolOutput, &str)>,
 ) -> Result<(BaselineVerdict, bool), AttemptOutcome> {
-    // What looks like the machine's fault is asked of this machine.
-    let known = match req.doubt {
-        Doubt::Nothing => passed_on_main(ctx, req).await || passed_in_the_gate(ctx, req).await,
-        Doubt::Environment => passed_on_main(ctx, req).await,
-        Doubt::Time => false,
-    };
-    if known {
+    if known::green(ctx, req).await {
         tracing::info!(check = %req.name, base = %repo::short_commit(req.base_commit), cached = true, "gate baseline check: main is known green");
         return Ok((BaselineVerdict::Passed, true));
     }
-    let project = ctx.settings.project.clone();
-    let key_of = |command: &str| {
-        (req.cache_on && req.env.complete()).then(|| {
-            baseline_key(
-                ctx.run_id,
-                &project,
-                req.slot,
-                req.base_tree,
-                req.base_commit,
-                command,
-                req.timeout_secs,
-                req.env,
-            )
-        })
-    };
-    let only = match failed {
-        Some((out, commit)) => match again::files(ctx, req.command, out, commit).await {
-            Some(files) => again::on(ctx, req.command, &files, req.base_commit).await,
-            None => None,
-        },
-        None => None,
-    };
-    if only.as_ref().is_some_and(Vec::is_empty) {
+    let Some(only) = asked_for(ctx, req, failed).await else {
         tracing::info!(check = %req.name, base = %repo::short_commit(req.base_commit), "main has none of the test files that failed");
         return Ok((BaselineVerdict::Passed, false));
+    };
+    let book = Book::of(ctx, req, &only);
+    if let Some(verdict) = book.read().await {
+        return Ok((verdict, true));
     }
-    let only = only.unwrap_or_default();
-    // What main did with all of the check answers for each part of it.
-    let command = again::told(req.command, &only);
-    let cache_key = key_of(&command);
-    let keys = [key_of(req.command), cache_key.clone().filter(|_| !only.is_empty())];
-    for key in keys.iter().flatten() {
-        match ctx.store.gate_baseline_get(&key.key()).await {
-            Ok(Some((true, _))) if req.doubt != Doubt::Time => {
-                tracing::info!(check = %req.name, base = %repo::short_commit(req.base_commit), cached = true, "gate baseline check");
-                return Ok((BaselineVerdict::Passed, true));
-            }
-            Ok(Some((true, _))) => {}
-            // It passed elsewhere since: ask this worker again.
-            Ok(Some((false, _))) if passed_before(ctx, req).await => {}
-            Ok(Some((false, detail))) => {
-                tracing::info!(check = %req.name, base = %repo::short_commit(req.base_commit), cached = true, "gate baseline check");
-                return Ok((BaselineVerdict::Failed(detail), true));
-            }
-            Ok(None) => {}
-            Err(e) => {
-                tracing::warn!(check = %req.name, error = %e, "could not read the baseline cache");
-            }
-        }
-    }
-    if !(req.info.checkout_commit && req.info.verify_checkout) {
+    if !req.info.makes_checkouts() {
         return Ok((
             BaselineVerdict::Unavailable(
                 "the gate worker cannot materialize a separate verified checkout of main".to_owned(),
@@ -281,56 +166,44 @@ pub(in crate::run) async fn check_on_base(
     let outcome = run_on_tree(ctx, exec, req, &only).await;
     // Every checkout the baseline materialized is queued for the worker's guarded cleanup.
     let _ = super::settle::enqueue_dir_clean(ctx, req.worker, req.dir).await;
-    let verdict = match outcome? {
-        OnTree::Unavailable(why) => BaselineVerdict::Unavailable(why),
-        OnTree::Ran(out) => match attempt::judge(&out) {
-            Ran::Passed => BaselineVerdict::Passed,
-            Ran::Broken(why) => BaselineVerdict::Unavailable(format!("the baseline check could not run: {why}")),
-            Ran::Failed(log) => {
-                let detail = failure::clip(&log, REPORT_MAX).to_owned();
-                if passed_before(ctx, req).await {
-                    tracing::warn!(check = %req.name, base = %repo::short_commit(req.base_commit), worker = req.worker, "main fails a check here that it passed before: the worker's fault");
-                    BaselineVerdict::FailedHere(detail)
-                } else {
-                    if req.is_main {
-                        chance::main_failed(ctx, req.name, &out).await;
-                    }
-                    BaselineVerdict::Failed(detail)
-                }
-            }
-        },
-    };
-    if let Some(key) = &cache_key {
-        let (passed, detail) = match &verdict {
-            BaselineVerdict::Passed => (true, String::new()),
-            // Perhaps only here, and only now: the next one who asks may be on another worker.
-            BaselineVerdict::Failed(_) if req.doubt == Doubt::Time => return Ok((verdict, false)),
-            BaselineVerdict::Failed(detail) => (false, detail.clone()),
-            BaselineVerdict::FailedHere(_) | BaselineVerdict::Unavailable(_) => return Ok((verdict, false)),
-        };
-        let created = now_ms();
-        if let Err(e) = ctx
-            .store
-            .gate_baseline_put(
-                &key.key(),
-                &project,
-                ctx.run_id,
-                &key.slot,
-                req.base_tree,
-                &command,
-                req.timeout_secs,
-                req.env,
-                passed,
-                &detail,
-                created,
-                created.saturating_add(GATE_CACHE_TTL_MS),
-            )
-            .await
-        {
-            tracing::warn!(check = %req.name, error = %e, "could not store a baseline cache entry");
-        }
-    }
+    let verdict = verdict_of(ctx, req, outcome?).await;
+    book.write(&verdict).await;
     Ok((verdict, false))
+}
+
+/// The test files that main answers for: those of `failed` that it has, or none for all of the check. `None` where
+/// it has none of them.
+async fn asked_for(
+    ctx: &crate::run::RunCtx,
+    req: &BaselineCheck<'_>,
+    failed: Option<(&ToolOutput, &str)>,
+) -> Option<Vec<String>> {
+    let Some((out, commit)) = failed else { return Some(Vec::new()) };
+    let Some(files) = again::files(ctx, req.command, out, commit).await else { return Some(Vec::new()) };
+    let Some(files) = again::on(ctx, req.command, &files, req.base_commit).await else { return Some(Vec::new()) };
+    (!files.is_empty()).then_some(files)
+}
+
+/// What the run on main says of it.
+async fn verdict_of(ctx: &crate::run::RunCtx, req: &BaselineCheck<'_>, ran: OnTree) -> BaselineVerdict {
+    let out = match ran {
+        OnTree::Unavailable(why) => return BaselineVerdict::Unavailable(why),
+        OnTree::Ran(out) => out,
+    };
+    let log = match attempt::judge(&out) {
+        Ran::Passed => return BaselineVerdict::Passed,
+        Ran::Broken(why) => return BaselineVerdict::Unavailable(format!("the baseline check could not run: {why}")),
+        Ran::Failed(log) => log,
+    };
+    let detail = failure::clip(&log, REPORT_MAX).to_owned();
+    if known::passed_before(ctx, req).await {
+        tracing::warn!(check = %req.name, base = %repo::short_commit(req.base_commit), worker = req.worker, "main fails a check here that it passed before: the worker's fault");
+        return BaselineVerdict::FailedHere(detail);
+    }
+    if req.is_main {
+        chance::main_failed(ctx, req.name, &out).await;
+    }
+    BaselineVerdict::Failed(detail)
 }
 
 /// Whether main passes a few of the test files that failed in `out`, which is how the check ended on `commit`

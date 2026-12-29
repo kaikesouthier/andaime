@@ -36,6 +36,13 @@ fn leftovers_are_known_by_their_place_or_their_ending() {
         ("t4637.diff", "t4637.diff"),
         ("src/web.py.orig", "src/web.py.orig"),
         ("src/.tmp-web", "src/.tmp-web"),
+        ("tmp/t5510.txt", "tmp/"),
+        ("data/panel.db", "data/panel.db"),
+        ("run/mariadb.pid", "run/mariadb.pid"),
+        (".legal375.png", ".legal375.png"),
+        ("bench_t7632.py", "bench_t7632.py"),
+        ("src/t7575_measure.py", "src/t7575_measure.py"),
+        ("tests/_diag_console_tmp.py", "tests/_diag_console_tmp.py"),
     ];
     for (file, at) in left {
         assert_eq!(left_at(file).as_deref(), Some(at), "{file}");
@@ -49,6 +56,15 @@ fn leftovers_are_known_by_their_place_or_their_ending() {
         "src/log/mod.rs",
         "patches/next.patch",
         "docs/catalog",
+        "docs/decisions/T-1051.md",
+        "tests/test_mail_t7336.py",
+        "internal/runner/t7372_harm_test.go",
+        "tests/fixtures/old.sqlite",
+        "testdata/change.diff",
+        "src/attempt.rs",
+        "public/t1000-server.png",
+        "src/tmp_dir.rs",
+        ".prettierrc.json",
     ] {
         assert_eq!(left_at(file), None, "{file}");
     }
@@ -95,6 +111,9 @@ async fn who_makes_a_long_file_longer_or_leaves_things_behind_is_stopped_once() 
         (".bench/before.py", lines(3)),
         (".bench/after.py", lines(3)),
         ("a.diff", lines(1)),
+        ("data/fence.py", String::new()),
+        ("src/page/__init__.py", String::new()),
+        ("data/.gitkeep", String::new()),
     ];
     let files: Vec<(&str, &str)> = files.iter().map(|(file, text)| (*file, text.as_str())).collect();
     let grown = git.commit_all_on(&main, "b", &files);
@@ -108,9 +127,11 @@ async fn who_makes_a_long_file_longer_or_leaves_things_behind_is_stopped_once() 
         "`src/other.py` is new and has 800 lines.",
         "`.bench/` (2 files) looks like something left",
         "`a.diff` looks like",
+        "`data/fence.py` is new and empty.",
     ] {
         assert!(said.contains(part), "{part} in {said}");
     }
+    assert!(!said.contains("__init__") && !said.contains("gitkeep"), "{said}");
     assert_eq!(at(&grown, true).await, None, "it was asked, and said that it is meant to be so");
 
     // Something new is asked for by itself, and after that the task is left in peace.
@@ -119,6 +140,26 @@ async fn who_makes_a_long_file_longer_or_leaves_things_behind_is_stopped_once() 
     assert!(said.contains("`b.orig`") && !said.contains("a.diff"), "{said}");
     let more = git.commit_all_on(&again, "d", &[("c.orig", "x\n")]);
     assert_eq!(at(&more, true).await, None);
+}
+
+/// A script with the path of its writer's checkout went to its reviewer three times.
+#[tokio::test]
+async fn who_names_the_own_checkout_in_what_runs_is_told_so() {
+    let kit = Kit::new().await;
+    let git = TestGit::new(&kit).await;
+    let main = git.land("old.sh", "cd /work/T-001\n").await;
+    let files = [
+        ("tests/probe.mjs", "import { open } from '/work/T-001/tools/open.mjs';\n"),
+        ("tests/other.mjs", "import { open } from '/work/T-0011/tools/open.mjs';\n"),
+        ("docs/how.md", "It ran in /work/T-001.\n"),
+    ];
+    let sha = git.commit_all_on(&main, "a", &files);
+    let said = stopped(&kit.ctx, "T-001", &sha, true).await.unwrap().unwrap().content;
+    assert!(said.contains("`tests/probe.mjs` names `/work/T-001`."), "{said}");
+    for other in ["other.mjs", "how.md", "old.sh"] {
+        assert!(!said.contains(other), "{other} in {said}");
+    }
+    assert!(stopped(&kit.ctx, "T-001", &sha, true).await.unwrap().is_none(), "it is told once");
 }
 
 #[tokio::test]

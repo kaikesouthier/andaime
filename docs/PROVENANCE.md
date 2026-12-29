@@ -59,7 +59,7 @@ Anything not listed was written for Andaime.
   search backends (DuckDuckGo's HTML page, Wikipedia, GitHub, Stack Exchange, Hacker News, Marginalia)
   follows Codado's research tooling; the code is new. The parts of `andaime-web` that find and press things
   in a page (`browse.rs` and the modules it uses for that), and the browser's launch in
-  `andaime-tools/src/web/browse.rs`, are adapted from `crates/codado-tools/src/browser/` of Codado 0.6.2
+  `andaime-tools/src/web/browse/launch.rs`, are adapted from `crates/codado-tools/src/browser/` of Codado 0.6.2
   (MIT, same author).
 - The panel (`panel/`), built from the Andaime design mockup.
 - `deploy/`, `scripts/`, the workspace configuration and the docs.

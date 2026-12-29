@@ -17,7 +17,10 @@
 //!   link cannot be made the pack is copied; and if nothing helps, the git directory fetches all of
 //!   it from the controller.
 
-use super::{Checkout, FETCH, Git, MAX_OUTPUT, Out, arg, collect_dirs_sync, remove_entry, valid_project};
+use super::git::{Checkout, FETCH, Git, Out, arg};
+use super::remove::{collect_dirs_sync, remove_entry};
+use super::shape::valid_project;
+use super::stream::MAX_OUTPUT;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -44,6 +44,13 @@ pub(super) async fn outcomes(State(st): State<PanelState>, auth: Auth<RunRead>) 
     Ok(Json(json!({"recipe": recipe, "proofs": proofs, "outcomes": shown})))
 }
 
+/// What the types of agents that look at the finished product found, tried and saw mended.
+pub(super) async fn specialists(State(st): State<PanelState>, auth: Auth<RunRead>) -> Result<Json<Value>, ApiError> {
+    let project = auth.project.clone().ok_or(ApiError::Internal)?;
+    let ctx = run_ctx(&st, &project)?;
+    Ok(Json(json!({"types": prove::critic::accounts(&ctx).await?})))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct OutcomeBody {
@@ -140,7 +147,7 @@ pub(super) struct AnswerBody {
     text: String,
 }
 
-/// The owner says what an outcome waited for. It is worked on from now, and whoever plans, builds
+/// The owner says what an outcome waited for or is stuck at. It is worked on from now, and whoever plans, builds
 /// and audits a piece of it reads the answer.
 pub(super) async fn answer_outcome(
     State(st): State<PanelState>,
@@ -163,6 +170,7 @@ pub(super) async fn answer_outcome(
     if !ctx.store.answer_outcome(&project, &id, text).await? {
         return Err(ApiError::Conflict("it does not wait for an answer any more".into()));
     }
+    prove::owner_decided(&ctx, &id).await?;
     let actor = AuditActor::from_principal(&auth.principal);
     changed(&st, &ctx, &actor, "outcome.answer", &id, &format!("chars={chars}")).await;
     Ok(Json(json!({"ok": true, "id": id})))

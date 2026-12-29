@@ -2,6 +2,7 @@
 
 use super::super::loop_tests::Loop;
 use super::super::{Tally, all_work, shown as list_shown};
+use super::names::{documents, is_called, named};
 use super::*;
 use crate::hub::testing::enroll_as;
 use andaime_core::{Picture, ToolOutput};

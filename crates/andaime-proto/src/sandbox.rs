@@ -79,6 +79,9 @@ pub enum Network {
     Default,
     /// No network at all, only loopback.
     Disabled,
+    /// [`Network::Disabled`] for good, for somebody who tries to get out: the worker fetches nothing for
+    /// such a sandbox either, whatever its checkout declares. It keeps what was there before.
+    Sealed,
     /// No network of its own: only the worker's egress proxy, for what [`Sandbox::egress`]
     /// allows.
     Proxy,
@@ -92,6 +95,7 @@ impl Network {
         match self {
             Self::Default => "default",
             Self::Disabled => "none",
+            Self::Sealed => "sealed",
             Self::Proxy => "proxy",
             Self::Unknown(s) => s,
         }
@@ -103,6 +107,7 @@ impl From<String> for Network {
         match s.as_str() {
             "default" => Self::Default,
             "none" => Self::Disabled,
+            "sealed" => Self::Sealed,
             "proxy" => Self::Proxy,
             _ => Self::Unknown(s),
         }
@@ -112,7 +117,7 @@ impl From<String> for Network {
 impl From<Network> for String {
     fn from(n: Network) -> Self {
         match n {
-            Network::Default | Network::Disabled | Network::Proxy => n.as_str().to_owned(),
+            Network::Default | Network::Disabled | Network::Sealed | Network::Proxy => n.as_str().to_owned(),
             Network::Unknown(s) => s,
         }
     }
@@ -168,14 +173,16 @@ impl Sandbox {
         match (&self.network, &self.egress) {
             (Network::Unknown(other), _) => Err(invalid(
                 "network",
-                format!("`{other}` is not a network this worker knows (it knows `default`, `none` and `proxy`)"),
+                format!(
+                    "`{other}` is not a network this worker knows (it knows `default`, `none`, `sealed` and `proxy`)"
+                ),
             )),
             (Network::Proxy, Some(profile)) => profile.validate(),
             (Network::Proxy, None) => Err(invalid("egress", "the `proxy` network needs an egress profile")),
-            (Network::Default | Network::Disabled, Some(_)) => {
+            (Network::Default | Network::Disabled | Network::Sealed, Some(_)) => {
                 Err(invalid("egress", "an egress profile goes only with the `proxy` network"))
             }
-            (Network::Default | Network::Disabled, None) => Ok(()),
+            (Network::Default | Network::Disabled | Network::Sealed, None) => Ok(()),
         }
     }
 }
@@ -246,6 +253,9 @@ pub struct SandboxCaps {
     /// every sandbox the tools its repository declares. Older workers send none: false.
     #[serde(default)]
     pub gate: bool,
+    /// The worker knows the `sealed` network. An older worker sends none, false, and refuses the exec.
+    #[serde(default)]
+    pub sealed: bool,
 }
 
 #[cfg(test)]
@@ -289,6 +299,7 @@ mod tests {
         assert_eq!(sandbox().validate(), Ok(()));
         let s = Sandbox { cpus: 0.5, network: Network::Disabled, dir: "a/b.c/d_e-f".into(), ..sandbox() };
         assert_eq!(s.validate(), Ok(()));
+        assert_eq!(Sandbox { network: Network::Sealed, ..s }.validate(), Ok(()));
         let s = Sandbox { image: "registry.local:5000/team/img@sha256:abc".into(), ..sandbox() };
         assert_eq!(s.validate(), Ok(()));
         assert_eq!(proxied().validate(), Ok(()));
@@ -330,6 +341,7 @@ mod tests {
             (Sandbox { egress: None, ..proxied() }, "egress"),
             (Sandbox { network: Network::Default, ..proxied() }, "egress"),
             (Sandbox { network: Network::Disabled, ..proxied() }, "egress"),
+            (Sandbox { network: Network::Sealed, ..proxied() }, "egress"),
             (
                 Sandbox { egress: Some(EgressProfile { name: "b".into(), allow: vec!["*".into()] }), ..proxied() },
                 "egress.allow",
@@ -354,6 +366,8 @@ mod tests {
         assert_eq!(serde_json::to_value(Network::Default).unwrap(), "default");
         assert_eq!(serde_json::to_value(Network::Disabled).unwrap(), "none");
         assert_eq!(serde_json::to_value(Network::Proxy).unwrap(), "proxy");
+        assert_eq!(serde_json::to_value(Network::Sealed).unwrap(), "sealed");
+        assert_eq!(serde_json::from_value::<Network>("sealed".into()).unwrap(), Network::Sealed);
         let n: Network = serde_json::from_value(serde_json::json!("proxy")).unwrap();
         assert_eq!(n, Network::Proxy);
         let n: Network = serde_json::from_value(serde_json::json!("vpn:office")).unwrap();
@@ -377,7 +391,7 @@ mod tests {
         let caps: SandboxCaps = serde_json::from_str(r#"{"ready":false,"image":""}"#).unwrap();
         assert_eq!(caps, SandboxCaps::default());
         let caps: SandboxCaps = serde_json::from_str(r#"{"ready":true,"image":"i","docker":"26"}"#).unwrap();
-        assert!(caps.ready && !caps.egress, "an old worker has no egress proxy");
+        assert!(caps.ready && !caps.egress && !caps.sealed, "an old worker has no egress proxy, and seals nothing");
         let v = serde_json::to_value(SandboxCaps { ready: true, image: "i".into(), ..SandboxCaps::default() }).unwrap();
         assert!(v.get("problem").is_none(), "{v}");
     }

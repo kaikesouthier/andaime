@@ -273,6 +273,7 @@ impl Kit {
             gate: crate::run::GateSettings::default(),
             pool: crate::run::scale::PoolSettings::default(),
             helpers: andaime_store::HelperLimits::default(),
+            critic: crate::config::CriticSection::default(),
             review_every: Duration::from_secs(900),
             max_turns: 20,
             compact_at_pct: 60,

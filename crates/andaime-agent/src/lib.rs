@@ -24,6 +24,8 @@ mod scheduler;
 mod session;
 mod shorten;
 mod slots;
+mod talk;
+mod urgency;
 
 pub use breaker::{Admit, Breaker, BreakerConfig, BreakerOutcome, BreakerSnapshot};
 pub use context::{CHARTER, LayerSizes, Playbook, Role, system_prompt, tokens};
@@ -36,6 +38,7 @@ pub use session::{
     Activity, Ctl, Ended, Gate, HostCall, HostResult, Journal, JournalError, ModelRoute, Resolution, Routes, Saved,
     Session, Spec, Streaming, ToolHost, describe,
 };
+pub use urgency::Urgency;
 
 /// Helpers the controller uses on tool arguments and compaction.
 pub mod util {

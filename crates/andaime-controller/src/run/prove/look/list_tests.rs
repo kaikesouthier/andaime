@@ -1,6 +1,10 @@
 //! The checks of a list, with the briefs of three projects that have nothing in common.
 
+use super::super::passages::Passages;
 use super::*;
+use crate::run::prove::MAX_OUTCOMES;
+use andaime_store::OutcomeStep;
+use serde_json::Value;
 
 const BRIEFS: [(&str, &str, &str); 3] = [
     ("shop", include_str!("briefs/shop.md"), include_str!("briefs/shop.json")),
@@ -161,8 +165,8 @@ fn what_only_an_insider_could_check_is_no_outcome() {
     });
     assert_eq!(inside.matches("only an insider could check").count(), 1, "{inside}");
     assert!(inside.starts_with("`CLEAN`: \"code is clean\""), "{inside}");
-    assert_eq!(super::inside("It prints the Unit Tests it found"), Some("unit tests"));
-    assert_eq!(super::inside("The exit code is 1 and the unit testing"), None);
+    assert_eq!(super::item::inside("It prints the Unit Tests it found"), Some("unit tests"));
+    assert_eq!(super::item::inside("The exit code is 1 and the unit testing"), None);
 }
 
 #[test]

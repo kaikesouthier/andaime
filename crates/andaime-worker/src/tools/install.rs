@@ -174,6 +174,10 @@ impl Installer {
                 })
             }
             Ok(done) => {
+                let left_out = done.ran.stderr.trim();
+                if !left_out.is_empty() {
+                    tracing::warn!(unit = %name, left_out, "a tool was installed without a part of it");
+                }
                 let (path, env) = found(&done.ran.stdout, &home);
                 store.keep(Unit::new(wanted, path, env)).map_err(|e| failed(format!("it cannot be stored: {e}")))
             }

@@ -114,6 +114,11 @@ impl Db {
         })
     }
 
+    /// Leaves nothing of what was deleted in the log: it is emptied as soon as nobody reads from it.
+    pub(crate) fn empty_log(&self) {
+        self.checkpointer.empty();
+    }
+
     /// Runs `f` in the next group-commit transaction and resolves after the commit.
     pub(crate) async fn write<T, F>(&self, f: F) -> Result<T, StoreError>
     where
@@ -285,6 +290,7 @@ pub(crate) fn configure(conn: &Connection, writer: bool, durability: Durability)
         conn.pragma_update(None, "secure_delete", "ON").ctx("set secure_delete")?;
         conn.pragma_update(None, "cache_size", WRITER_CACHE_KIB).ctx("set cache_size")?;
         conn.pragma_update(None, "wal_autocheckpoint", AUTO_CHECKPOINT_PAGES).ctx("set wal_autocheckpoint")?;
+        conn.pragma_update(None, "journal_size_limit", crate::checkpoint::FILE_BYTES).ctx("set journal_size_limit")?;
     } else {
         conn.pragma_update(None, "mmap_size", READER_MMAP_BYTES).ctx("set mmap_size")?;
         conn.pragma_update(None, "cache_size", READER_CACHE_KIB).ctx("set cache_size")?;

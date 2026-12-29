@@ -1,7 +1,10 @@
 // The made-up run behind the pictures of the panel: "Skerry", tickets and timetables for small
 // ferries, built by 64 agents on four workers. Nothing in it is of a real project, and its numbers
 // are sample numbers. The shapes are the controller's (panel/src/types.ts); stage.mjs serves them.
+import { readFileSync } from 'node:fs';
 
+/** The version that stands in the pictures: the one that is being made. */
+const VERSION = /^version = "([^"]+)"/m.exec(readFileSync(new URL('../../../../Cargo.toml', import.meta.url), 'utf8'))[1];
 const MIN = 60_000;
 /** The agent the pictures look at, in the middle of its task. */
 export const LEAD = 'builder-03';
@@ -173,7 +176,7 @@ export function overview(now, crew, { refundSteps = 3, cards = decisions(now), r
       { at: now - 25 * MIN, text: 'No change. The boarding app is ahead of its plan.' },
       { at: now - 40 * MIN, text: 'The crew list and the gate disagreed on a late ticket. The gate is right; a note went to both.' },
     ],
-    controller: { healthy: true, cores: 4, mem_gb: 8, db: 'SQLite', version: '0.1.0', signed_in: 'owner' },
+    controller: { healthy: true, cores: 4, mem_gb: 8, db: 'SQLite', version: VERSION, signed_in: 'owner' },
     mesh: { agents: crew.agents.map(({ id, cluster_id, state, worker, task }) => ({ id, cluster_id, state, worker, task })), workers: WORKERS },
     recent,
     outcomes: goals(now, refundSteps),
@@ -184,6 +187,23 @@ export function overview(now, crew, { refundSteps = 3, cards = decisions(now), r
 export const projects = [
   { id: PROJECT, name: 'Skerry', status: 'running', phase: 'Build', run: 1, archived: false, error: null, role: 'owner', agents_working: 58, outcomes_proven: 5, outcomes_total: 9, outcomes_looks: 0, waits_for_owner: 2 },
 ];
+
+/**
+ * "All work": the panel's own sample of it (panel/demo/all.json), with this project in the place of its third one.
+ * Each piece of news keeps its distance from the newest one.
+ */
+export function allWork(now, { projects, ...rest }) {
+  const newest = Math.max(...projects.map((p) => p.head.news.at));
+  const moved = projects.map((p) => {
+    const head = { ...p.head, news: { ...p.head.news, at: now - 3 * MIN - (newest - p.head.news.at) } };
+    if (p.id !== 'hostforge') return { ...p, head };
+    return { ...p, id: PROJECT, head: { ...head, name: 'Skerry', goals: { works: 5, looks: 0, total: 9 }, news: { ...head.news, title: 'Money back to the card that paid' }, why: '4 goals are being built, nothing else is left to do' } };
+  });
+  return { ...rest, projects: moved };
+}
+
+/** The list of projects with those of `all` in it. */
+export const beside = (all) => all.projects.map(({ id, head }) => ({ ...projects[0], id, name: head.name, status: head.status, agents_working: head.working, outcomes_proven: head.goals.works, outcomes_total: head.goals.total }));
 
 export const me = (now) => ({
   user: { id: 'u-1', username: 'owner', display_name: 'You', email: null, global_role: 'admin', status: 'active', is_system: false, created_at: now - 40 * 24 * 60 * MIN, updated_at: now, last_login_at: now - 3 * 60 * MIN },

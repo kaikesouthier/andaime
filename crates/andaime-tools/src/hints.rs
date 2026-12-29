@@ -22,12 +22,21 @@ const FOLDERS: usize = 300;
 /// The lines at the end of an output that may say what was not found.
 const LAST_LINES: usize = 20;
 
+/// Whether git says in `line` that it could not write one of its own files.
+fn writes_to_git(line: &str) -> bool {
+    line.ends_with(": Read-only file system")
+        && line.contains(".git/")
+        && ["fatal: ", "error: "].iter().any(|says| line.contains(says))
+}
+
 /// What to know about a command that printed `output` and ended with `exit_code` in `cwd`.
 pub(crate) async fn after(output: &str, exit_code: Option<i32>, cwd: &Path) -> Option<String> {
-    if output.contains("index.lock': Read-only file system") {
+    if output.lines().any(writes_to_git) {
         return Some(
-            "Git's data is read-only here, so nothing can be staged or committed by hand: the machine commits and \
-             pushes your files when you call `finish`."
+            "Git's data is read-only here, so nothing can be fetched, merged, staged or committed by hand. You need \
+             none of it: when you call `finish`, the machine brings in what is new on main, and commits and pushes \
+             your files. `git show <branch>:<file> > <file>` takes a file from another branch, and `git diff \
+             origin/main...<branch> | git apply --reject` all that a branch did."
                 .to_owned(),
         );
     }
@@ -157,5 +166,9 @@ mod tests {
         let said = "fatal: Unable to create '/run/andaime-git/x.git/index.lock': Read-only file system\n";
         let hint = after(said, Some(128), Path::new(".")).await.unwrap();
         assert!(hint.contains("when you call `finish`"), "{hint}");
+        let fetched = "error: cannot open '/run/andaime-git/x.git/FETCH_HEAD': Read-only file system\nMERGE_FAILED\n";
+        assert!(after(fetched, Some(0), Path::new(".")).await.is_some(), "nor can it fetch or merge");
+        let other = "cp: cannot create regular file '/usr/lib/x.git/y': Read-only file system\n";
+        assert_eq!(after(other, Some(1), Path::new(".")).await, None);
     }
 }

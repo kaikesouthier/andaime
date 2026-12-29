@@ -1,0 +1,12 @@
+/* ---- Loading --------------------------------------------------------------------------------- */
+
+.is-loading .sk{width:fit-content;max-width:100%;color:transparent;background:var(--track);border-radius:6px;user-select:none;animation:sk 1.4s ease-in-out infinite}
+.is-loading .sk *{color:transparent}
+.is-loading .task.sk{width:auto}
+.is-loading .side .sk,.is-loading .topbar .sk{background:var(--side-2)}
+.is-loading .phases li{color:transparent;background:var(--track);animation:sk 1.4s ease-in-out infinite}
+.load-failed .sk,.load-failed .phases li{animation:none}
+.busy .skel{width:fit-content;max-width:100%;color:transparent;background:var(--track);border-radius:6px;user-select:none;animation:sk 1.4s ease-in-out infinite}
+.busy .skel *,.busy .skel::placeholder{color:transparent}
+.busy .graph-sk{width:auto}
+@keyframes sk{50%{opacity:.55}}

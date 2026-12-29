@@ -307,6 +307,9 @@ owner --request PATCH --data '{"team": {"build": 6, "research": 1, "plan": 1}, "
 | `model` | One of the models of `[roles.worker]`, or several with commas between them: all agents of this project work with these and no other. `""`: with all again. |
 | `ai_only` | The only AI servers (names of `[providers]`, or of models) that get anything of this project, whoever asks: also what steers, plans and reviews. When they are full or away the project waits. `[]`: no such limit. |
 | `fills_in` | For material that nobody should trust, such as the code of malware: the agents only read, and write nothing but answers, into the folders you name here. See "Only read, never run" below. `[]`: they work as usual. |
+| `reviewer` | `false`: no agent reviews the work, your checks decide alone. Only where `fills_in` is set and the project has a check. |
+| `critic` | `false`: once a goal works, nobody looks for more than it asks. No red team, no other type of agent, none of the critic's questions. For work whose goals are all you want, such as a collection of tables. |
+| `as_written` | `true`: the tasks you hand in keep their title, text and test. The agents that steer may still change where such a task works and when it goes on, but not what it asks, and they put no other task in its place. When its test is wrong, only you can mend it: hand in a better one. |
 
 More agents are not always quicker. They share your provider's speed, the workers' processors and the merge gate. If
 agents wait, the Overview says for what.
@@ -323,6 +326,8 @@ Then this holds for all of it:
 - The only commands that run are your own, from the project's settings: its checks. Anything else is held back before it
   reaches a worker, whoever asked for it.
 - There are no goals with tests, because a test runs what was built. The planner, or you, gives out the pieces.
+- An agent reviews every answer before it is merged. When your check already says what a good answer is, set `reviewer` to
+  `false`: then it decides alone, and the model is asked less than half as often.
 
 Your check is a script that only looks at the form of the answers. Let it read nothing but the answers, and name it under
 `owned` so that no agent changes it. Lay the material in a folder of its own, because a few files at the top of a
@@ -361,6 +366,7 @@ Each command answers with a line of JSON. An answer with `"error"` and a sentenc
 | Planner | Plans, and splits work into tasks. |
 | Builder | Writes the code of one task on a branch of its own. |
 | Auditor | Reads every change before it lands, and every test before it counts. |
+| Specialists | Look at the finished product for one thing each: a red team, a breaker, an inspector, a newcomer, a speed tester, a fact checker and a copy editor. `[critic] specialists` switches types off. |
 | Overseer | Looks after all others and asks you what only you can decide. |
 | Watchdogs | Small and cheap. They notice an agent that goes in circles and pause it. |
 
@@ -441,9 +447,16 @@ A good check:
 owner --request PATCH --data '{"owned": ["ci.sh", "legal/"]}' http://127.0.0.1:7300/api/projects/notes
 ```
 
-**What every change must meet**, such as how the product speaks or how money is counted, can be written into
-`[project] standards` if your project is described in `andaime.toml`.
-[andaime.example.toml](../andaime.example.toml) shows how.
+**What every change must meet**, such as how the product speaks or how money is counted. Who builds, who reviews and who plans
+reads it, and a reviewer sends back what breaks it. The brief alone does not do that: a reviewer gets the task and the change.
+
+```sh
+owner --request PATCH --data '{"standards": "## Sources\n\nEvery number names the page it comes from."}' \
+  http://127.0.0.1:7300/api/projects/notes
+```
+
+An empty text takes it away. If your project is described in `andaime.toml`, it is `[project] standards`
+([andaime.example.toml](../andaime.example.toml) shows how).
 
 ## The tools your project needs
 

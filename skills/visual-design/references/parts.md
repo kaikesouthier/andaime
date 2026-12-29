@@ -42,7 +42,7 @@ Use the project's own part if there is one. Go to the section you need.
 
 ## Empty, one, many
 
-- The empty state stands where the first row would be: one sentence what will be here, and the action that fills it. If a filter found nothing, say that and offer to clear it.
+- The empty state stands where the first row would be: one sentence what will be here, not the heading once more, and the action that fills it. If a filter found nothing, say that and offer to clear it.
 - One entry must not be blown up to full width, and thirty must not push the main action out of reach.
 
 ## Text and controls

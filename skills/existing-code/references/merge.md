@@ -3,6 +3,10 @@
 Below, `main` is the branch you bring in and `HEAD` is your branch. If there is a remote, `git fetch` first and take
 `origin/main`: a local `main` is often old.
 
+Some machines do the merge for you, and Git's data is read-only then (`index.lock: Read-only file system`). `git fetch`,
+`git merge` and `git checkout -- <file>` fail there, and trying again does not help: you only write the files. `git show`,
+`git diff` and `git log` work, so `git show origin/main:<file> > <file>` takes a file as it is on `main`.
+
 ## Before
 
 - Do others have your branch already? Then merge. A rebase writes your commits anew, and theirs no longer fit.

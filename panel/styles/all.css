@@ -1,0 +1,46 @@
+/* All work: a row for each project, all of it the link, and the cards of all projects side by side. */
+/* Five numbers in a row; on a phone the first has a row of its own. */
+.stats.all-n{grid-template-columns:repeat(2,minmax(0,1fr))}
+.all-n:not(.few) .card:first-child{grid-column:1/-1}
+@container page (width >= 700px){
+  .stats.all-n{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+  .all-n:not(.few) .card:first-child{grid-column:auto}
+}
+.all-rows{padding:6px}
+.wr-list{list-style:none;margin:0;padding:0}
+.wr-list li+li{border-top:1px solid var(--line-soft)}
+.wr{display:grid;grid-template-columns:minmax(150px,1.2fr) minmax(150px,1fr) 88px minmax(0,2fr);gap:6px 24px;align-items:center;min-height:60px;padding:10px 14px;box-sizing:border-box;border-radius:10px;color:var(--text);text-decoration:none;font-size:14px;transition:background-color .15s ease}
+.wr:hover{background:var(--soft);color:var(--text)}
+.wr-p{display:flex;align-items:center;gap:10px;min-width:0}
+.wr .dot8{background:var(--line-strong)}
+.wr.is-go .dot8,.wr.is-done .dot8{background:#00a86b}
+.wr.is-go .dot8{animation:br 1.3s ease-in-out infinite}
+.wr.is-wait .dot8{background:#f97316}
+.wr.is-bad .dot8{background:#e11d48}
+.wr-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.wr-you{flex:none;padding:2px 9px;border-radius:999px;background:var(--warn-bg);color:var(--warn);font-size:12px;font-weight:600}
+.wr-goals{display:flex;flex-direction:column;gap:5px;min-width:0}
+.wr-k{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.wr-looks{background:#f9b27a}
+.wr-n strong{font-size:18px;font-variant-numeric:tabular-nums}
+.wr-n .wr-0{color:var(--faint)}
+.wr-l{min-width:0;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.wr-h{color:var(--muted)}
+.is-bad .wr-h{color:var(--bad);font-weight:600}
+.is-wait .wr-h{color:var(--warn);font-weight:600}
+.wr-wait{display:grid;gap:8px;padding:8px}
+.wr-wait span{height:44px;border-radius:10px;background:var(--track);animation:sk 1.4s ease-in-out infinite}
+.all-desk{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+.all-desk .dq{max-width:560px}
+.all-desk .dq-o:not(:has(:nth-child(3))){flex-wrap:nowrap}
+.all-desk .dq-o .btn{white-space:normal;text-align:center;text-wrap:balance}
+.all-desk .fold,.all-desk .dq>.btn{margin-top:auto}
+.all-of,.all-of>.dq-list:not([hidden]){display:contents}
+.dq-from,.dq-pages{width:fit-content;font-size:12px;font-weight:600}
+.dq-pages{font-size:13px}
+.dq-from:not(:hover){text-decoration:none}
+@container page (width < 800px){
+  .wr{grid-template:'p p n' 'g l l'/minmax(0,1fr) minmax(0,1fr) 88px;padding:14px 10px}
+  .wr-p{grid-area:p}.wr-goals{grid-area:g}.wr-n{grid-area:n;justify-self:end}.wr-l{grid-area:l}
+}
+@container page (width < 560px){.wr{grid-template:'p n' 'g g' 'l l'/minmax(0,1fr) auto}}

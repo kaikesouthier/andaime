@@ -134,6 +134,18 @@ pub(crate) async fn owned(store: &Store, project: &str) -> Result<Vec<&'static s
     Ok(brief.filter(|b| b.laid && !b.outside).map(|_| FILE).into_iter().collect())
 }
 
+/// What is the owner's in `project`, as one reads it who judges it: the brief and all of `kept`, each in backticks.
+/// `None`: nothing.
+///
+/// # Errors
+/// The store failed.
+pub(crate) async fn owners(store: &Store, project: &str, kept: &[String]) -> Result<Option<String>, StoreError> {
+    let brief = owned(store, project).await?;
+    let all: Vec<String> =
+        brief.into_iter().chain(kept.iter().map(String::as_str)).map(|own| format!("`{own}`")).collect();
+    Ok((!all.is_empty()).then(|| all.join(", ")))
+}
+
 /// Why the changes in `files` cannot be merged: they touch what is the owner's, the brief or one of `kept`
 /// (`[project.gate] owned`: files, and folders with all that is in them).
 ///
@@ -155,8 +167,8 @@ pub(crate) async fn keeps_out(
     let (names, paths) = (touched.join("`, `"), touched.join(" "));
     Ok(Some(format!(
         "`{names}`: this belongs to the owner, and no change of it is merged. Put it back as it is on main (`git \
-         checkout origin/{MAIN} -- {paths}`, and delete what you added there), and say in your notes what you wanted \
-         changed in it"
+         archive origin/{MAIN} {paths} | tar -x`, and delete what you added there), and say in your notes what you \
+         wanted changed in it"
     )))
 }
 
@@ -377,7 +389,7 @@ mod tests {
         assert!(brief.starts_with("`BRIEF.md`: this belongs to the owner"), "{brief}");
         assert_eq!(why(&["docs/BRIEF.md", "ci.sh.md", "checks/a.go", "tools/ci.sh"]).await, None);
         let both = why(&["check/new.go", "ci.sh"]).await.unwrap();
-        assert!(both.contains("checkout origin/main -- ci.sh check/`"), "{both}");
+        assert!(both.contains("`git archive origin/main ci.sh check/ | tar -x`"), "{both}");
         assert!(why(&["check"]).await.is_some(), "a link in the place of the folder");
         for bad in ["", "/etc", "a/../b", "./a", "a b", "$(id)", "-f", ".git/config", "a//b"] {
             assert!(!can_be_kept(bad), "{bad}");

@@ -3,7 +3,9 @@
 //! an agent, a merge and the gate's time.
 
 use super::store_failed;
+use crate::run::gate::repair::alone_repairs;
 use crate::run::lease_tools::bounded_reason;
+use crate::run::prove::waiting_mend;
 use crate::run::supervisor::RETIRED;
 use crate::run::{Caller, ControllerTool, LiveSessions, RunCtx, RunEvent};
 use andaime_agent::HostResult;
@@ -32,6 +34,20 @@ impl RetireTask {
         if self.live.working_on().contains(id) {
             return Ok(HostResult::error(format!(
                 "Error: {id} cannot be retired: an agent's session on it is running."
+            )));
+        }
+        if let Some(tests) = alone_repairs(ctx, id).await {
+            return Ok(HostResult::error(format!(
+                "Error: {id} stays. Main fails these tests, and no other open task has them, whatever else repairs \
+                 tests in the same folders:\n{tests}\nUntil they pass, everybody's checks are red. If its packet is \
+                 wrong, have it reissued; if its agent is stuck, another takes it over."
+            )));
+        }
+        if let Some(outcome) = waiting_mend(ctx, &task).await? {
+            return Ok(HostResult::error(format!(
+                "Error: {id} stays. The test of {outcome} was compared with the product and found wrong, and this \
+                 task alone mends it. A repair of the product is no duplicate of it: the product has no fault there, \
+                 so if a task looks for one, that task can go."
             )));
         }
         let owner = match ctx.store.retire_unused_task(ctx.run_id, id).await? {
@@ -108,10 +124,32 @@ impl ControllerTool for RetireTask {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::run::plan::testkit::Kit;
+    use crate::run::testkit::Kit;
     use andaime_agent::Role;
     use andaime_store::{TaskData, TaskState};
     use std::collections::HashSet;
+
+    #[tokio::test]
+    async fn the_only_repair_of_a_broken_main_is_no_duplicate() {
+        let kit = Kit::new().await;
+        let store = &kit.ctx.store;
+        let (only, other) = (kit.add_task("Repair a test").await, kit.add_task("Repair another").await);
+        let said = "FAIL: tests/test_login.py (exit 1)\n  500 != 200";
+        let red = json!({"since": 1, "check": "ci", "said": said, "passes": 0});
+        let at = andaime_store::now_ms();
+        let book = json!({"FAIL: tests/test_login.py (exit #)":
+            {"at": at, "red": red, "repairs": 1, "repair": {"task": only, "since": at}}});
+        store.set_meta(&format!("chance.{}", kit.ctx.settings.project), &book.to_string()).await.unwrap();
+        let caller = Caller { agent: "overseer".into(), session: 1, role: Role::Overseer, task: None };
+        let tool = RetireTask::new(LiveSessions::none());
+        let args = |id: &str| json!({"task": id, "reason": "the other one repairs tests too"});
+
+        let r = tool.call(&kit.ctx, &caller, "x", &args(&only)).await;
+        assert!(r.is_error && r.content.contains("tests/test_login.py (exit 1)"), "{}", r.content);
+        assert!(store.task(&only).await.unwrap().unwrap().state.is_open());
+        let r = tool.call(&kit.ctx, &caller, "x", &args(&other)).await;
+        assert!(!r.is_error, "{}", r.content);
+    }
 
     #[tokio::test]
     async fn an_obsolete_task_is_retired_with_its_reason_and_frees_its_agent() {

@@ -49,6 +49,14 @@ phases = ["discover", "build", "harden", "run"]
 # `master = "plan"` have the agents for it.
 # wave_tasks = 0
 #
+# A second opinion on tests (default true). Before a new or mended test of a goal counts, somebody who saw nothing
+# of it builds small products from the goal's words alone, right and wrong ones, and the test is tried on them. That
+# is one more session for a goal, and up to four runs of its test each time the test changes. With false a test
+# is tried on its writer's own pretend product alone.
+# And when a step still fails after three pieces of work, somebody looks for the cause and builds nothing, before the
+# next builder is sent: one session, four at once over all projects.
+# second_opinion = true
+#
 # How many tasks the merge gate checks at once (1 to 64, default 4), each in a checkout of its own.
 # The live kill switch is `gate.parallel_off.<run_id>` (POST /api/projects/{project}/gate/parallel).
 # gate_parallelism = 4
@@ -213,6 +221,16 @@ pids = 4096                          # processes and threads per sandbox
 [desk]
 enabled = true
 every_secs = 60                      # at most one desk pass this often; what comes meanwhile waits
+
+# Who looks at what is finished, while builders have nothing to do. The critic always does. Beside it
+# stand types of agents, each for one thing in the whole product: `facts` (is it true what it says about
+# itself?) and `words` (does every text read right?) read it. `red-team` (does somebody get at what is not
+# theirs?), `breaker` (what does a bad day do to it?), `inspector` (does it really do what it says?),
+# `newcomer` (does somebody get through who has never seen it?) and `speed` (does it stay quick when there
+# is much of it?) use it, in a copy without any network, so they need `[sandbox]`. Leave `specialists` out for all of them,
+# also those of later versions; an empty list switches all off.
+[critic]
+# specialists = ["red-team", "breaker", "inspector", "facts", "words", "newcomer", "speed"]
 
 # Web search for agents (`web_search`): the free services that need no account come first
 # (DuckDuckGo, Marginalia, Wikipedia, GitHub, Stack Exchange, Hacker News). When they give too

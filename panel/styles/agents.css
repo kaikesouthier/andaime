@@ -1,0 +1,61 @@
+/* The agents table: a grid per row, as the virtual list positions rows itself. The columns are as
+   wide as the mockup's table lays them out at 760 px. */
+.agents-sec{flex:3 1 560px;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;container:alist/inline-size}
+.tbl-x{position:relative;overflow-x:auto;overscroll-behavior-x:contain}
+.tbl{min-width:calc(760px + var(--bar,0px))}
+.arow{display:grid;grid-template-columns:15.5% 14.4% 12% 27.3% 9.8% 13.6% 7.4%;box-sizing:border-box;font-size:13px;border-bottom:1px solid var(--line-soft)}
+.arow .cell{padding:9px 12px;min-width:0;overflow:hidden}
+.ahead{padding-right:var(--bar,0px);background:var(--subtle);border-bottom-color:var(--line)}
+.ahead .cell{padding:10px 12px;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;text-overflow:ellipsis}
+.alist{position:relative;overflow-y:auto;overscroll-behavior:contain;max-height:max(310px,calc(100dvh - 300px))}
+.alist:focus-visible{outline:none}
+.alist .arow{cursor:pointer;background:var(--surface)}
+.alist .arow:hover{background:var(--subtle)}
+.alist .arow[aria-selected=true]{background:var(--sel)}
+.alist:focus-visible .arow.is-active{box-shadow:inset 0 0 0 2px var(--accent)}
+.alist-sk .arow{height:62px}
+.aid{display:block;height:28px;line-height:28px;font-weight:600;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.arole{display:block;font-size:12px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-doing{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;align-self:start}
+.arow .c-w,.arow .c-n,.arow .c-t{font-size:12px;white-space:nowrap;text-overflow:ellipsis}
+.arow .c-t{text-align:right}
+.alist-empty{margin:0;padding:24px 14px;font-size:13px;color:var(--muted)}
+.tfoot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+/* Too narrow for the table: each row shows the agent, its state and its turns. */
+@container alist (width < 560px){
+  .tbl{min-width:0}
+  .ahead{display:none}
+  .arow{grid-template-columns:minmax(0,1fr) auto auto}
+  .arow .c-cl,.arow .c-doing,.arow .c-w,.arow .c-n{display:none}
+  .arow .c-st{padding-top:12px}
+  .arow .c-t{padding-top:15px}
+}
+
+.adetail{flex:2 1 380px;gap:16px}
+.adetail h2{font-size:20px}
+.ad-head{display:flex;flex-direction:column;gap:6px}
+.ad-title{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.ad-meta{margin:0;font-size:13px;color:var(--muted)}
+.flag{margin:0;background:var(--banner);border:1px solid var(--banner-line);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--text)}
+.ad-actions{display:flex;flex-wrap:wrap;gap:8px}
+.ad-body{display:flex;flex-direction:column;gap:16px;min-width:0}
+.ad-sec{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ad-sec:has(> .ad-text){gap:6px}
+.ad-sec h3{margin:0;font-size:14px}
+.h3n{font-weight:400;color:var(--faint)}
+dl.status{margin:0;display:grid;grid-template-columns:88px minmax(0,1fr);gap:6px 12px;font-size:13px;background:var(--subtle);border:1px solid var(--line-soft);border-radius:10px;padding:12px}
+dl.status dt{color:var(--muted)}
+dl.status dd{margin:0;overflow-wrap:anywhere}
+.layers{display:flex;flex-direction:column;gap:8px}
+.layer{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:4px 10px;align-items:center;font-size:12px}
+.lsize{text-align:right}
+.ltrack{grid-column:1/span 2;display:block;height:6px;background:var(--track);border-radius:3px;overflow:hidden}
+.lfill{display:block;height:6px;transition:width .2s ease}
+.l-1{background:var(--accent)}.l-2{background:#00a86b}.l-3{background:#2fd18a}.l-4{background:#3b82f6}.l-5{background:#a9b8b0}
+/* A terminal: dark in both themes. */
+.callbox{margin:0;background:#04140d;color:#d4e6dc;border-radius:10px;padding:12px;font-size:12px;line-height:1.55;overflow-x:auto;white-space:pre}
+.callbox:focus-visible{outline-color:var(--accent)}
+.ad-note{margin:0;font-size:12px;color:var(--muted)}
+.ad-text{margin:0;font-size:13px}
+.ad-msg{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+@container page (width < 600px){.adetail{padding:16px}}

@@ -240,6 +240,11 @@ pub(super) async fn told(
     Ok(s)
 }
 
+/// The task whose work a commit on main brought, by the commit's first line.
+pub(super) fn task_of(subject: &str) -> Option<&str> {
+    subject.strip_prefix("Merge task/").and_then(|rest| rest.split([':', ' ']).next())
+}
+
 /// What landed on main after the first of these commits, up to the second, the newest first.
 async fn landed(ctx: &RunCtx, range: (&str, &str)) -> Result<String, StoreError> {
     let (found, all) = match ctx.repos.landed(&ctx.settings.project, range, LANDED).await {
@@ -251,7 +256,7 @@ async fn landed(ctx: &RunCtx, range: (&str, &str)) -> Result<String, StoreError>
     };
     let mut s = String::from("This landed in between, the newest first, and most likely one of these broke it:\n\n");
     for one in &found {
-        let task = match one.subject.strip_prefix("Merge task/").and_then(|rest| rest.split([':', ' ']).next()) {
+        let task = match task_of(&one.subject) {
             Some(id) => ctx.store.task(id).await?,
             None => None,
         };

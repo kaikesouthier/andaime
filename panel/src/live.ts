@@ -15,45 +15,19 @@
 import { ProtocolError, parseLiveMessage } from './schema.ts';
 import type { LastOverview } from './schema.ts';
 import type { LiveMessage, Subscribe, Watch } from './types.ts';
+import { DEFAULT_BACKOFF, backoffDelay } from './live/backoff.ts';
+import type { BackoffOptions } from './live/backoff.ts';
+import { LiveRpcError } from './live/request.ts';
+import type { PendingRequest } from './live/request.ts';
+import type { LiveSocket, SocketFactory } from './live/socket.ts';
+
+export { browserSocket, socketUrl } from './live/socket.ts';
+export type { LiveSocket, SocketFactory, SocketHandlers } from './live/socket.ts';
+export { DEFAULT_BACKOFF, backoffDelay } from './live/backoff.ts';
+export type { BackoffOptions } from './live/backoff.ts';
+export { LiveRpcError } from './live/request.ts';
 
 export type ConnectionState = 'connecting' | 'open' | 'reconnecting' | 'stopped';
-
-/** A failed read RPC over the live socket. `unavailable` says the socket could not carry it. */
-export class LiveRpcError extends Error {
-  override name = 'LiveRpcError';
-  readonly status: number;
-  readonly unavailable: boolean;
-
-  constructor(message: string, status: number, unavailable = false) {
-    super(message);
-    this.status = status;
-    this.unavailable = unavailable;
-  }
-}
-
-interface PendingRequest {
-  readonly resolve: (value: unknown) => void;
-  readonly reject: (error: LiveRpcError) => void;
-  readonly timer: ReturnType<typeof setTimeout>;
-  /** The project the request was sent for, so a response for another one is refused. */
-  readonly project: string | null;
-}
-
-export interface SocketHandlers {
-  open(): void;
-  message(data: unknown): void;
-  close(): void;
-}
-
-/** An open socket, as the panel uses it. */
-export interface LiveSocket {
-  /** Sends a text message; only called after `open`. */
-  send(text: string): void;
-  close(): void;
-}
-
-/** Opens a socket. Tests pass a fake. */
-export type SocketFactory = (url: string, handlers: SocketHandlers) => LiveSocket;
 
 /** The `watch` message: which page the panel shows, the agent or task in detail, and its project. */
 export function watchMessage(w: Watch): string {
@@ -64,15 +38,6 @@ export function watchMessage(w: Watch): string {
 
 /** `ok`: reconnect now; `down`: try again later; `signed-out`: stop for good. */
 export type ProbeResult = 'ok' | 'down' | 'signed-out';
-
-export interface BackoffOptions {
-  readonly initialMs: number;
-  readonly maxMs: number;
-  /** 0–1: how much of each delay is random. */
-  readonly jitter: number;
-}
-
-export const DEFAULT_BACKOFF: BackoffOptions = { initialMs: 1000, maxMs: 30_000, jitter: 0.2 };
 
 /** How long readable messages must come before the next drop waits as after the first one. */
 const SETTLED_MS = 10_000;
@@ -87,12 +52,6 @@ const TURN_MS = 100;
 const FRESH_MS = 2500;
 /** An attempt to connect younger than this is on its way: `wake` leaves it alone. */
 const ATTEMPT_MS = 3000;
-
-/** The wait before reconnect attempt `attempt` (0-based): doubling, capped, minus some jitter. */
-export function backoffDelay(attempt: number, opts: BackoffOptions, random: () => number): number {
-  const base = Math.min(opts.maxMs, opts.initialMs * 2 ** Math.max(0, attempt));
-  return Math.round(base * (1 - opts.jitter * random()));
-}
 
 export interface LiveOptions {
   readonly url: string;
@@ -505,58 +464,4 @@ export class Live {
       // Already closed.
     }
   }
-}
-
-/** The text of a packed message; `''`, which is no message, when it cannot be unpacked. */
-async function unpacked(data: ArrayBuffer): Promise<string> {
-  try {
-    const packed = new Response(data).body;
-    return packed === null ? '' : await new Response(packed.pipeThrough(new DecompressionStream('gzip'))).text();
-  } catch {
-    return '';
-  }
-}
-
-/**
- * The browser's WebSocket behind the `SocketFactory` interface. A browser that can unpack says so
- * (`small`): long messages then come packed, as binary ones, and an Overview as what changed in it.
- */
-export const browserSocket: SocketFactory = (url, handlers) => {
-  const small = typeof DecompressionStream === 'function';
-  const ws = new WebSocket(small ? `${url}${url.includes('?') ? '&' : '?'}small=1` : url);
-  ws.binaryType = 'arraybuffer';
-  // Unpacking takes a turn or two: what came after waits for it, so nothing overtakes.
-  let line: Promise<void> | null = null;
-  ws.addEventListener('open', () => {
-    handlers.open();
-  });
-  ws.addEventListener('message', (ev: MessageEvent<unknown>) => {
-    const data = ev.data;
-    if (line === null && !(data instanceof ArrayBuffer)) {
-      handlers.message(data);
-      return;
-    }
-    const text = data instanceof ArrayBuffer ? unpacked(data) : Promise.resolve(data);
-    const mine: Promise<void> = Promise.all([text, line]).then(([t]) => {
-      if (line === mine) line = null;
-      handlers.message(t);
-    });
-    line = mine;
-  });
-  ws.addEventListener('close', () => {
-    handlers.close();
-  });
-  return {
-    send: (text) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(text);
-    },
-    close: () => {
-      ws.close();
-    },
-  };
-};
-
-/** `ws://` or `wss://` URL of a path on this origin. */
-export function socketUrl(loc: Pick<Location, 'protocol' | 'host'>, path: string): string {
-  return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}${path}`;
 }

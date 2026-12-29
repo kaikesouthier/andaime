@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::run::flow::{FlowLimits, gate_bound};
+use crate::run::host::WorkerLink;
 use crate::run::prove::loop_tests::{Loop, draft_of_b};
 use crate::run::prove::{proof, recipe, write};
 use crate::run::testkit::call_answer;
@@ -10,6 +11,7 @@ use andaime_agent::Role;
 use andaime_store::{NewProofRun, OutcomeState, ProofResult};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 const BRIEF: &str = "# Shop\n\nA shop on the web.\n";

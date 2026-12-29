@@ -30,6 +30,7 @@ pre { overflow-x: auto; }
 .offer { position: relative; border: 1px solid var(--line); padding: 16px; max-width: 280px; } .offer b { position: absolute; right: -10px; top: -10px; background: #14213d; color: #fff; padding: 2px 8px; white-space: nowrap; }
 .pulled { border: 1px solid var(--line); padding: 0 16px 16px; } .pulled h3 { margin: -14px 0 0; display: inline-block; background: #fff; padding: 0 8px; }
 .wide { overflow-x: auto; margin: 0 calc(50% - 50vw); } .wide table { width: 1500px; border-collapse: collapse; } .wide td { padding: 8px 0; }
+.own { accent-color: #14213d; } .drawn { position: relative; } .drawn input { position: absolute; margin: 0; } .drawn span { position: relative; width: 16px; height: 16px; background: #14213d; border-radius: 4px; }
 .offer, .pulled, .mosaic { margin-top: 24px; } .group { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .slides { overflow: hidden; } .slides > div { display: flex; gap: 12px; } .slides p { flex: none; width: 82%; margin: 0; } .slides.moved > div { transform: translateX(-20%); }
 .ticker { overflow: hidden; white-space: nowrap; } .ticker p { display: inline-block; animation: pass 20s linear infinite; } @keyframes pass { to { transform: translateX(-100%); } }
@@ -81,6 +82,9 @@ pre { overflow-x: auto; }
 <div class="ghost">Un aviso que aún no se ve</div>
 <p><button class="grown" type="button" aria-label="Ayuda">?</button></p>
 <label class="agree"><input type="checkbox"> Acepto</label>
+<label class="agree own"><input type="checkbox" checked> Avisos por correo</label>
+<label class="agree drawn"><input type="checkbox" checked><span aria-hidden="true"></span> Guardar para luego</label>
+<h3>Dos copias</h3><p>Dos copias cada noche, en otra casa.</p>
 <button class="off" type="button" disabled>No disponible</button>
 <div class="spin" role="img" aria-label="Cargando"></div>
 <p class="modern">Un color escrito en oklch</p><p class="half">Blanco sobre negro translúcido</p>

@@ -5,6 +5,7 @@ use andaime_agent::PathRules;
 use andaime_core::ChatMessage;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
@@ -16,6 +17,9 @@ pub const STALL: Duration = Duration::from_secs(20 * 60);
 const STALL_TURNS: usize = 10;
 /// ... and taken one this recently, so one that waits for a long tool call is not flagged.
 const ACTIVE: Duration = Duration::from_secs(5 * 60);
+/// How much of the time until an answer is there counts as work. Most answers take 15 seconds; an agent that has none
+/// after a minute most likely waits in line, for half an hour when others have the bigger share.
+const ANSWER: Duration = Duration::from_secs(60);
 /// How many times in a row, or undone, flags an agent.
 pub const REPEATS: u32 = 3;
 /// How the session's rules answer a write outside the lease.
@@ -91,6 +95,8 @@ pub struct Evidence {
     pub calls: Vec<CallRecord>,
     /// When each of the agent's answers was stored.
     pub turns: Vec<(u64, i64)>,
+    /// When it asked for each answer and when it had it; one it still waits for has no end.
+    pub asked: Vec<(i64, i64)>,
 }
 
 impl Evidence {
@@ -106,10 +112,16 @@ impl Evidence {
     ) -> Self {
         let mut pending: HashMap<&str, (u64, usize, &andaime_core::ToolCall)> = HashMap::new();
         let mut ev = Self { started_at, ..Self::default() };
+        // Since when it waits for an answer. Of a long session only the latest messages are here: when it asked for the
+        // first of these is not known.
+        let mut asks = messages.first().is_none_or(|(seq, ..)| *seq <= 1).then_some(started_at);
         for (seq, at, m) in messages {
             match m {
                 ChatMessage::Assistant { tool_calls, .. } => {
                     ev.turns.push((*seq, *at));
+                    ev.asked.extend(asks.take().map(|asked| (asked, *at)));
+                    // An answer comes when every result is there: one that is missing will never come.
+                    pending.clear();
                     for (n, c) in tool_calls.iter().enumerate() {
                         pending.insert(c.id.as_str(), (*seq, n, c));
                     }
@@ -128,9 +140,25 @@ impl Evidence {
                 }
                 ChatMessage::User { .. } => {}
             }
+            asks = pending.is_empty().then_some(*at);
         }
+        ev.asked.extend(asks.map(|asked| (asked, i64::MAX)));
         ev
     }
+
+    /// How long it worked since `from` and how long it waited in line for answers, in milliseconds.
+    pub(super) fn worked(&self, from: i64, now_ms: i64) -> (i64, i64) {
+        let in_line = |&(asked, had): &(i64, i64)| {
+            let began = asked.saturating_add(ms(ANSWER)).max(from);
+            had.min(now_ms).saturating_sub(began).max(0)
+        };
+        let waited = self.asked.iter().map(in_line).sum();
+        (now_ms.saturating_sub(from).saturating_sub(waited), waited)
+    }
+}
+
+fn ms(d: Duration) -> i64 {
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// Checks the rules on the calls after `after_seq`. A stall is counted from `floor_ms` at the
@@ -261,222 +289,27 @@ fn last_progress(calls: &[&CallRecord], floor_ms: i64) -> i64 {
     progress
 }
 
-/// Whether the session moved its work on within [`STALL`], or began within it.
+/// Whether the session moved its work on within the last [`STALL`] of its working time, or began within it.
 pub(super) fn makes_progress(ev: &Evidence, now_ms: i64) -> bool {
     let calls: Vec<&CallRecord> = ev.calls.iter().collect();
-    let stall = i64::try_from(STALL.as_millis()).unwrap_or(i64::MAX);
-    now_ms.saturating_sub(last_progress(&calls, ev.started_at)) < stall
+    ev.worked(last_progress(&calls, ev.started_at), now_ms).0 < ms(STALL)
 }
 
 fn stalled(ev: &Evidence, calls: &[&CallRecord], floor_ms: i64, now_ms: i64) -> Option<Flag> {
     let progress = last_progress(calls, floor_ms);
-    let idle = now_ms.saturating_sub(progress);
+    let (worked, waited) = ev.worked(progress, now_ms);
     let turns = ev.turns.iter().filter(|(_, at)| *at > progress).count();
-    let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
     let active = ev.turns.last().is_some_and(|(_, at)| now_ms.saturating_sub(*at) <= ms(ACTIVE));
-    (idle >= ms(STALL) && turns >= STALL_TURNS && active).then(|| Flag {
-        rule: Rule::Stalled,
-        detail: format!("{turns} turns in {} minutes without a file change or a new passing test", idle / 60_000),
+    (worked >= ms(STALL) && turns >= STALL_TURNS && active).then(|| {
+        let mut detail =
+            format!("{turns} turns in {} minutes without a file change or a new passing test", worked / 60_000);
+        if waited >= 60_000 {
+            let _ = write!(detail, ", without the {} minutes it waited in line for answers", waited / 60_000);
+        }
+        Flag { rule: Rule::Stalled, detail }
     })
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use andaime_core::ToolCall;
-    use serde_json::json;
-
-    pub(crate) const MIN: i64 = 60_000;
-
-    /// Builds a session's messages: each call is an answer and its result.
-    #[derive(Default)]
-    pub(crate) struct Session {
-        pub(crate) messages: Vec<(u64, i64, ChatMessage)>,
-        seq: u64,
-    }
-
-    impl Session {
-        #[allow(clippy::needless_pass_by_value, reason = "the calls read better with json! inline")]
-        pub(crate) fn call(mut self, at_min: i64, name: &str, args: Value, result: &str) -> Self {
-            self.seq += 1;
-            let id = format!("c{}", self.seq);
-            let call = ToolCall { id: id.clone(), name: name.into(), arguments: args.to_string() };
-            self.messages.push((
-                self.seq,
-                at_min * MIN,
-                ChatMessage::Assistant { reasoning: None, text: None, tool_calls: vec![call] },
-            ));
-            self.seq += 1;
-            self.messages.push((self.seq, at_min * MIN, ChatMessage::tool_text(id, result)));
-            self
-        }
-
-        pub(crate) fn evidence(&self, failed: &[&str]) -> Evidence {
-            let failed = failed.iter().map(|s| (*s).to_owned()).collect();
-            Evidence::from_messages("b-01", 1, 0, &self.messages, &failed)
-        }
-    }
-
-    fn read(at: i64) -> (i64, &'static str, Value, &'static str) {
-        (at, "read", json!({"path": "src/a.py"}), "x = 1")
-    }
-
-    fn lease() -> Vec<String> {
-        vec!["src/**".into()]
-    }
-
-    #[test]
-    fn the_same_tool_error_three_times_in_a_row_flags() {
-        let s = Session::default()
-            .call(1, "read", json!({"path": "a"}), "a does not exist")
-            .call(2, "read", json!({"path": "a"}), "a does not exist")
-            .call(3, "shell", json!({"command": "make"}), "make: *** No rule to make target 12\n[exit code: 2]");
-        // The exec of the first two calls failed on the worker (seq 1 and 3, call 0).
-        let ev = s.evidence(&["b-01.1.1.0", "b-01.1.3.0"]);
-        assert_eq!(check_rules(&ev, &lease(), 0, 0, 4 * MIN), None, "two in a row, then another error");
-        let s = s
-            .call(4, "shell", json!({"command": "make"}), "make: *** No rule to make target 13\n[exit code: 2]")
-            .call(5, "shell", json!({"command": "make"}), "make: *** No rule to make target 14\n[exit code: 2]");
-        let flag = check_rules(&s.evidence(&[]), &lease(), 0, 0, 6 * MIN).unwrap();
-        assert_eq!(flag.rule, Rule::RepeatedError);
-        assert!(flag.detail.contains("`shell` failed the same way 3 times"), "{}", flag.detail);
-        // After a flag, only newer calls count.
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 10, 0, 6 * MIN), None);
-    }
-
-    #[test]
-    fn twenty_minutes_without_a_change_or_a_new_passing_test_flags() {
-        let mut s = Session::default().call(0, "write", json!({"path": "src/a.py", "content": "a"}), "Wrote src/a.py");
-        for at in [2, 4, 6, 8, 10, 12, 14, 16, 18, 21] {
-            let (at, name, args, result) = read(at);
-            s = s.call(at, name, args, result);
-        }
-        let flag = check_rules(&s.evidence(&[]), &lease(), 0, 0, 21 * MIN).unwrap();
-        assert_eq!(flag.rule, Rule::Stalled);
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 19 * MIN), None, "not yet 20 minutes");
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 15 * MIN, 21 * MIN), None, "counted from the last flag");
-
-        // A new passing test is progress; the same count again is not.
-        let pass = |n: u32| format!("{n} passed in 0.2s\n[exit code: 0]");
-        let s = Session::default()
-            .call(0, "shell", json!({"command": "pytest -q"}), &pass(3))
-            .call(5, "shell", json!({"command": "pytest -q"}), &pass(4))
-            .call(10, "shell", json!({"command": "pytest -q"}), &pass(4))
-            .call(15, "shell", json!({"command": "pytest -q"}), &pass(4));
-        let s = (18..=25).fold(s, |s, at| s.call(at, "shell", json!({"command": "pytest -q"}), &pass(4)));
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 24 * MIN), None, "4 passed at minute 5");
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 26 * MIN).unwrap().rule, Rule::Stalled);
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 31 * MIN), None, "waiting on a long tool call");
-
-        // An agent that only waited for a stream took no turns: not stalled.
-        let s = Session::default().call(0, "read", json!({"path": "a"}), "x");
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 60 * MIN), None);
-        // Nor is one whose turns take three minutes each, until it had as many as others.
-        let slow =
-            |turns: i64| (1..=turns).fold(Session::default(), |s, n| s.call(n * 3, "read", json!({"path": "a"}), "x"));
-        assert_eq!(check_rules(&slow(9).evidence(&[]), &lease(), 0, 0, 27 * MIN), None);
-        assert_eq!(check_rules(&slow(10).evidence(&[]), &lease(), 0, 0, 30 * MIN).unwrap().rule, Rule::Stalled);
-    }
-
-    #[test]
-    fn a_session_makes_progress_until_twenty_minutes_pass_without_any() {
-        let s = Session::default()
-            .call(10, "edit", json!({"path": "src/a.py", "old": "a", "new": "b"}), "Edited src/a.py")
-            .call(25, "read", json!({"path": "src/a.py"}), "x = 1");
-        assert!(makes_progress(&s.evidence(&[]), 29 * MIN), "the edit at minute 10 counts");
-        assert!(!makes_progress(&s.evidence(&[]), 30 * MIN), "reading does not");
-        let new = Session::default().call(3, "read", json!({"path": "a"}), "x");
-        assert!(makes_progress(&new.evidence(&[]), 19 * MIN), "a session that began lately is given its time");
-    }
-
-    #[test]
-    fn a_recorded_note_is_progress_as_a_file_change_is() {
-        // A researcher reads and records notes; it may not change files.
-        let mut s = Session::default().call(0, "read", json!({"path": "README.md"}), "readme");
-        for at in [6, 12, 18] {
-            let (at, name, args, result) = read(at);
-            s = s.call(at, name, args, result);
-        }
-        let s = s.call(19, "note", json!({"title": "API notes", "body": "calls"}), "Noted");
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 25 * MIN), None, "a note at minute 19");
-        let mut s = s;
-        for at in [22, 24, 26, 28, 30, 32, 34, 36, 38, 41] {
-            let (at, name, args, result) = read(at);
-            s = s.call(at, name, args, result);
-        }
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 41 * MIN).unwrap().rule, Rule::Stalled);
-    }
-
-    #[test]
-    fn the_same_edit_undone_three_times_flags() {
-        let edit = |old: &str, new: &str| json!({"path": "src/a.py", "old_string": old, "new_string": new});
-        let s = Session::default()
-            .call(1, "edit", edit("x = 1", "x = 2"), "Edited")
-            .call(2, "edit", edit("x = 2", "x = 1"), "Edited")
-            .call(3, "edit", edit("x = 1", "x = 2"), "Edited");
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 4 * MIN), None, "undone twice");
-        let s = s.call(4, "edit", edit("x = 2", "x = 1"), "Edited");
-        let flag = check_rules(&s.evidence(&[]), &lease(), 0, 0, 5 * MIN).unwrap();
-        assert_eq!(flag.rule, Rule::UndoneEdit);
-        assert!(flag.detail.contains("src/a.py"));
-
-        let write = |c: &str| json!({"path": "src/b.py", "content": c});
-        let s = Session::default()
-            .call(1, "write", write("A"), "Wrote")
-            .call(2, "write", write("B"), "Wrote")
-            .call(3, "write", write("A"), "Wrote")
-            .call(4, "write", write("B"), "Wrote")
-            .call(5, "write", write("A"), "Wrote");
-        assert_eq!(check_rules(&s.evidence(&[]), &lease(), 0, 0, 6 * MIN).unwrap().rule, Rule::UndoneEdit);
-    }
-
-    #[test]
-    fn a_write_outside_the_lease_flags() {
-        let inside = Session::default().call(1, "write", json!({"path": "src/a.py", "content": "a"}), "Wrote");
-        assert_eq!(check_rules(&inside.evidence(&[]), &lease(), 0, 0, 2 * MIN), None);
-        let outside = Session::default().call(
-            1,
-            "edit",
-            json!({"path": "README.md", "old_string": "a", "new_string": "b"}),
-            "Edited",
-        );
-        assert_eq!(check_rules(&outside.evidence(&[]), &lease(), 0, 0, 2 * MIN).unwrap().rule, Rule::OutsideLease);
-        let refused = Session::default().call(
-            1,
-            "write",
-            json!({"path": "/work/demo/b-01/docs/x.md", "content": "a"}),
-            "Error: docs/x.md is outside this task's file lease (src/**), so the change was not made.",
-        );
-        let flag = check_rules(&refused.evidence(&[]), &lease(), 0, 0, 2 * MIN).unwrap();
-        assert_eq!(flag.rule, Rule::OutsideLease);
-        assert!(refused.evidence(&[]).calls[0].failed, "a refusal is a failed call");
-    }
-
-    #[test]
-    fn lease_scope_forms_stay_in_parity_with_the_path_rules() {
-        // A trailing-slash directory scope flags only writes outside it.
-        let dir = vec!["src/a/".to_owned()];
-        let inside = Session::default().call(1, "write", json!({"path": "src/a/b.rs", "content": "x"}), "Wrote");
-        assert_eq!(check_rules(&inside.evidence(&[]), &dir, 0, 0, 2 * MIN), None);
-        let outside = Session::default().call(1, "write", json!({"path": "src/ab/b.rs", "content": "x"}), "Wrote");
-        assert_eq!(check_rules(&outside.evidence(&[]), &dir, 0, 0, 2 * MIN).unwrap().rule, Rule::OutsideLease);
-
-        // An empty entry leaves the lease unrestricted, even beside other globs.
-        let any = vec![String::new(), "src/**".to_owned()];
-        let docs = Session::default().call(1, "write", json!({"path": "docs/a.md", "content": "x"}), "Wrote");
-        assert_eq!(check_rules(&docs.evidence(&[]), &any, 0, 0, 2 * MIN), None);
-
-        // Backslashes and padding are normalized as the store normalizes lease scopes.
-        let windows = vec![" src\\a\\ ".to_owned()];
-        let win_in = Session::default().call(1, "write", json!({"path": "src/a/b.rs", "content": "x"}), "Wrote");
-        assert_eq!(check_rules(&win_in.evidence(&[]), &windows, 0, 0, 2 * MIN), None);
-    }
-
-    #[test]
-    fn passed_counts_are_read_from_common_test_runners() {
-        assert_eq!(passed_count("test result: ok. 12 passed; 0 failed"), Some(12));
-        assert_eq!(passed_count("==== 3 failed, 41 passed in 2.1s ===="), Some(41));
-        assert_eq!(passed_count("Summary [ 1.2s] 7 tests run: 7 passed, 0 skipped"), Some(7));
-        assert_eq!(passed_count("all passed"), None);
-    }
-}
+#[path = "rules_tests.rs"]
+pub(crate) mod tests;

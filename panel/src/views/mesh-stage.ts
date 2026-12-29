@@ -16,183 +16,28 @@
 // failed; under reduced motion the ring only flashes. Where the caller can `tell` who a dot is, it
 // says so under the pointer, for the keyboard and after a tap (`mesh-tip.ts`).
 
-import { KeyedList, h, s, setAttr, setAttrs, setText } from '../dom.ts';
+import { h, s, setAttr, setAttrs } from '../dom.ts';
 import { CROWD_ABOVE } from '../mesh.ts';
-import type { BandGeom, Drawing, HubNode, Label, Point, WorkerGeom } from '../mesh.ts';
+import type { Drawing, Point } from '../mesh.ts';
 import { deriveSpikes, newHandoffs } from '../mesh-model.ts';
-import type { Frame, NState, Neuron, Spike } from '../mesh-model.ts';
-import type { PopTone } from '../pops.ts';
-import type { HandoffKind } from '../types.ts';
+import type { Neuron, Spike } from '../mesh-model.ts';
 import { createMeshTip } from './mesh-tip.ts';
-import type { Spot, Told } from './mesh-tip.ts';
+import type { Spot } from './mesh-tip.ts';
+import { newNeuron } from './mesh-stage/neurons.ts';
+import type { AgentEls, Layers } from './mesh-stage/neurons.ts';
+import { bandList, coreLinkList, hubList, labelList, place, placeSquare, workerList } from './mesh-stage/nodes.ts';
+import type { HubItem } from './mesh-stage/nodes.ts';
+import type { Hub, MeshStage, Scene, StageOptions } from './mesh-stage/scene.ts';
+import { KIND_CLASS, SPIKE_POOL, SPREAD_MS, ends } from './mesh-stage/spikes.ts';
 
-/** Spikes in flight at most; a busier moment reuses the oldest. */
-export const SPIKE_POOL = 64;
-/** A push's hand-offs are spread over this long, so they do not all fire at once. */
-const SPREAD_MS = 450;
+export type { Burst, Hub, MeshStage, Scene, StageOptions, WorkerLoad } from './mesh-stage/scene.ts';
+export { SPIKE_POOL } from './mesh-stage/spikes.ts';
+
 /** The width laid out before the first measure (and in tests, where nothing has a size). */
 const DEFAULT_WIDTH = 720;
 /** How long a pop's burst lasts (app.css: m-pop), and its flash under reduced motion. */
 export const POP_MS = 1300;
 export const FLASH_MS = 700;
-
-const KIND_CLASS: Readonly<Record<HandoffKind, string>> = {
-  dispatch: 'mk-d',
-  tool: 'mk-t',
-  result: 'mk-r',
-  finish: 'mk-f',
-  escalate: 'mk-e',
-  review: 'mk-v',
-};
-
-/** Who stands at one of the layout's `masters`. */
-export interface Hub {
-  readonly key: string;
-  /** The agent a click opens; null while there is none. */
-  readonly agent: string | null;
-  /** How it is drawn beside its kind: "n-t". */
-  readonly cls?: string;
-}
-
-/** What runs on a worker now. */
-export interface WorkerLoad {
-  readonly running: number;
-  /** How many commands it takes at once; null when not known. */
-  readonly slots: number | null;
-  readonly state: string;
-}
-
-export interface Scene {
-  readonly frame: Frame;
-  /** In the order of the layout's `masters`. */
-  readonly hubs: readonly Hub[];
-  /** Lays the scene out for a width, filling a height where one is given. */
-  readonly layout: (width: number, fillH?: number) => Drawing;
-  /** Changes with what `layout` lays out: the drawing is laid out again only then. */
-  readonly key: string;
-  readonly selected: string | null;
-  /** Hand-offs the frame does not tell: a review. */
-  readonly more?: readonly Spike[];
-  /** Over how long the frame's hand-offs are spread, when not the usual. */
-  readonly spread?: number;
-  /** How busy each worker is: its node fills up and says how many commands run on it. */
-  readonly load?: ReadonlyMap<string, WorkerLoad>;
-}
-
-export interface StageOptions {
-  /** Each band has an overseer of its own, and the others step back while one is pointed at. */
-  readonly apart: boolean;
-  readonly onBand: (id: string) => void;
-  readonly onAgent?: (id: string) => void;
-  readonly onWorker?: (id: string) => void;
-  /** Who a dot or a worker is. */
-  readonly tell?: (spot: Spot) => Told | null;
-  /** `(prefers-reduced-motion: reduce)`; looked up when left out. */
-  readonly motion?: MediaQueryList | null;
-}
-
-/** What bursts: an agent, and how. */
-export interface Burst {
-  readonly agent: string | null;
-  readonly tone: PopTone;
-}
-
-export interface MeshStage {
-  readonly el: HTMLElement;
-  readonly svg: SVGSVGElement;
-  /** Draws `scene`, and fires what changed since the last one; false when nobody saw it change. */
-  draw(scene: Scene): boolean;
-  /** Forgets the last scene: the next one fires nothing. */
-  reset(): void;
-  pulse(pops: readonly Burst[]): void;
-  /** Makes all bands but this one step back; null: none. */
-  focus(id: string | null): void;
-  /** Whether nothing may move, or nobody sees it move. */
-  still(): boolean;
-  destroy(): void;
-}
-
-interface AgentEls {
-  readonly band: string;
-  readonly g: SVGGElement;
-  readonly halo: SVGCircleElement;
-  readonly dot: SVGCircleElement;
-  /** Its hub to the agent. */
-  readonly ml: SVGLineElement;
-  /** Agent to worker, shown while on a tool. */
-  readonly wl: SVGLineElement;
-  state: NState | '';
-  r: number;
-  x: number;
-  y: number;
-  mx: number;
-  my: number;
-  wx: number;
-  wy: number;
-}
-
-/** Where a band's neurons and their links are: groups of its own where bands stand apart. */
-interface Layers {
-  readonly neurons: SVGGElement;
-  readonly ml: SVGGElement;
-  readonly wl: SVGGElement;
-}
-
-interface HubEls {
-  readonly halo: SVGCircleElement;
-  readonly node: SVGCircleElement;
-  readonly text: SVGTextElement;
-}
-
-interface WorkerEls {
-  readonly rect: SVGRectElement;
-  readonly fill: SVGRectElement;
-  readonly count: SVGTextElement;
-  readonly name: SVGTextElement;
-}
-
-type BandItem = BandGeom & { readonly on: boolean; readonly wide: boolean };
-type WorkerItem = WorkerGeom & { readonly busy: boolean; readonly load: WorkerLoad | null };
-type HubItem = Hub & { readonly at: HubNode; readonly wide: boolean };
-
-function hash(text: string): number {
-  let v = 2166136261;
-  for (let i = 0; i < text.length; i++) v = Math.imul(v ^ text.charCodeAt(i), 16777619);
-  return v >>> 0;
-}
-
-/** Positions a text element on its label. */
-function place(el: SVGTextElement, l: Label | null): void {
-  if (!l) {
-    setAttr(el, 'display', 'none');
-    return;
-  }
-  setAttrs(el, {
-    display: null,
-    x: l.x,
-    y: l.y,
-    'font-size': l.size,
-    'text-anchor': l.anchor === 'start' ? null : l.anchor,
-  });
-  setText(el, l.text);
-}
-
-function placeSquare(rect: SVGRectElement, text: SVGTextElement, w: WorkerGeom, rx: number): void {
-  setAttrs(rect, { x: w.x - w.size / 2, y: w.y - w.size / 2, width: w.size, height: w.size, rx });
-  place(text, w.label);
-}
-
-/** The children of a `parent` that never change, by element. */
-function parts<K extends Element, E>(): { set(k: K, e: E): K; get(k: K): E | undefined } {
-  const all = new WeakMap<K, E>();
-  return {
-    set(k, e) {
-      all.set(k, e);
-      return k;
-    },
-    get: (k) => all.get(k),
-  };
-}
 
 export function reducedMotion(): MediaQueryList | null {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -241,98 +86,11 @@ export function createMeshStage(opts: StageOptions): MeshStage {
   const box = h('div', { class: 'mesh-box' }, svg);
 
   // ---- Keyed parts ----
-  const bandRects = parts<SVGGElement, SVGRectElement>();
-  const bands = new KeyedList<BandItem, SVGGElement>(bandsG, {
-    key: (b) => b.id,
-    create: (b) => {
-      const rect = s('rect', { rx: 10 });
-      return bandRects.set(s('g', { class: 'band', 'data-id': b.id }, rect), rect);
-    },
-    update: (g, b) => {
-      const rect = bandRects.get(g);
-      if (!rect) return;
-      setAttrs(rect, { x: b.rect.x, y: b.rect.y, width: b.rect.w, height: Math.max(0, b.rect.h) });
-      setAttr(g, 'class', b.on ? 'band sel' : 'band');
-    },
-  });
-  const labelTexts = parts<SVGGElement, readonly [SVGTextElement, SVGTextElement, SVGRectElement]>();
-  const labels = new KeyedList<BandItem, SVGGElement>(labelsG, {
-    key: (b) => b.id,
-    create: (b) => {
-      const name = s('text', { class: 'm-btxt' });
-      const count = s('text', { class: 'm-ctxt mono' });
-      const ground = s('rect', { class: 'm-ground', rx: 6 });
-      return labelTexts.set(s('g', { class: 'blab', 'data-id': b.id }, ground, name, count), [name, count, ground]);
-    },
-    update: (g, b) => {
-      const e = labelTexts.get(g);
-      if (!e) return;
-      place(e[0], b.name);
-      place(e[1], b.count);
-      setAttr(g, 'class', b.on ? 'blab sel' : 'blab');
-      // Above the agents, links pass where the words stand: these get a ground of their own.
-      setAttr(e[2], 'display', b.wide ? 'none' : null);
-      if (!b.wide) {
-        const [n, c] = [b.name.box, b.count.box];
-        const x = Math.min(n.x, c.x) - 4;
-        setAttrs(e[2], { x, y: Math.min(n.y, c.y) - 2, width: Math.max(n.x + n.w, c.x + c.w) + 4 - x, height: Math.max(n.h, c.h) + 4 });
-      }
-    },
-  });
-  const coreLinks = new KeyedList<HubItem, SVGLineElement>(coreG, {
-    key: (x) => x.key,
-    create: () => s('line', { class: 'cl' }),
-    update: (line, x) => {
-      const o = layout?.overseer;
-      if (o) setAttrs(line, { x1: o.x, y1: o.y, x2: x.at.x, y2: x.at.y });
-    },
-  });
-  const hubEls = parts<SVGGElement, HubEls>();
-  const hubs = new KeyedList<HubItem, SVGGElement>(hubsG, {
-    key: (x) => x.key,
-    create: (x) => {
-      const halo = s('circle', { class: 'ovh' });
-      const node = s('circle', { class: opts.apart ? 'ov' : 'mn' });
-      const text = s('text', { class: 'm-mtxt' });
-      return hubEls.set(s('g', opts.apart ? { 'data-id': x.key } : null, opts.apart ? halo : null, node, text), { halo, node, text });
-    },
-    update: (g, x) => {
-      const e = hubEls.get(g);
-      if (!e) return;
-      const { at } = x;
-      setAttrs(g, { class: x.cls ? `hub ${x.cls}` : 'hub', 'data-agent': x.agent });
-      setAttrs(e.node, { cx: at.x, cy: at.y, r: at.r });
-      setAttrs(e.halo, { cx: at.x, cy: at.y, r: at.r + (x.wide ? 6 : 3) });
-      place(e.text, at.label);
-    },
-  });
-  const workerEls = parts<SVGGElement, WorkerEls>();
-  const workers = new KeyedList<WorkerItem, SVGGElement>(workersG, {
-    key: (w) => w.name,
-    create: (w) => {
-      const rect = s('rect');
-      const fill = s('rect', { class: 'wk-fill' });
-      const count = s('text', { class: 'wk-n mono', 'text-anchor': 'middle' });
-      const name = s('text', { class: 'm-wtxt mono' });
-      return workerEls.set(s('g', { class: 'wk', 'data-worker': w.name }, rect, fill, count, name), { rect, fill, count, name });
-    },
-    update: (g, w) => {
-      const e = workerEls.get(g);
-      if (!e) return;
-      placeSquare(e.rect, e.name, w, Math.min(12, w.size / 3.5));
-      const { load } = w;
-      const off = load?.state === 'offline';
-      setAttr(g, 'class', `wk${w.busy || (load?.running ?? 0) > 0 ? ' wk-busy' : ''}${off ? ' wk-off' : load?.state === 'draining' ? ' wk-drain' : ''}`);
-      // It fills from the bottom, inside its frame.
-      const room = Math.max(0, w.size - 6);
-      const full = load?.slots ? Math.min(1, load.running / load.slots) : 0;
-      setAttr(e.fill, 'display', full > 0 && !off ? null : 'none');
-      setAttrs(e.fill, { x: w.x - room / 2, y: w.y + room / 2 - room * full, width: room, height: room * full, rx: Math.min(8, w.size / 5) });
-      setAttr(e.count, 'display', load && w.size >= 20 ? null : 'none');
-      setAttrs(e.count, { x: w.x, y: w.y + w.size * 0.12, 'font-size': Math.min(13, w.size * 0.42) });
-      setText(e.count, off ? '–' : String(load?.running ?? ''));
-    },
-  });
+  const bands = bandList(bandsG);
+  const labels = labelList(labelsG);
+  const coreLinks = coreLinkList(coreG, () => layout?.overseer);
+  const hubs = hubList(hubsG, opts.apart);
+  const workers = workerList(workersG);
 
   // ---- State ----
   let scene: Scene | null = null;
@@ -489,16 +247,9 @@ export function createMeshStage(opts: StageOptions): MeshStage {
   const agentEls = (id: string, band: string): AgentEls => {
     let e = agents.get(id);
     if (e) return e;
-    const halo = s('circle', { class: 'ha' });
-    const dot = s('circle', { class: 'nu' });
-    const g = s('g', { class: 'nr', 'data-agent': id }, halo, dot);
-    // Neighbours blink out of step: each neuron starts its cycle at its own point.
-    const delay = `-${(hash(id) % 1500) / 1000}s`;
-    halo.style.animationDelay = delay;
-    dot.style.animationDelay = delay;
-    e = { band, g, halo, dot, ml: s('line', { class: 'ml' }), wl: s('line', { class: 'wl' }), state: '', r: -1, x: NaN, y: NaN, mx: NaN, my: NaN, wx: NaN, wy: NaN };
+    e = newNeuron(id, band);
     const at = layersOf(band);
-    at.neurons.append(g);
+    at.neurons.append(e.g);
     at.ml.append(e.ml);
     at.wl.append(e.wl);
     agents.set(id, e);
@@ -646,37 +397,12 @@ export function createMeshStage(opts: StageOptions): MeshStage {
 
   const back = (band: string): 'on' | null => (focused === null || band === focused ? null : 'on');
 
-  /** Where a hand-off travels: from, to. Where bands stand apart, all goes through their overseers. */
-  function ends(sp: Spike, l: Drawing): readonly [Point, Point] | null {
-    if (sp.kind === 'review') {
-      const m = l.masters[sp.master ?? 0];
-      return m && l.overseer ? [l.overseer, m] : null;
-    }
-    const e = sp.agent === null ? undefined : agents.get(sp.agent);
-    if (!e || Number.isNaN(e.x)) return null;
-    const a: Point = { x: e.x, y: e.y };
-    const hub: Point = { x: e.mx, y: e.my };
-    const w: Point = (sp.worker !== null ? l.workers.find((x) => x.name === sp.worker) : undefined) ?? { x: e.wx, y: e.wy };
-    switch (sp.kind) {
-      case 'dispatch':
-        return [hub, a];
-      case 'tool':
-        return [a, w];
-      case 'result':
-        return [w, a];
-      case 'finish':
-        return [a, l.gate ?? hub];
-      case 'escalate':
-        return [a, l.overseer ?? hub];
-    }
-  }
-
   function fire(list: readonly Spike[], spread: number): void {
     const l = layout;
     if (list.length === 0 || calm() || offscreen || !l) return;
     const batch = list.length > SPIKE_POOL ? list.slice(list.length - SPIKE_POOL) : list;
     batch.forEach((sp, i) => {
-      const at = ends(sp, l);
+      const at = ends(sp, l, agents);
       const line = spikes[cursor];
       if (!at || !line) return;
       const flip = !(flips[cursor] ?? false);

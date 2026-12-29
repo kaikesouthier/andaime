@@ -1,5 +1,6 @@
 // `npm run verify`: checks what the Rust build will embed.
-//   1. dist/ is exactly what a fresh build of the sources gives (so nobody forgets `npm run build`).
+//   1. dist/ and app.css are exactly what a fresh build of the sources gives (so nobody forgets
+//      `npm run build`), and app.css has every file of styles/.
 //   2. Every embedded file exists, and app.css and the HTML only reference fonts the build ships.
 //   3. The HTML loads the right assets and has no inline script or style (the CSP forbids both).
 //   4. The bundles stay within their size budgets.
@@ -8,7 +9,7 @@ import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { EMBEDDED_FILES, FONTS, PANEL_DIR, buildPanel } from './panel-build.ts';
+import { EMBEDDED_FILES, FONTS, PANEL_DIR, STYLES, buildPanel, joinStyles } from './panel-build.ts';
 
 const KB = 1024;
 /**
@@ -183,6 +184,13 @@ async function checkFreshBuild(): Promise<void> {
   }
 }
 
+async function checkStyles(): Promise<void> {
+  if ((await read('app.css')).toString('utf8') !== (await joinStyles())) problems.push('app.css is stale: run npm run build');
+  for (const f of await filesIn(join(PANEL_DIR, 'styles'))) {
+    if (!STYLES.includes(f)) problems.push(`styles/${f} is not in STYLES (scripts/panel-build.ts)`);
+  }
+}
+
 async function checkEmbedded(): Promise<void> {
   for (const [path] of EMBEDDED_FILES) {
     const ok = await stat(join(PANEL_DIR, path)).then((s) => s.isFile(), () => false);
@@ -231,6 +239,7 @@ async function checkBudgets(): Promise<string[]> {
 }
 
 await checkFreshBuild();
+await checkStyles();
 await checkEmbedded();
 await checkHtmlAndFonts();
 const sizes = await checkBudgets();
@@ -239,5 +248,5 @@ if (problems.length > 0) {
   console.error(`\nverify: ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join('\n')}`);
   process.exitCode = 1;
 } else {
-  console.log('\nverify: dist/ matches a fresh build; files, fonts, HTML and budgets are fine.');
+  console.log('\nverify: dist/ and app.css match a fresh build; files, fonts, HTML and budgets are fine.');
 }

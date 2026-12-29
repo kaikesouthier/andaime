@@ -88,8 +88,9 @@ pub type EventStream = BoxStream<'static, Result<StreamEvent, ProviderError>>;
 pub struct ProviderLoad {
     /// Requests at the provider: holding a limiter permit, so starting or streaming.
     pub in_use: u32,
-    /// Requests waiting for the limiter: a permit or their start token. Each already holds its
-    /// execution slot, when the provider's callers use slots.
+    /// Requests waiting for the limiter, for a permit or their start token, that go before one asked for
+    /// now, for the share and at the rank this is asked. Each already holds its execution slot, when the
+    /// provider's callers use slots.
     pub queued: u32,
     /// Time left in a 429 pause, in milliseconds; 0 when not paused.
     pub paused_ms: u64,

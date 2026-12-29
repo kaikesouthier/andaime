@@ -11,7 +11,8 @@
 //! [`Repos::new_to`]: crate::git::Repos::new_to
 
 use super::closing::agent_place;
-use super::{FinishError, FinishTool, text};
+use super::finish::{FinishError, FinishTool};
+use super::text;
 use crate::git::{MAIN, full_sha};
 use crate::run::host::task_dir;
 use crate::run::{Caller, RunCtx, repo};

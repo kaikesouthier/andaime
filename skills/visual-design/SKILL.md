@@ -46,7 +46,7 @@ Answer for each picture. Mend each "no" in what you build or change; an older on
 - Each heading level at least 1.2 times the next one, and at most six sizes on a page.
 - Spaces only from 4, 8, 12, 16, 24, 32, 48, 64, 96 px. Side margin 16 px on a phone, 24 to 32 px above.
 - Contrast 4.5:1 for text, 3:1 from 24 px and for field borders and icons with a meaning, measured in both themes.
-- One accent colour, for what can be pressed. Red, amber and green only for states, always with a word or a sign.
+- One accent colour for what can be pressed, ticks and sliders too (`accent-color`). Red, amber and green only for states, with a word or sign.
 - Figures that are compared stand right-aligned, their column heading too, with `font-variant-numeric: tabular-nums`.
 
 ## More

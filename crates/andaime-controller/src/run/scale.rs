@@ -2,12 +2,14 @@
 //! retired extra can be re-activated instead of creating a row, and when idle extras may be
 //! retired after a quiet period. Pure: no I/O, all times passed in.
 
+use super::Capacity;
 use super::pool::ClusterDemand;
-use super::{Capacity, SpendState};
-use crate::config::MAX_CLUSTER_AGENTS;
 use crate::run::plan::CONTROL_CLUSTER;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+use up::Growth;
+
+mod up;
 
 /// The most extra rows one run may ever create.
 pub const MAX_POOL_EXTRA: u32 = 256;
@@ -20,9 +22,11 @@ pub const DEFAULT_POOL_SCALE_EVERY_SECS: u32 = 30;
 pub const DEFAULT_POOL_SCALE_DOWN_AFTER_SECS: u32 = 180;
 pub const DEFAULT_POOL_MAX_QUEUE_WAIT_MS: u32 = 60_000;
 
-/// The dynamic pool's limits. The feature is off unless `autoscale` is on.
+/// The dynamic pool's limits. It adds nobody unless `autoscale` is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PoolSettings {
+    /// Idle agents move to the clusters that have work (`rebalance_agents`).
+    pub moves: bool,
     pub autoscale: bool,
     pub max_extra: u32,
     pub max_extra_per_cluster: u32,
@@ -35,6 +39,7 @@ pub struct PoolSettings {
 impl Default for PoolSettings {
     fn default() -> Self {
         Self {
+            moves: false,
             autoscale: false,
             max_extra: DEFAULT_POOL_MAX_EXTRA,
             max_extra_per_cluster: DEFAULT_POOL_MAX_EXTRA_PER_CLUSTER,
@@ -74,6 +79,9 @@ pub struct WorkerHeadroom {
     pub rooms: BTreeMap<String, u32>,
     /// The same workers -> how many more agents that build nothing they can have ([`LIGHT_PER_ROOM`]).
     pub light_rooms: BTreeMap<String, u32>,
+    /// The same workers -> how many of their places no command takes now, whoever sits there. Most agents wait for a
+    /// model or for work, and those of all projects together sit on more places than there are.
+    pub unused: BTreeMap<String, u32>,
     /// Configured cluster id -> worker ids (keys of `rooms`) that can run its sandbox.
     pub cluster_workers: BTreeMap<String, Vec<String>>,
 }
@@ -137,7 +145,7 @@ pub struct ScaleDecision {
     pub direction: &'static str,
     /// Units the planner would add/retire; 0 when held.
     pub count: u32,
-    /// `"shortage"`/`"hysteresis"` when count > 0, else the hold reason.
+    /// `"shortage"`/`"urgent"`/`"hysteresis"` when count > 0, else the hold reason.
     pub reason: &'static str,
 }
 
@@ -168,158 +176,16 @@ pub fn plan_scale(view: &ScaleView, pool: &PoolSettings, now: Instant, state: &m
 }
 
 fn scale_up(view: &ScaleView, pool: &PoolSettings, plan: &mut ScalePlan) {
-    // Reason precedence: a capped or warned role reports its budget state even when `routes`
-    // refuses (so `available` is false while `spend` is Capped/Warn).
-    let provider_block = if view.capacity.spend == SpendState::Capped {
-        Some("provider_capped")
-    } else if view.capacity.spend == SpendState::Warn {
-        Some("provider_warn")
-    } else if !view.capacity.available {
-        Some("no_worker_model")
-    } else if view.capacity.congested(pool.max_queue_wait) {
-        Some("provider_queue")
-    } else {
-        None
-    };
-    let ceiling = view.capacity.agent_ceiling();
-    let mut added = 0u32;
-    let extra_rows = u32::try_from(view.extras.len()).unwrap_or(u32::MAX);
-    let mut new_row_budget = pool.max_extra.saturating_sub(extra_rows);
-    let mut free_retired: Vec<&ExtraAgent> = view.extras.iter().filter(|e| e.retired).collect();
-    free_retired.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut clusters = view.clusters.clone();
-    let index: BTreeMap<String, usize> = clusters.iter().enumerate().map(|(i, d)| (d.cluster.clone(), i)).collect();
-    let (mut rooms, mut light_rooms) = (view.worker_headroom.rooms.clone(), view.worker_headroom.light_rooms.clone());
-
-    for i in 0..clusters.len() {
-        let Some(current) = clusters.get(i) else { continue };
-        if current.cluster == CONTROL_CLUSTER || current.configured == 0 {
-            continue;
-        }
-        let cluster = current.cluster.clone();
-        let need = current.runnable.saturating_sub(current.idle);
-        if need == 0 {
-            let reason = if current.deferred_gate > 0 { "gate_wip_limit" } else { "no_shortage" };
-            plan.decisions.push(ScaleDecision { cluster, direction: "up", count: 0, reason });
-            continue;
-        }
-        let active_extras = current.extras;
-        let active_rows = current.agents.saturating_sub(current.retired);
-        let workers: &[String] = view.worker_headroom.cluster_workers.get(&cluster).map_or(&[], Vec::as_slice);
-        let light = view.light.contains(&cluster);
-        // Many of all projects' agents may have nothing to do. Those that only wait for a model do not
-        // stay away for them.
-        let (rooms, there) =
-            if light { (&mut light_rooms, view.at_work) } else { (&mut rooms, view.active_worker_agents) };
-        let provider_room = ceiling.saturating_sub(there.saturating_add(added));
-        let room_here = room_sum(rooms, workers);
-        let held = if view.cluster_paused.contains(&cluster) {
-            Some("cluster_paused")
-        } else if view.gate_saturated && !light {
-            // Adding workers while the gate is saturated only lengthens the queue.
-            Some("gate_backpressure")
-        } else if let Some(reason) = provider_block {
-            Some(reason)
-        } else if provider_room == 0 {
-            Some("provider_streams")
-        } else if room_here == 0 {
-            Some("no_worker_headroom")
-        } else if active_extras >= pool.max_extra_per_cluster {
-            Some("per_cluster_cap")
-        } else if active_rows >= MAX_CLUSTER_AGENTS {
-            Some("cluster_hard_cap")
-        } else if new_row_budget == 0 && free_retired.is_empty() {
-            Some("global_cap")
-        } else {
-            None
-        };
-        if let Some(reason) = held {
-            plan.decisions.push(ScaleDecision { cluster, direction: "up", count: 0, reason });
-            continue;
-        }
-        let want = need
-            .min(pool.step)
-            .min(pool.max_extra_per_cluster.saturating_sub(active_extras))
-            .min(MAX_CLUSTER_AGENTS.saturating_sub(active_rows))
-            .min(provider_room)
-            .min(room_here);
-        let mut applied = 0u32;
-        let mut remaining = want;
-        while remaining > 0 {
-            if (free_retired.is_empty() && new_row_budget == 0) || !take_room(rooms, workers) {
-                break;
-            }
-            let pick = if let Some(pos) = free_retired.iter().position(|e| e.cluster == cluster) {
-                Some(pos)
-            } else if free_retired.is_empty() {
-                None
-            } else {
-                Some(0)
-            };
-            if let Some(pos) = pick {
-                let e = free_retired.remove(pos);
-                if e.cluster == cluster {
-                    if let Some(target) = clusters.get_mut(i) {
-                        target.retired = target.retired.saturating_sub(1);
-                        target.extras = target.extras.saturating_add(1);
-                    }
-                } else {
-                    if let Some(&donor) = index.get(&e.cluster)
-                        && let Some(d) = clusters.get_mut(donor)
-                    {
-                        d.agents = d.agents.saturating_sub(1);
-                        d.retired = d.retired.saturating_sub(1);
-                    }
-                    if let Some(target) = clusters.get_mut(i) {
-                        target.agents = target.agents.saturating_add(1);
-                        target.extras = target.extras.saturating_add(1);
-                    }
-                }
-                plan.reactivate.push(Reactivation { agent: e.id.clone(), cluster: cluster.clone() });
-                added = added.saturating_add(1);
-                applied += 1;
-                remaining -= 1;
-            } else if new_row_budget > 0 {
-                new_row_budget -= 1;
-                if let Some(target) = clusters.get_mut(i) {
-                    target.agents = target.agents.saturating_add(1);
-                    target.extras = target.extras.saturating_add(1);
-                }
-                plan.create.push(Creation { cluster: cluster.clone() });
-                added = added.saturating_add(1);
-                applied += 1;
-                remaining -= 1;
-            } else {
-                break;
-            }
-        }
-        let reason = if applied > 0 { "shortage" } else { "global_cap" };
-        plan.decisions.push(ScaleDecision { cluster, direction: "up", count: applied, reason });
+    let mut growth = Growth::new(view, pool);
+    for at in 0..view.clusters.len() {
+        let decided = growth.grow(at, plan);
+        plan.decisions.extend(decided);
     }
 }
 
 /// The remaining room across `workers`.
 fn room_sum(rooms: &BTreeMap<String, u32>, workers: &[String]) -> u32 {
     workers.iter().fold(0u32, |total, w| total.saturating_add(rooms.get(w).copied().unwrap_or(0)))
-}
-
-/// Debits one unit from the fitting worker with the most room left (first on ties); false when
-/// no fitting worker has room. Shared workers therefore cannot be spent twice across clusters.
-fn take_room(rooms: &mut BTreeMap<String, u32>, workers: &[String]) -> bool {
-    let mut chosen: Option<&String> = None;
-    let mut best = 0u32;
-    for w in workers {
-        let room = rooms.get(w).copied().unwrap_or(0);
-        if room > best {
-            best = room;
-            chosen = Some(w);
-        }
-    }
-    let Some(w) = chosen else { return false };
-    if let Some(room) = rooms.get_mut(w) {
-        *room = room.saturating_sub(1);
-    }
-    true
 }
 
 fn scale_down(view: &ScaleView, pool: &PoolSettings, now: Instant, state: &mut ScaleState, plan: &mut ScalePlan) {
@@ -386,504 +252,5 @@ fn scale_down(view: &ScaleView, pool: &PoolSettings, now: Instant, state: &mut S
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn cluster(name: &str, configured: u32, agents: u32, idle: u32, runnable: u32) -> ClusterDemand {
-        ClusterDemand {
-            cluster: name.into(),
-            configured,
-            agents,
-            idle,
-            movable: 0,
-            ready: runnable,
-            runnable,
-            blocked: 0,
-            running: 0,
-            waiting: 0,
-            sent_back: 0,
-            gate: 0,
-            gate_bound: 0,
-            waiting_soon: 0,
-            paused: 0,
-            idle_pinned: 0,
-            idle_unplaced: 0,
-            deferred_gate: 0,
-            extras: 0,
-            retired: 0,
-        }
-    }
-
-    fn extra(id: &str, cluster: &str, retired: bool) -> ExtraAgent {
-        ExtraAgent { id: id.into(), cluster: cluster.into(), retired, idle: !retired, pinned: false, updated_at: 0 }
-    }
-
-    fn healthy(streams: u32) -> Capacity {
-        Capacity {
-            available: true,
-            spend: SpendState::Normal,
-            budgeted: false,
-            streams,
-            in_use: 0,
-            waiting: 0,
-            longest_wait_ms: 0,
-        }
-    }
-
-    fn view(clusters: Vec<ClusterDemand>, extras: Vec<ExtraAgent>, active: u32, base: u32) -> ScaleView {
-        let mut rooms = BTreeMap::new();
-        rooms.insert("w-1".to_owned(), 5);
-        let cluster_workers =
-            clusters.iter().map(|c| (c.cluster.clone(), vec!["w-1".to_owned()])).collect::<BTreeMap<_, _>>();
-        ScaleView {
-            clusters,
-            extras,
-            cluster_paused: BTreeSet::new(),
-            worker_headroom: WorkerHeadroom { light_rooms: rooms.clone(), rooms, cluster_workers },
-            capacity: healthy(4),
-            active_worker_agents: active,
-            at_work: active,
-            base_total: base,
-            gate_saturated: false,
-            light: BTreeSet::new(),
-            now_ms: 1_000_000,
-        }
-    }
-
-    fn pool() -> PoolSettings {
-        PoolSettings::default()
-    }
-
-    fn up_reason(plan: &ScalePlan, cluster: &str) -> Option<&'static str> {
-        plan.decisions.iter().find(|d| d.cluster == cluster && d.direction == "up").map(|d| d.reason)
-    }
-
-    fn down_reason(plan: &ScalePlan, cluster: &str) -> Option<&'static str> {
-        plan.decisions.iter().find(|d| d.cluster == cluster && d.direction == "down").map(|d| d.reason)
-    }
-
-    #[test]
-    fn scale_up_only_for_shortage_up_to_step_and_caps() {
-        let mut p = pool();
-        p.max_extra = 8;
-        p.max_extra_per_cluster = 2;
-        p.step = 1;
-        let mut v = view(vec![cluster("build", 1, 1, 1, 3)], Vec::new(), 1, 1);
-        let mut state = ScaleState::default();
-        let now = Instant::now();
-
-        let first = plan_scale(&v, &p, now, &mut state);
-        assert_eq!(first.create.len(), 1);
-        assert!(first.reactivate.is_empty() && first.retire.is_empty());
-        assert_eq!(up_reason(&first, "build"), Some("shortage"));
-        assert_eq!(first.decisions.iter().find(|d| d.direction == "up").map(|d| d.count), Some(1));
-
-        // After one active extra: the step still allows one more, up to the per-cluster cap.
-        v.clusters[0].agents = 2;
-        v.clusters[0].extras = 1;
-        v.active_worker_agents = 2;
-        let second = plan_scale(&v, &p, now, &mut state);
-        assert_eq!(second.create.len(), 1);
-        assert_eq!(up_reason(&second, "build"), Some("shortage"));
-
-        // At two active extras the per-cluster cap holds, however large the shortage.
-        v.clusters[0].agents = 3;
-        v.clusters[0].extras = 2;
-        v.active_worker_agents = 3;
-        let capped = plan_scale(&v, &p, now, &mut state);
-        assert!(capped.create.is_empty(), "{capped:?}");
-        assert_eq!(up_reason(&capped, "build"), Some("per_cluster_cap"));
-
-        // A larger per-cluster cap reaches the global pool_max_extra across two clusters.
-        p.max_extra = 1;
-        p.max_extra_per_cluster = 4;
-        p.step = 1;
-        let two = view(vec![cluster("build", 1, 1, 0, 2), cluster("research", 1, 1, 0, 2)], Vec::new(), 2, 2);
-        let global = plan_scale(&two, &p, now, &mut state);
-        assert_eq!(global.create.len(), 1, "only one row fits max_extra=1: {global:?}");
-        assert_eq!(up_reason(&global, "build"), Some("shortage"));
-        assert_eq!(up_reason(&global, "research"), Some("global_cap"));
-
-        // The cluster hard cap holds when agents - retired is MAX_CLUSTER_AGENTS.
-        let mut big = view(vec![cluster("build", 1, 256, 1, 3)], Vec::new(), 256, 1);
-        big.capacity = healthy(200);
-        let hard = plan_scale(&big, &p, now, &mut state);
-        assert!(hard.create.is_empty(), "{hard:?}");
-        assert_eq!(up_reason(&hard, "build"), Some("cluster_hard_cap"));
-    }
-
-    #[test]
-    fn scale_up_respects_provider_ceiling_and_backpressure() {
-        let p = pool();
-        let now = Instant::now();
-        let mut state = ScaleState::default();
-        let base = || view(vec![cluster("build", 1, 1, 0, 2)], Vec::new(), 1, 1);
-
-        let cases = [
-            (Capacity { available: false, ..healthy(4) }, 1, "no_worker_model"),
-            (Capacity { spend: SpendState::Warn, ..healthy(4) }, 1, "provider_warn"),
-            (Capacity { available: false, spend: SpendState::Capped, ..healthy(4) }, 1, "provider_capped"),
-            (Capacity { waiting: 4, ..healthy(4) }, 1, "provider_queue"),
-            (Capacity { longest_wait_ms: 60_000, ..healthy(4) }, 1, "provider_queue"),
-            (healthy(4), 8, "provider_streams"),
-        ];
-        for (capacity, active, reason) in cases {
-            let mut v = base();
-            v.capacity = capacity;
-            v.active_worker_agents = active;
-            let plan = plan_scale(&v, &p, now, &mut state);
-            assert!(plan.create.is_empty(), "{reason}: {plan:?}");
-            assert_eq!(up_reason(&plan, "build"), Some(reason));
-        }
-
-        // One below the ceiling of 2 * streams still adds one.
-        let mut v = base();
-        v.active_worker_agents = 7;
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert_eq!(plan.create.len(), 1);
-        assert_eq!(up_reason(&plan, "build"), Some("shortage"));
-
-        // Queue wait just below the threshold does not block.
-        let mut v = base();
-        v.capacity.longest_wait_ms = 59_999;
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert_eq!(plan.create.len(), 1);
-    }
-
-    #[test]
-    fn scale_up_needs_worker_headroom_and_skips_paused_clusters() {
-        let p = pool();
-        let now = Instant::now();
-        let mut state = ScaleState::default();
-
-        let mut v = view(vec![cluster("build", 1, 1, 0, 3)], Vec::new(), 1, 1);
-        v.worker_headroom.rooms.insert("w-1".into(), 0);
-        let none = plan_scale(&v, &p, now, &mut state);
-        assert!(none.create.is_empty());
-        assert_eq!(up_reason(&none, "build"), Some("no_worker_headroom"));
-
-        // Headroom 1 caps a need of 3 to one addition even with a larger step.
-        let mut p2 = p;
-        p2.step = 3;
-        p2.max_extra_per_cluster = 3;
-        v.worker_headroom.rooms.insert("w-1".into(), 1);
-        let one = plan_scale(&v, &p2, now, &mut state);
-        assert_eq!(one.create.len(), 1);
-        assert_eq!(up_reason(&one, "build"), Some("shortage"));
-
-        // Shared worker room is allocated once: two clusters fitting the same single-slot worker
-        // cannot both add in one pass.
-        let mut shared = view(vec![cluster("build", 1, 1, 0, 2), cluster("research", 1, 1, 0, 2)], Vec::new(), 2, 2);
-        shared.worker_headroom.rooms.insert("w-1".into(), 1);
-        let split = plan_scale(&shared, &p, now, &mut state);
-        assert_eq!(split.create.len(), 1, "one shared worker slot is spent once: {split:?}");
-        assert_eq!(up_reason(&split, "build"), Some("shortage"));
-        assert_eq!(up_reason(&split, "research"), Some("no_worker_headroom"));
-
-        // With two shared slots both clusters can add one; disjoint workers keep their own room.
-        let mut two = shared.clone();
-        two.worker_headroom.rooms.insert("w-2".into(), 1);
-        for workers in two.worker_headroom.cluster_workers.values_mut() {
-            workers.push("w-2".into());
-        }
-        let both = plan_scale(&two, &p, now, &mut state);
-        assert_eq!(both.create.len(), 2, "{both:?}");
-        let mut disjoint = shared;
-        disjoint.worker_headroom.rooms.insert("w-2".into(), 1);
-        disjoint.worker_headroom.cluster_workers.insert("research".into(), vec!["w-2".into()]);
-        let own = plan_scale(&disjoint, &p, now, &mut state);
-        assert_eq!(own.create.len(), 2, "{own:?}");
-
-        let mut paused = view(vec![cluster("build", 1, 1, 0, 3)], Vec::new(), 1, 1);
-        paused.cluster_paused.insert("build".into());
-        let held = plan_scale(&paused, &p, now, &mut state);
-        assert!(held.create.is_empty());
-        assert_eq!(up_reason(&held, "build"), Some("cluster_paused"));
-
-        // The control cluster and a configured=0 cluster never appear in actions or decisions.
-        let off = view(
-            vec![cluster(CONTROL_CLUSTER, 1, 1, 0, 5), cluster("off", 0, 0, 0, 5), cluster("build", 1, 1, 0, 2)],
-            Vec::new(),
-            1,
-            1,
-        );
-        let only = plan_scale(&off, &p, now, &mut state);
-        assert_eq!(only.create.len(), 1);
-        assert_eq!(only.create[0].cluster, "build");
-        assert!(only.decisions.iter().all(|d| d.cluster == "build"), "{:?}", only.decisions);
-    }
-
-    #[test]
-    fn scale_up_reactivates_retired_extras_before_creating_rows() {
-        let mut p = pool();
-        p.step = 2;
-        let now = Instant::now();
-        let mut state = ScaleState::default();
-
-        // Same-cluster retired extra: re-activate it, then create the second unit.
-        let mut v = view(vec![cluster("build", 1, 2, 1, 3)], vec![extra("builder-02", "build", true)], 1, 1);
-        v.clusters[0].retired = 1;
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert_eq!(plan.reactivate, [Reactivation { agent: "builder-02".into(), cluster: "build".into() }]);
-        assert_eq!(plan.create, [Creation { cluster: "build".into() }]);
-
-        // A retired extra of another cluster is re-homed into the cluster with the shortage.
-        let mut p1 = pool();
-        p1.step = 1;
-        let research = cluster("research", 1, 2, 1, 1);
-        let build = cluster("build", 1, 1, 1, 2);
-        let rehome = view(vec![research, build], vec![extra("research-02", "research", true)], 2, 2);
-        let plan = plan_scale(&rehome, &p1, now, &mut state);
-        assert!(plan.create.is_empty(), "{plan:?}");
-        assert_eq!(plan.reactivate, [Reactivation { agent: "research-02".into(), cluster: "build".into() }]);
-
-        // At the global row cap, re-activation is still allowed and creation is not.
-        let mut capped = pool();
-        capped.max_extra = 1;
-        capped.step = 2;
-        let mut v = view(vec![cluster("build", 1, 2, 1, 3)], vec![extra("builder-02", "build", true)], 1, 1);
-        v.clusters[0].retired = 1;
-        let plan = plan_scale(&v, &capped, now, &mut state);
-        assert_eq!(plan.reactivate.len(), 1);
-        assert!(plan.create.is_empty(), "no new row once the extra-row budget is spent: {plan:?}");
-        assert_eq!(up_reason(&plan, "build"), Some("shortage"));
-    }
-
-    #[test]
-    fn scale_down_waits_for_hysteresis_and_tracks_quiet_per_cluster() {
-        let p = pool();
-        let t0 = Instant::now();
-        let mut state = ScaleState::default();
-        let mut quiet = view(vec![cluster("build", 1, 2, 2, 0)], vec![extra("builder-02", "build", false)], 2, 1);
-
-        let start = plan_scale(&quiet, &p, t0, &mut state);
-        assert!(start.retire.is_empty());
-        assert_eq!(down_reason(&start, "build"), Some("quiet_hysteresis"));
-        let just_before = plan_scale(&quiet, &p, t0 + Duration::from_secs(179), &mut state);
-        assert!(just_before.retire.is_empty());
-        assert_eq!(down_reason(&just_before, "build"), Some("quiet_hysteresis"));
-        let due = plan_scale(&quiet, &p, t0 + Duration::from_secs(180), &mut state);
-        assert_eq!(due.retire, [Retirement { agent: "builder-02".into(), cluster: "build".into() }]);
-        assert_eq!(down_reason(&due, "build"), Some("hysteresis"));
-        assert_eq!(due.decisions.iter().find(|d| d.direction == "down").map(|d| d.count), Some(1));
-
-        // Runnable work arriving resets the quiet clock: the next quiet period waits in full.
-        quiet.clusters[0].runnable = 2;
-        quiet.clusters[0].ready = 2;
-        let busy = plan_scale(&quiet, &p, t0 + Duration::from_secs(200), &mut state);
-        assert!(busy.retire.is_empty());
-        assert_eq!(down_reason(&busy, "build"), Some("no_surplus"));
-        assert!(!state.quiet_since.contains_key("build"));
-
-        quiet.clusters[0].runnable = 0;
-        quiet.clusters[0].ready = 0;
-        let t1 = t0 + Duration::from_secs(300);
-        let restarted = plan_scale(&quiet, &p, t1, &mut state);
-        assert_eq!(down_reason(&restarted, "build"), Some("quiet_hysteresis"));
-        let early = plan_scale(&quiet, &p, t1 + Duration::from_secs(179), &mut state);
-        assert!(early.retire.is_empty());
-        let later = plan_scale(&quiet, &p, t1 + Duration::from_secs(180), &mut state);
-        assert_eq!(later.retire.len(), 1);
-    }
-
-    #[test]
-    fn scale_down_never_retires_base_owner_pinned_working_or_just_touched_extras() {
-        let mut p = pool();
-        p.step = 5;
-        p.max_extra_per_cluster = 5;
-        let t0 = Instant::now();
-        let now = t0 + Duration::from_secs(180);
-        let mut state = ScaleState::default();
-
-        // Only the free idle extra is a candidate; pinned, working and already retired rows are not.
-        let mut extras = vec![
-            extra("builder-02", "build", false),
-            ExtraAgent { pinned: true, ..extra("builder-03", "build", false) },
-            ExtraAgent { idle: false, ..extra("builder-04", "build", false) },
-            extra("builder-05", "build", true),
-        ];
-        extras.sort_by(|a, b| a.id.cmp(&b.id));
-        let v = view(vec![cluster("build", 1, 5, 5, 0)], extras, 1, 1);
-        state.quiet_since.insert("build".into(), t0);
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert_eq!(plan.retire, [Retirement { agent: "builder-02".into(), cluster: "build".into() }]);
-
-        // An extra touched within the scale cooldown is not retired.
-        let mut just = view(vec![cluster("build", 1, 2, 2, 0)], vec![extra("builder-02", "build", false)], 2, 1);
-        just.extras[0].updated_at = just.now_ms - 1_000;
-        let touched = plan_scale(&just, &p, now, &mut state);
-        assert!(touched.retire.is_empty(), "{touched:?}");
-        assert_eq!(down_reason(&touched, "build"), Some("cooldown"));
-
-        // At the floor no extra retires.
-        let mut floor = view(vec![cluster("build", 1, 1, 1, 0)], vec![extra("builder-02", "build", false)], 2, 1);
-        let at_floor = plan_scale(&floor, &p, now, &mut state);
-        assert!(at_floor.retire.is_empty(), "{at_floor:?}");
-        assert_eq!(down_reason(&at_floor, "build"), Some("base_floor"));
-
-        // A paused cluster never retires and resets its quiet timer.
-        floor.cluster_paused.insert("build".into());
-        let paused = plan_scale(&floor, &p, now, &mut state);
-        assert!(paused.retire.is_empty());
-        assert_eq!(down_reason(&paused, "build"), Some("cluster_paused"));
-        assert!(!state.quiet_since.contains_key("build"));
-
-        // step caps retirements per pass.
-        let mut p1 = pool();
-        p1.step = 1;
-        let many = view(
-            vec![cluster("build", 1, 4, 4, 0)],
-            vec![
-                extra("builder-02", "build", false),
-                extra("builder-03", "build", false),
-                extra("builder-04", "build", false),
-            ],
-            1,
-            1,
-        );
-        state.quiet_since.insert("build".into(), t0);
-        let stepped = plan_scale(&many, &p1, now, &mut state);
-        assert_eq!(stepped.retire.len(), 1);
-        assert_eq!(stepped.decisions.iter().find(|d| d.direction == "down").map(|d| d.count), Some(1));
-    }
-
-    #[test]
-    fn scale_down_retires_at_most_one_step_and_keeps_the_floor_across_clusters() {
-        let mut p = pool();
-        p.step = 1;
-        let t0 = Instant::now();
-        let now = t0 + Duration::from_secs(180);
-        let mut state = ScaleState::default();
-        state.quiet_since.insert("build".into(), t0);
-        state.quiet_since.insert("research".into(), t0);
-
-        // Both clusters quiet with one active extra each: one retirement per cluster in the pass.
-        let both = view(
-            vec![cluster("build", 1, 2, 2, 0), cluster("research", 1, 2, 2, 0)],
-            vec![extra("builder-02", "build", false), extra("research-02", "research", false)],
-            2,
-            2,
-        );
-        let plan = plan_scale(&both, &p, now, &mut state);
-        assert_eq!(
-            plan.retire,
-            [
-                Retirement { agent: "builder-02".into(), cluster: "build".into() },
-                Retirement { agent: "research-02".into(), cluster: "research".into() },
-            ]
-        );
-
-        // The shared floor is consumed globally: only one above the configured floor retires.
-        let mut scarce = both.clone();
-        scarce.base_total = 3;
-        state.quiet_since.insert("build".into(), t0);
-        state.quiet_since.insert("research".into(), t0);
-        let one = plan_scale(&scarce, &p, now, &mut state);
-        assert_eq!(one.retire, [Retirement { agent: "builder-02".into(), cluster: "build".into() }]);
-        assert_eq!(down_reason(&one, "research"), Some("base_floor"));
-    }
-
-    #[test]
-    fn scale_up_holds_on_gate_saturation_and_gate_deferred_work() {
-        let p = pool();
-        let now = Instant::now();
-        let mut state = ScaleState::default();
-        let mut v = view(vec![cluster("build", 1, 1, 0, 2)], Vec::new(), 1, 1);
-        v.gate_saturated = true;
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert!(plan.create.is_empty(), "{plan:?}");
-        assert_eq!(up_reason(&plan, "build"), Some("gate_backpressure"));
-
-        let mut v = view(vec![cluster("build", 1, 1, 0, 2)], Vec::new(), 1, 1);
-        v.clusters[0].runnable = 0;
-        v.clusters[0].ready = 0;
-        v.clusters[0].deferred_gate = 2;
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert!(plan.create.is_empty(), "{plan:?}");
-        assert_eq!(up_reason(&plan, "build"), Some("gate_wip_limit"));
-    }
-
-    #[test]
-    fn scale_down_keeps_extras_for_gate_and_waiting_work_and_uses_pending_work() {
-        let p = pool();
-        let t0 = Instant::now();
-        let now = t0 + Duration::from_secs(180);
-        let mut state = ScaleState::default();
-
-        // Work in the gate: no extra retires and the quiet timer is reset.
-        let mut gated = cluster("build", 1, 2, 2, 0);
-        gated.gate = 1;
-        gated.gate_bound = 1;
-        state.quiet_since.insert("build".into(), t0);
-        let v = view(vec![gated], vec![extra("builder-02", "build", false)], 2, 1);
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert!(plan.retire.is_empty(), "{plan:?}");
-        assert_eq!(down_reason(&plan, "build"), Some("gate_work"));
-        assert!(!state.quiet_since.contains_key("build"));
-
-        // Waiting work (even not yet waiting-soon) also holds and resets the quiet timer.
-        let mut waiting = cluster("build", 1, 2, 2, 0);
-        waiting.waiting = 1;
-        state.quiet_since.insert("build".into(), t0);
-        let v = view(vec![waiting], vec![extra("builder-02", "build", false)], 2, 1);
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert!(plan.retire.is_empty(), "{plan:?}");
-        assert_eq!(down_reason(&plan, "build"), Some("gate_work"));
-
-        // Sent-back work is pending agent work: 2 idle - 2 sent back = no surplus; 2 idle - 1
-        // sent back = one surplus extra retires.
-        let mut two_back = cluster("build", 1, 2, 2, 0);
-        two_back.sent_back = 2;
-        state.quiet_since.insert("build".into(), t0);
-        let v = view(vec![two_back], vec![extra("builder-02", "build", false)], 2, 1);
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert!(plan.retire.is_empty(), "{plan:?}");
-        assert_eq!(down_reason(&plan, "build"), Some("no_surplus"));
-
-        let mut one_back = cluster("build", 1, 2, 2, 0);
-        one_back.sent_back = 1;
-        state.quiet_since.insert("build".into(), t0);
-        let v = view(vec![one_back], vec![extra("builder-02", "build", false)], 2, 1);
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert_eq!(plan.retire.len(), 1, "{plan:?}");
-        assert_eq!(down_reason(&plan, "build"), Some("hysteresis"));
-
-        // One piece of work that waits keeps one extra, not all of them.
-        let mut much = cluster("build", 1, 5, 5, 0);
-        much.waiting = 1;
-        let extras = (2..=5).map(|n| extra(&format!("builder-0{n}"), "build", false)).collect();
-        state.quiet_since.insert("build".into(), t0);
-        let plan = plan_scale(&view(vec![much], extras, 5, 1), &PoolSettings { step: 9, ..p }, now, &mut state);
-        assert_eq!(plan.retire.len(), 3, "{plan:?}");
-    }
-
-    #[test]
-    fn those_that_build_nothing_have_room_of_their_own_and_wait_for_no_gate() {
-        let p = PoolSettings { step: 32, max_extra: 100, max_extra_per_cluster: 100, ..pool() };
-        let now = Instant::now();
-        let mut state = ScaleState::default();
-        let clusters = || vec![cluster("build", 10, 10, 0, 5), cluster("study", 10, 10, 0, 40)];
-        let counts = |plan: &ScalePlan| {
-            let of = |id: &str| plan.create.iter().filter(|c| c.cluster == id).count();
-            (of("build"), of("study"))
-        };
-
-        // The worker is full of agents, most without a task, and so is the model's ceiling.
-        let mut v = view(clusters(), Vec::new(), 90, 20);
-        v.capacity = healthy(45);
-        (v.at_work, v.gate_saturated) = (20, true);
-        v.light.insert("study".into());
-        v.worker_headroom.rooms.insert("w-1".into(), 0);
-        v.worker_headroom.light_rooms.insert("w-1".into(), 60);
-        let plan = plan_scale(&v, &p, now, &mut state);
-        assert_eq!(counts(&plan), (0, 32), "{plan:?}");
-        assert_eq!(up_reason(&plan, "build"), Some("gate_backpressure"));
-
-        // Their own room ends too, and so do the streams that are really used.
-        v.worker_headroom.light_rooms.insert("w-1".into(), 7);
-        assert_eq!(counts(&plan_scale(&v, &p, now, &mut state)), (0, 7));
-        v.worker_headroom.light_rooms.insert("w-1".into(), 60);
-        v.at_work = 88;
-        assert_eq!(counts(&plan_scale(&v, &p, now, &mut state)), (0, 2));
-    }
-}
+#[path = "scale_tests.rs"]
+mod tests;

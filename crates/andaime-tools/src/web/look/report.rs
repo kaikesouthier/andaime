@@ -16,7 +16,17 @@ const LINE: usize = 500;
 /// The most problems the metadata names one by one.
 const FOUND: usize = 80;
 /// Bytes of the answer kept free for its last two paragraphs.
-const CLOSING: usize = 800;
+const CLOSING: usize = 900;
+/// What to do about a page that wants to know who asks.
+const SIGN_IN_FIRST: &str = "Next: sign in, then look again.";
+/// What to do about a page that is not for whoever asked.
+const SIGN_IN_AS_ANOTHER: &str = "Next: sign in as somebody who may see this page, then look again. It is there, but not for whoever asked: \
+     a customer's page needs a customer's account, say, and an administrator's page one of theirs, each in a call of its own.";
+/// How to sign in.
+const SIGN_IN: &str = " With `sign_in`: {\"page\": \"/login\", \"actions\": [{\"type\": \"#email\", \"text\": \
+     \"ana@example.com\"}, .., {\"click\": \"button[type=submit]\"}]} the browser signs in once, on the project's own \
+     form, and then opens every page. The account must be there: let `start` make it, or sign up on the form. A \
+     session in `cookies` only works if the server that `start` starts knows it.";
 
 /// The server the pages came from.
 pub(super) struct Server {
@@ -258,8 +268,15 @@ fn views(n: usize) -> String {
 
 /// What to do next, in a sentence.
 fn next(seen: &[Seen], own_server: bool, looked: bool, problems: bool) -> String {
+    let refused = !looked && seen.iter().any(|s| s.status == Some(403));
     let missing = seen.iter().any(|s| s.status.is_some_and(|s| s == 404));
-    let what = if !looked && missing && !own_server {
+    let closed = |s: &Seen| s.status == Some(401) || s.problems.iter().any(|p| p.kind == Kind::SignIn);
+    let closed = !looked && seen.iter().any(closed);
+    let what = if closed {
+        SIGN_IN_FIRST
+    } else if refused {
+        SIGN_IN_AS_ANOTHER
+    } else if !looked && missing && !own_server {
         "Next: check the folder and the path; the folder has no such page. It must be the one the build writes, with \
          the pages as HTML files. A project that answers with a server of its own (Next.js, say) has none: give its \
          command as `start`, with its `port`."
@@ -282,7 +299,8 @@ fn next(seen: &[Seen], own_server: bool, looked: bool, problems: bool) -> String
     } else {
         ""
     };
-    format!("\n\n{what}{dead}")
+    let how = if closed || refused { SIGN_IN } else { "" };
+    format!("\n\n{what}{how}{dead}")
 }
 
 /// `text` in at most `max` characters.
@@ -398,6 +416,21 @@ mod tests {
         assert!(!out.is_error && out.metadata["looked"] == true, "the not-found page was looked at on purpose");
         assert!(out.metadata.get("found").is_none(), "it is no page of the project: {}", out.metadata);
         assert_eq!(out.metadata["opened"], json!(["/"]));
+
+        // Seen live: "make the page answer" sent builders to their server, which had answered.
+        let mut closed = seen("/servers", 375, &[]);
+        closed.status = Some(401);
+        let out = told(vec![closed.clone()]);
+        assert!(out.is_error && out.content.contains("sign in, then look again. With `sign_in`: "), "{}", out.content);
+        // Seen live: who had signed in as the administrator was told to sign in, on a customer's page.
+        closed.status = Some(403);
+        let out = told(vec![closed]);
+        assert!(out.is_error && out.content.contains("sign in as somebody who may see this page"), "{}", out.content);
+        assert!(
+            out.content.contains("own. With `sign_in`: ") && !out.content.contains("sign in, then"),
+            "{}",
+            out.content
+        );
 
         let mut down = seen("/", 375, &[]);
         (down.failed, down.shot, down.status) = (Some("net::ERR_EMPTY_RESPONSE".into()), None, None);

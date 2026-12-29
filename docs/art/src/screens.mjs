@@ -55,8 +55,8 @@ export async function shots(browser, out) {
   mkdirSync(out, { recursive: true });
   for (const theme of ['dark', 'light']) {
     const tail = theme === 'light' ? '-light' : '';
-    const take = async (name, path, act, { width = 1440, height = 900, scale = 2, clip } = {}) => {
-      const stage = await openStage(pictures);
+    const take = async (name, path, act, { width = 1440, height = 900, scale = 2, clip, facts } = {}) => {
+      const stage = await openStage(pictures, facts);
       const page = await browser.open({ width, height, scale, theme });
       await page.goto(stage.url + path);
       await wait(1800);
@@ -73,6 +73,7 @@ export async function shots(browser, out) {
       stage.push();
       await wait(900);
     });
+    await take('all', '/all', undefined, { height: 890, facts: { several: true } });
     await take('mesh', HOME, async (page) => {
       const at = await spot(page, `document.querySelector('.mesh')`);
       await page.move(at.left + 5, at.top + 5);

@@ -17,6 +17,10 @@ Compare this with what the handler reads. Most forms that "do nothing" fail here
 | `<button>` inside a form without `type` | It submits the form. Give every other button `type="button"`. |
 | `<input type="date">` | `2026-03-01`, without time or zone. |
 
+Whatever the handler refuses to do without carries `required` in the page, a box for terms or for "yes, delete it" too.
+Then the browser stops at the field. Without it the visitor lands on an error page and has to go back. The handler's own
+check stays.
+
 Traps with values:
 
 - `new Date('2026-03-01')` is midnight UTC, `new Date('2026-03-01T00:00')` is local midnight. West of UTC the first one

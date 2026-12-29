@@ -97,6 +97,7 @@ fn settings(agents: u32) -> RunSettings {
         gate: andaime_controller::run::GateSettings::default(),
         pool: andaime_controller::run::scale::PoolSettings::default(),
         helpers: andaime_store::HelperLimits::default(),
+        critic: andaime_controller::config::CriticSection::default(),
         review_every: Duration::from_secs(900),
         max_turns: 50,
         compact_at_pct: 60,

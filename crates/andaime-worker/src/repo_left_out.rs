@@ -12,8 +12,13 @@
 //! an editor's copy in it. So [`LITTER`] and the folders that call themselves a cache stay out
 //! without a word, and a program that a build made is named like a file that is too large. A project
 //! that wants one of these all the same says so in its `.gitignore` (`!name`).
+//!
+//! [`OWN`] is the machine's: what it lays into a checkout for the agent alone. It is in no commit, whatever a
+//! project says, and leaves the branch where one has it. Seen live: once it was on main, every other piece of work
+//! met a conflict in notes that were nobody's.
 
-use super::{Checkout, Git, MAX_READ, names};
+use super::git::{Checkout, Git, MAX_READ};
+use super::merge::names;
 use andaime_tools::PathGuard;
 use std::path::Path;
 
@@ -24,8 +29,14 @@ pub(super) const MAX_FILE_BYTES: u64 = 20 << 20;
 const BUILT_BYTES: u64 = 1 << 20;
 
 /// What nobody means to commit, as lines of [`EXCLUDE`]; [`is_litter`] says the same of a path.
-const LITTER: [&str; 7] =
-    ["__pycache__/", ".pytest_cache/", "node_modules/", "*.py[co]", "*.orig", "*.rej", ".DS_Store"];
+const LITTER: [&str; 8] =
+    ["/.andaime/", "__pycache__/", ".pytest_cache/", "node_modules/", "*.py[co]", "*.orig", "*.rej", ".DS_Store"];
+
+/// The folder at the top of a checkout with what the controller lays there for its agent.
+pub(super) const OWN: &str = ".andaime";
+
+/// For `git diff`: everything but [`OWN`].
+pub(super) const NOT_OWN: &str = ":(top,exclude).andaime";
 
 /// The file by which a folder says that everything in it can be made again (bford.info/cachedir).
 const CACHE_TAG: &str = "/CACHEDIR.TAG";
@@ -52,10 +63,16 @@ fn is_program(head: &[u8]) -> bool {
     head.starts_with(b"\x7fELF") || head.starts_with(b"MZ")
 }
 
+/// Whether `path` is in [`OWN`].
+pub(super) fn is_own(path: &str) -> bool {
+    path.strip_prefix(OWN).is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// Whether [`LITTER`] names `path`.
 fn is_litter(path: &str) -> bool {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-    folders.split('/').any(|folder| matches!(folder, "__pycache__" | ".pytest_cache" | "node_modules"))
+    is_own(path)
+        || folders.split('/').any(|folder| matches!(folder, "__pycache__" | ".pytest_cache" | "node_modules"))
         || [".pyc", ".pyo", ".orig", ".rej"].iter().any(|end| name.ends_with(end))
         || name == ".DS_Store"
 }
@@ -139,12 +156,20 @@ impl LeftOut {
 }
 
 impl Git<'_> {
+    /// Takes what is in [`OWN`] out of what is staged, also out of a conflict. The files stay where they are.
+    async fn drop_own(&self, co: &Checkout) -> Result<(), String> {
+        let own = format!(":(top,literal){OWN}");
+        let args = ["rm", "-r", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", &own];
+        self.ok(co, &args).await.map(drop)
+    }
+
     /// Keeps crash dumps and files that are too large out of the commit to come. New ones are
     /// ignored in this checkout while they are what they are: a small sample in the place of a
     /// large file goes in. A dump that the branch brought in an earlier commit is taken out of it,
     /// but one that is on main stays: the project wants it. A large file that git has already is
     /// no matter while nobody changes it.
     pub(super) async fn leave_out(&self, co: &Checkout) -> Result<LeftOut, String> {
+        self.drop_own(co).await?;
         // All of the names or an error: one that is missing here would go in.
         let keep = usize::try_from(MAX_READ).unwrap_or(usize::MAX);
         // What the project ignores, but not what this checkout does.

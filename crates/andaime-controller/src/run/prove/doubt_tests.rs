@@ -1,15 +1,20 @@
 //! A builder who says that the test is wrong, and a test that mending does not help.
 
+use super::record::DAY_MS;
 use super::*;
 use crate::brief;
 use crate::run::host::WorkerLink;
+use crate::run::overseer::digest;
+use crate::run::plan::RetireTask;
 use crate::run::prove::loop_tests::{Loop, Piece, asked_for};
 use crate::run::prove::round;
 use crate::run::prove::tool::{ProveTool, tell_builder};
 use crate::run::prove::write::tell_writer;
-use crate::run::{ControllerTool, ModelRole, RunEvent};
+use crate::run::{Caller, ControllerTool, LiveSessions, ModelRole, RunEvent};
+use andaime_agent::Role;
 use andaime_store::{FailureInfo, NewTask, TaskData, TaskState};
 use serde_json::json;
+use std::collections::{HashSet, VecDeque};
 
 impl Loop {
     async fn doubt(&self, id: &str) -> Doubt {
@@ -78,6 +83,28 @@ async fn a_builder_who_says_that_the_test_is_wrong_is_heard_before_the_next_is_s
     l.look().await;
     assert_eq!(asked_for(&l.look().await), ["A"], "it was heard");
     assert_eq!(l.kit.script.requests(), 1);
+}
+
+/// Seen live: a look found that no step asks for the certificate on a page. The owner said that the page shows it, and
+/// the test was mended all the same.
+#[tokio::test]
+async fn the_owners_word_goes_before_what_a_look_found_without_it() {
+    let mut l = Loop::new(&["A"]).await;
+    let store = l.kit.ctx.store.clone();
+    let first = l.look().await.remove(0).task.id;
+    l.hands_back(&first, "The test is wrong: no step says that the page names a plan").await;
+    l.doubts("no step says that the page names a plan");
+    for _ in 0..3 {
+        assert!(l.look().await.is_empty(), "nobody builds");
+    }
+    let (mend, _) = l.writer("A").await;
+
+    store.set_outcome_state("demo", "A", andaime_store::OutcomeState::Stuck, "its test is wrong").await.unwrap();
+    assert!(store.answer_outcome("demo", "A", "The page names the plan.").await.unwrap());
+    owner_decided(&l.kit.ctx, "A").await.unwrap();
+    assert_eq!(asked_for(&l.look().await), ["A"], "the product is worked on");
+    assert!(l.writers().await.is_empty(), "the mend ends");
+    assert_eq!(store.task(&mend).await.unwrap().unwrap().state, TaskState::Replaced);
 }
 
 /// Seen live: a goal waited for another one, and its test looked for two pages with one title on a site that had none.
@@ -153,10 +180,12 @@ async fn a_recipe_by_which_nothing_starts_is_mended_once_a_builder_says_so() {
     }
 
     // Once it starts, its test is not doubted any more, whoever mended the recipe.
-    let (_, now) = crate::run::prove::recipe(&l.kit.ctx).await.unwrap().unwrap();
+    let (_, mut now) = crate::run::prove::recipe(&l.kit.ctx).await.unwrap().unwrap();
+    now.start_secs += 1;
     store.put_proof("demo", None, serde_json::to_value(now).unwrap(), "the test of B").await.unwrap();
     store.set_task_state(&task.id, TaskState::Replaced, None).await.unwrap();
     *l.bench.unbuilt.lock().unwrap() = false;
+    assert!(l.look().await.is_empty(), "it is tried first");
     assert_eq!(asked_for(&l.look().await), ["A"], "it is built");
     let doubt = l.doubt("A").await;
     assert!(doubt.wrong.is_empty() && !doubt.starts, "{doubt:?}");
@@ -262,6 +291,114 @@ async fn a_change_whose_task_demands_another_test_is_heard_once_it_is_on_main() 
     assert!(l.finish(&caller, "w1", right).await.end);
     assert_eq!(asked_for(&l.look().await), ["A"]);
     assert_eq!(l.kit.script.requests(), 1);
+}
+
+/// Seen live: the overseer took the mends of two tests for duplicates of a repair of the product. Then the tests counted
+/// as looked at, and builders were sent after faults that the product did not have.
+#[tokio::test]
+async fn the_mend_of_a_wrong_test_is_no_duplicate_and_is_made_again_when_it_is_taken_away() {
+    let mut l = Loop::new(&["A"]).await;
+    let piece = l.look().await.remove(0).task.id;
+    l.doubts("it types a name");
+    l.merge(&piece).await;
+    assert!(l.look().await.is_empty() && l.look().await.is_empty());
+    let first = l.writers().await.remove(0).1.id;
+    let ctx = l.kit.ctx.clone();
+    let told = digest(&ctx, &VecDeque::new(), &HashSet::new()).await.unwrap();
+    assert!(told.contains(&format!("its test is wrong there, not the product: {first} mends it")), "{told}");
+
+    let overseer = Caller { agent: "overseer".into(), session: 1, role: Role::Overseer, task: None };
+    let tool = RetireTask::new(LiveSessions::none());
+    let args = json!({"task": first, "reason": "a repair of the backend covers it"});
+    let answer = tool.call(&ctx, &overseer, "x", &args).await;
+    assert!(answer.is_error && answer.content.contains("The test of A was compared"), "{}", answer.content);
+
+    // The owner may.
+    ctx.store.retire_task(ctx.run_id, &first, "not now").await.unwrap().unwrap();
+    assert!(l.look().await.is_empty(), "nobody builds");
+    let second = l.writers().await.remove(0).1;
+    assert!(second.id != first && second.title.starts_with("Mend the test of A: "), "{second:?}");
+
+    // One that an agent has can be taken from it, and has been looked at then.
+    l.give(&second).await;
+    ctx.store.start_agent_session("research-01", "task", Some(&second.id), "packet").await.unwrap();
+    assert_eq!(waiting_mend(&ctx, &second).await.unwrap(), None);
+    ctx.store.retire_task(ctx.run_id, &second.id, "it goes nowhere").await.unwrap().unwrap();
+    assert_eq!(asked_for(&l.look().await), ["A"]);
+}
+
+/// Seen live: from one change on somebody has to accept the terms of a game before it starts. The tests of four
+/// outcomes start one and stopped in the same words, so three of them waited for the mend of the first, which helped
+/// none of them.
+#[tokio::test]
+async fn tests_that_have_to_follow_one_change_are_mended_side_by_side() {
+    let mut l = after_a_change_that_two_tests_have_to_follow().await;
+    for _ in 0..2 {
+        l.doubts("it ticks nothing");
+    }
+    for _ in 0..4 {
+        assert!(l.look().await.is_empty(), "nobody takes the change back");
+    }
+    let mut mended: Vec<String> = l.writers().await.into_iter().map(|(_, task)| task.title).collect();
+    mended.sort();
+    assert!(mended.len() == 2 && mended[1].starts_with("Mend the test of B: "), "{mended:?}");
+}
+
+/// Two outcomes that need nothing of each other worked, and stop in the same words since a change landed whose builder
+/// says that both tests have to change.
+async fn after_a_change_that_two_tests_have_to_follow() -> Loop {
+    let mut l = Loop::new(&[]).await;
+    for (rank, id) in (1..).zip(["A", "B"]) {
+        l.tested(id, rank, &[]).await;
+    }
+    *l.bench.green.lock().unwrap() = 3;
+    assert!(l.look().await.is_empty());
+    let says = "Somebody accepts the terms. The test of A has to change: it ticks nothing. The test of B has to \
+                change: it ticks nothing";
+    let task = NewTask {
+        key: "k".into(),
+        cluster: "core".into(),
+        title: "Accept the terms".into(),
+        kind: "build".into(),
+        priority: "normal".into(),
+        deps: Vec::new(),
+        data: TaskData { result: Some(json!({ "done": says })), ..TaskData::default() },
+    };
+    let id = l.kit.ctx.store.add_tasks(l.kit.ctx.run_id, vec![task]).await.unwrap().unwrap().remove(0);
+    l.merge(&id).await;
+    *l.bench.green.lock().unwrap() = 1;
+    round::ask_now(&l.kit.ctx).await.unwrap();
+    l
+}
+
+/// Seen live: three outcomes broke when every form began to check its token. For one the product was at fault, and while
+/// that was repaired nobody read that the test of another was found wrong, nor would have for eight hours.
+#[tokio::test]
+async fn a_test_in_question_does_not_wait_for_the_repair_of_what_broke_with_it() {
+    let mut l = after_a_change_that_two_tests_have_to_follow().await;
+    // Whichever is asked about first: of one the product is wrong, of the other the test.
+    l.auditor_says(json!({"decision": "approve", "reasons": []}));
+    l.doubts("it ticks nothing");
+    let mut built = Vec::new();
+    for _ in 0..4 {
+        built.extend(l.look().await.iter().map(|piece| piece.outcome().to_owned()));
+    }
+    let mended: Vec<String> = l.writers().await.into_iter().map(|(_, task)| task.title).collect();
+    assert!(built.len() == 1 && mended.len() == 1, "{built:?} {mended:?}");
+    assert!(!mended[0].starts_with(&format!("Mend the test of {}: ", built[0])), "{built:?} {mended:?}");
+    assert_eq!(l.kit.script.requests(), 2, "each is asked about once");
+}
+
+/// Both tests are right: one builder repairs what broke both, and the other outcome waits for it.
+#[tokio::test]
+async fn where_both_tests_are_right_one_repair_is_enough() {
+    let mut l = after_a_change_that_two_tests_have_to_follow().await;
+    let mut built = Vec::new();
+    for _ in 0..4 {
+        built.extend(l.look().await.iter().map(|piece| piece.outcome().to_owned()));
+    }
+    assert_eq!((built.len(), l.kit.script.requests()), (1, 2), "{built:?}");
+    assert!(l.writers().await.is_empty());
 }
 
 /// Seen live: a test asked for an address that runs commands on a customer's machine. Its builders played that, for

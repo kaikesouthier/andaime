@@ -1,5 +1,7 @@
 //! Worker control channels and their session loops.
 
+mod listener;
+
 use super::{Conn, Hub, HubEvent, SESSION_QUEUE, clean_name};
 use crate::serve::Peer;
 use andaime_proto::{Capabilities, ControllerMsg, Load, WorkerMsg};
@@ -7,19 +9,17 @@ use andaime_store::{ExecRow, ExecState, Level, NewEvent, WorkerState};
 use axum::extract::ws::{Message, WebSocket};
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
+use listener::Listener;
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tracing::Instrument;
 
 /// A new connection has this long to say who it is.
 const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Results of one worker that are being stored at once; the rest wait on its connection.
-const RESULTS_AT_ONCE: usize = 32;
 
 struct Session {
     worker_id: String,
@@ -82,22 +82,63 @@ impl Hub {
         mut sink: SplitSink<WebSocket, Message>,
         mut stream: SplitStream<WebSocket>,
     ) {
-        let worker_id = s.worker_id.clone();
+        let worker_id = s.worker_id.as_str();
+        let draining = self.is_draining(worker_id).await;
+        let (tx, rx) = mpsc::channel::<ControllerMsg>(SESSION_QUEUE);
+        let conn_id = self.enter(&s, tx, draining);
+        let left = self.is_back(worker_id);
+        if !self.welcome(&s, conn_id, draining, &mut sink).await {
+            self.end_session(&s, conn_id).await;
+            return;
+        }
+        self.tell_connected(&s).await;
+        let mut writer = tokio::spawn(write_out(rx, sink));
+
+        self.cancel_given_up(worker_id, conn_id, &running).await;
+        self.clear_left(worker_id, left).await;
+        // Re-send what it never answered, except what it says it is still running.
+        self.resend_open(worker_id, &running, false).await;
+        let mut listener = Listener::new(&self, &s, conn_id);
+        loop {
+            let msg = tokio::select! {
+                m = next_msg(&mut stream) => m,
+                // The writer ends when the hub dropped the connection (replaced, reaped, stuck).
+                _ = &mut writer => break,
+                () = self.shutdown.cancelled() => break,
+            };
+            let Some(msg) = msg else { break };
+            if !listener.hear(msg).await {
+                break;
+            }
+        }
+        // Dropping the sender lets the writer close the socket.
+        self.drop_connection_if(worker_id, conn_id);
+        if !writer.is_finished() && tokio::time::timeout(Duration::from_secs(2), &mut writer).await.is_err() {
+            writer.abort();
+        }
+        self.end_session(&s, conn_id).await;
+    }
+
+    /// Whether the worker takes no work for now, by the owner's word or a quarantine.
+    async fn is_draining(&self, worker_id: &str) -> bool {
         // Remember a durable quarantine (also across a controller restart) before deciding
         // whether this connection takes work; a quarantined worker is drained like an owner
         // drain, but stays connected for doctor and repair calls.
-        self.refresh_quarantine(&worker_id).await;
-        let quarantined = self.cached_quarantined(&worker_id);
+        self.refresh_quarantine(worker_id).await;
+        let quarantined = self.cached_quarantined(worker_id);
         // A drain outlives the connection: the owner asked for it, not this session.
-        let draining = match self.store.worker(&worker_id).await {
+        match self.store.worker(worker_id).await {
             Ok(Some(w)) => w.draining || quarantined,
             Ok(None) => quarantined,
             Err(e) => {
                 tracing::warn!(error = %e, "could not read the worker's state");
                 quarantined
             }
-        };
-        let (tx, mut rx) = mpsc::channel::<ControllerMsg>(SESSION_QUEUE);
+        }
+    }
+
+    /// Makes `s` the connection of its worker, whose messages go to `tx`. Returns the connection's id.
+    fn enter(&self, s: &Session, tx: mpsc::Sender<ControllerMsg>, draining: bool) -> u64 {
         let conn_id = self.next_conn.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
         let conn = Conn {
@@ -112,37 +153,51 @@ impl Hub {
             capabilities: s.capabilities.clone(),
             load: Load::default(),
         };
-        if self.conns().insert(worker_id.clone(), conn).is_some() {
+        if self.conns().insert(s.worker_id.clone(), conn).is_some() {
             tracing::info!("a new connection replaces the old one");
         }
-        let left = self.is_back(&worker_id);
-        // A revoke between admission and the insert above found no connection to drop: look again.
+        conn_id
+    }
+
+    /// Welcomes the worker and tells it whether it drains. Whether the session goes on: not if the worker was
+    /// revoked meanwhile, or is gone again.
+    async fn welcome(
+        &self,
+        s: &Session,
+        conn_id: u64,
+        draining: bool,
+        sink: &mut SplitSink<WebSocket, Message>,
+    ) -> bool {
+        let worker_id = &s.worker_id;
+        // A revoke between admission and the insert in `enter` found no connection to drop: look again.
         if let Err(reason) = self.worker_of(&s.peer).await {
             tracing::warn!(%reason, "the worker was revoked while connecting");
-            let _ = send(&mut sink, &ControllerMsg::Refused { reason }).await;
-            self.drop_connection_if(&worker_id, conn_id);
-            self.end_session(&s, conn_id).await;
-            return;
+            let _ = send(sink, &ControllerMsg::Refused { reason }).await;
+            self.drop_connection_if(worker_id, conn_id);
+            return false;
         }
         let caps = encode_state("capabilities", &s.capabilities);
-        if let Err(e) = self.store.worker_connected(&worker_id, &s.peer.addr.to_string(), &caps).await {
+        if let Err(e) = self.store.worker_connected(worker_id, &s.peer.addr.to_string(), &caps).await {
             tracing::warn!(error = %e, "could not record the connection");
         }
         let heartbeat_secs = u32::try_from(self.heartbeat.as_secs()).unwrap_or(u32::MAX);
-        if !send(&mut sink, &ControllerMsg::Welcome { worker_id: worker_id.clone(), heartbeat_secs }).await {
-            self.end_session(&s, conn_id).await;
-            return;
+        if !send(sink, &ControllerMsg::Welcome { worker_id: worker_id.clone(), heartbeat_secs }).await {
+            return false;
         }
         // The worker keeps its drain across reconnects, so tell it either way: an undrain sent
         // while it was away reaches it now.
         let state = if draining { ControllerMsg::Drain } else { ControllerMsg::Undrain };
-        if !send(&mut sink, &state).await {
-            self.end_session(&s, conn_id).await;
-            return;
+        if !send(sink, &state).await {
+            return false;
         }
-        if draining && let Err(e) = self.store.set_worker_state(&worker_id, WorkerState::Draining).await {
+        if draining && let Err(e) = self.store.set_worker_state(worker_id, WorkerState::Draining).await {
             tracing::warn!(error = %e, "could not record the drain");
         }
+        true
+    }
+
+    async fn tell_connected(&self, s: &Session) {
+        let worker_id = &s.worker_id;
         tracing::info!(name = %s.name, "worker connected");
         self.event(NewEvent {
             level: Level::Info,
@@ -154,109 +209,6 @@ impl Hub {
         })
         .await;
         self.emit(HubEvent::Workers);
-
-        let mut writer = tokio::spawn(async move {
-            while let Some(msg) = rx.recv().await {
-                if !send(&mut sink, &msg).await {
-                    break;
-                }
-            }
-            if let Err(e) = sink.close().await {
-                tracing::debug!(error = %e, "closing a session");
-            }
-        });
-
-        self.cancel_given_up(&worker_id, conn_id, &running).await;
-        self.clear_left(&worker_id, left).await;
-        // Re-send what it never answered, except what it says it is still running.
-        self.resend_open(&worker_id, &running, false).await;
-        let results = Arc::new(Semaphore::new(RESULTS_AT_ONCE));
-        // The worker turned an exec away for being too busy: send open ones again after a call ends.
-        let mut waiting = false;
-
-        loop {
-            let msg = tokio::select! {
-                m = next_msg(&mut stream) => m,
-                // The writer ends when the hub dropped the connection (replaced, reaped, stuck).
-                _ = &mut writer => break,
-                () = self.shutdown.cancelled() => break,
-            };
-            let Some(msg) = msg else { break };
-            self.touch(&worker_id, conn_id, None);
-            match msg {
-                WorkerMsg::Heartbeat { load } => {
-                    self.touch(&worker_id, conn_id, Some(load));
-                    let load = encode_state("load", &load);
-                    if let Err(e) = self.store.worker_heartbeat(&worker_id, &load).await {
-                        tracing::warn!(error = %e, "could not record a heartbeat");
-                    }
-                    self.emit(HubEvent::Workers);
-                }
-                WorkerMsg::Capabilities { capabilities } => {
-                    self.capabilities_changed(&worker_id, conn_id, capabilities).await;
-                }
-                WorkerMsg::ExecWaits { exec_id, up_to_secs } => {
-                    self.exec_waits(&worker_id, &exec_id, up_to_secs).await;
-                }
-                WorkerMsg::ExecOutput { exec_id, chunk } => {
-                    let mut live = self.live();
-                    if !live.owned_by(&exec_id, &worker_id) {
-                        drop(live);
-                        tracing::debug!(exec = %exec_id, "output for an exec this worker was not sent; dropped");
-                        continue;
-                    }
-                    live.push(&exec_id, &chunk);
-                    drop(live);
-                    self.emit(HubEvent::ExecOutput { exec_id, chunk });
-                }
-                WorkerMsg::ExecRefused { exec_id, reason } => {
-                    tracing::info!(exec = %exec_id, %reason, "the worker did not take an exec; it waits");
-                    match self.store.requeue_exec(&exec_id, &worker_id).await {
-                        Ok(true) => waiting = true,
-                        Ok(false) => {}
-                        Err(e) => tracing::warn!(error = %e, "could not requeue an exec"),
-                    }
-                }
-                WorkerMsg::ExecDone { exec_id, output, duration_ms } => {
-                    // Beside the session: the next result is of another call, whose agent must not
-                    // wait until this one is on the disk.
-                    let Ok(permit) = Arc::clone(&results).acquire_owned().await else { break };
-                    // A call finished, so there is room again for what it turned away.
-                    let room = std::mem::take(&mut waiting);
-                    let (hub, worker_id) = (Arc::clone(&self), worker_id.clone());
-                    let store = async move {
-                        hub.exec_done(&worker_id, exec_id, output, duration_ms).await;
-                        drop(permit);
-                        if room {
-                            hub.resend_open(&worker_id, &[], true).await;
-                        }
-                    };
-                    self.sessions.spawn(store.in_current_span());
-                }
-                WorkerMsg::Drained => {
-                    if let Err(e) = self.store.set_worker_state(&worker_id, WorkerState::Drained).await {
-                        tracing::warn!(error = %e, "could not record the drain");
-                    }
-                    self.emit(HubEvent::Workers);
-                }
-                WorkerMsg::Renew { csr_pem } => {
-                    let answer = self.renew(&worker_id, &s.peer, &csr_pem).await;
-                    self.answer(&worker_id, conn_id, answer).await;
-                }
-                WorkerMsg::Update { request, status } => {
-                    self.update_said(&worker_id, conn_id, request, status).await;
-                }
-                other @ (WorkerMsg::Enroll { .. } | WorkerMsg::Hello { .. }) => {
-                    tracing::warn!(message = ?other, "unexpected message in a session");
-                }
-            }
-        }
-        // Dropping the sender lets the writer close the socket.
-        self.drop_connection_if(&worker_id, conn_id);
-        if !writer.is_finished() && tokio::time::timeout(Duration::from_secs(2), &mut writer).await.is_err() {
-            writer.abort();
-        }
-        self.end_session(&s, conn_id).await;
     }
 
     /// Session `conn_id` of `worker_id` says what the worker can do now, as when it has built its
@@ -383,6 +335,18 @@ fn encode_state<T: serde::Serialize + ?Sized>(what: &'static str, value: &T) -> 
             tracing::error!(error = %e, what, "could not encode worker state");
             Value::Null
         }
+    }
+}
+
+/// Sends what comes from `rx` until nobody sends any more or the worker is gone, then closes the socket.
+async fn write_out(mut rx: mpsc::Receiver<ControllerMsg>, mut sink: SplitSink<WebSocket, Message>) {
+    while let Some(msg) = rx.recv().await {
+        if !send(&mut sink, &msg).await {
+            break;
+        }
+    }
+    if let Err(e) = sink.close().await {
+        tracing::debug!(error = %e, "closing a session");
     }
 }
 

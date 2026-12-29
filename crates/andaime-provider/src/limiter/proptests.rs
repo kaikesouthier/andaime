@@ -1,7 +1,11 @@
 //! Property tests of the limiter's rules on a paused clock: arbitrary limits and arrivals are
 //! simulated, then every recorded grant is checked against each rule.
 
+use super::refusals::CUT_SPACING;
+use super::seen::secs_since;
+use super::state::{CAREFUL_WAIT, NEAR_PACE};
 use super::*;
+use crate::share::Share;
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 

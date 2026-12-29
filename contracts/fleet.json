@@ -72,7 +72,8 @@
             "egress": true,
             "gate": true,
             "image": "andaime-sandbox:0.1.0",
-            "ready": true
+            "ready": true,
+            "sealed": true
           },
           "services": true,
           "shell_env_digest": "0123456789abcdef",
@@ -140,7 +141,8 @@
             "egress": true,
             "gate": true,
             "image": "andaime-sandbox:0.1.0",
-            "ready": true
+            "ready": true,
+            "sealed": true
           },
           "services": true,
           "shell_env_digest": "0123456789abcdef",

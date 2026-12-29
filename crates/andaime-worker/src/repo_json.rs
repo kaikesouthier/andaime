@@ -6,7 +6,10 @@
 //! there may start one. What it makes goes into the repository, the index and the work tree through git
 //! too: the worker itself writes nothing where an agent may have put a link.
 
-use super::{Checkout, Git, MAX_CONFIG, Out, Read, arg};
+use super::git::{Checkout, Git, Out, arg};
+use super::git_dir::MAX_CONFIG;
+use super::left_out::{OWN, is_own};
+use super::stream::Read;
 use crate::json_merge;
 use std::collections::BTreeMap;
 use std::process::Stdio;
@@ -54,8 +57,9 @@ fn in_conflict(listed: &str) -> BTreeMap<&str, Versions<'_>> {
 }
 
 impl Git<'_> {
-    /// Runs `git merge` with `args`, and merges the JSON files by key that git could not merge. When
-    /// nothing is left in conflict then, the merge is committed as git would have done it.
+    /// Runs `git merge` with `args`, and merges the JSON files by key that git could not merge. What the machine
+    /// laid for an agent leaves the branch instead of being merged. When nothing is left in conflict then, the
+    /// merge is committed as git would have done it.
     pub(super) async fn merge_with(&self, co: &Checkout, args: &[&str]) -> Result<Merged, String> {
         // In a merge of before that is not done yet the files may hold what an agent made of them.
         let under_way = co.git.join("MERGE_HEAD").exists();
@@ -70,6 +74,10 @@ impl Git<'_> {
         }
         if under_way {
             return Ok(Merged::Conflicts(conflicts));
+        }
+        if conflicts.iter().any(|path| is_own(path)) {
+            let own = format!(":(top,literal){OWN}");
+            self.ok(co, &["rm", "-r", "--force", "--quiet", "--ignore-unmatch", "--", &own]).await?;
         }
         let solved = self.solve_json(co).await?;
         let left = self.conflicts(co).await?;

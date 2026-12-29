@@ -127,6 +127,11 @@ impl No {
             Self::TooLarge { host, most_mb } => {
                 write!(s, "what {host} sends there is larger than {most_mb} MB, which is the most that is read")
             }
+            Self::NotStored { url, days } => write!(
+                s,
+                "{url} was not read in the last {days} days, and only the store was asked. Nothing went to its site: read \
+                 the page once, and it is there"
+            ),
         };
         s
     }

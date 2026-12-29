@@ -1,6 +1,6 @@
 // The Rust ↔ TypeScript contract fixtures committed in `contracts/`: every file is the exact
 // JSON the controller's DTOs serialize (checked by
-// `crates/andaime-controller/tests/contract.rs`), and every file must pass the panel's schema
+// `crates/andaime-controller/tests/contract/`), and every file must pass the panel's schema
 // here. Drift on either side fails one of the two tests.
 
 import { describe, expect, it } from 'vitest';

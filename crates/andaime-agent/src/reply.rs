@@ -49,12 +49,17 @@ pub enum Collected {
 }
 
 impl Collected {
-    /// The prompt tokens the provider counted for an answer that finished, at most: some count
-    /// those read from their cache apart. 0 when it told none.
+    /// The prompt tokens the provider counted for an answer that finished. 0 when it told none.
+    ///
+    /// Those read from its cache are among them. Only where there are more of those than of all, it
+    /// counted them apart.
     #[must_use]
     pub fn prompt_tokens(&self) -> u64 {
         match self {
-            Self::Done(reply) => reply.usage.map_or(0, |u| u.input_tokens.saturating_add(u.cache_read_tokens)),
+            Self::Done(reply) => reply.usage.map_or(0, |u| match u.cache_read_tokens {
+                apart if apart > u.input_tokens => u.input_tokens.saturating_add(apart),
+                _ => u.input_tokens,
+            }),
             Self::Failed { .. } | Self::Runaway(_) => 0,
         }
     }
@@ -389,6 +394,22 @@ mod tests {
             tool_choice: andaime_core::ToolChoice::Auto,
         };
         Ceiling::of(&req)
+    }
+
+    #[tokio::test]
+    async fn tokens_read_from_the_cache_are_counted_once() {
+        let counted = async |input_tokens, cache_read_tokens| {
+            let usage = Usage { input_tokens, cache_read_tokens, ..Usage::default() };
+            let mut items = call(0, "c1", "read", "{}");
+            items.push(Ok(StreamEvent::Usage { usage }));
+            items.push(finish(FinishReason::ToolCalls));
+            collect(events(items), |_| {}).await.prompt_tokens()
+        };
+        // Measured: the same prompt three times, then once more without a word of the cache.
+        assert_eq!(counted(54_233, 5_568).await, 54_233);
+        assert_eq!(counted(54_233, 54_208).await, 54_233);
+        assert_eq!(counted(50_445, 0).await, 50_445);
+        assert_eq!(counted(900, 53_000).await, 53_900, "a provider that counts them apart");
     }
 
     #[tokio::test]

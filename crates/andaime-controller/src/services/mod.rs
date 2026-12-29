@@ -238,7 +238,7 @@ impl Services {
     /// worker that can relay (`relays`). Made anew each time it is sent, and kept nowhere.
     pub(crate) async fn access(&self, row: &ExecRow, relays: bool) -> Option<Box<ServiceAccess>> {
         // A sandbox without a network reaches no relay either.
-        let offline = row.sandbox.as_ref().is_some_and(|s| s.network == Network::Disabled);
+        let offline = row.sandbox.as_ref().is_some_and(|s| matches!(s.network, Network::Disabled | Network::Sealed));
         if offline || !COMMANDS.contains(&row.tool.as_str()) {
             return None;
         }

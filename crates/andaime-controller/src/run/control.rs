@@ -55,6 +55,7 @@ pub(crate) async fn run_control_session(
             stop: ctx.shutdown.child_token(),
             abort: CancellationToken::new(),
             gate: Some(Arc::new(PauseGate::new(ctx.clone()))),
+            ..Ctl::default()
         };
         let watch = tokio::spawn(stop_when_held(ctx.clone(), agent.clone(), ctl.stop.clone(), ctx.events.subscribe()));
         // A hold set before the watch listened is not missed.
@@ -130,7 +131,7 @@ async fn wait_unheld(ctx: &RunCtx, agent: &str, events: &mut broadcast::Receiver
 }
 
 /// Stops a control session at its next turn boundary once its agent is held.
-async fn stop_when_held(
+pub(crate) async fn stop_when_held(
     ctx: RunCtx,
     agent: String,
     stop: CancellationToken,
@@ -161,6 +162,17 @@ pub(crate) fn ended_label(ended: &Ended) -> &'static str {
     }
 }
 
+/// What a task writes that the machine keeps and that never comes onto main, if that is its work.
+pub(crate) fn written_aside(t: &TaskRow) -> Option<String> {
+    if let Some(outcome) = t.writes_test() {
+        return Some(format!("the test of {outcome}"));
+    }
+    if t.plans() {
+        return Some("a document of the first wave".to_owned());
+    }
+    t.writes_list().then(|| "the list of outcomes".to_owned())
+}
+
 /// One task in a packet or a digest. The title, which a model or the owner wrote, is quoted.
 /// The lease suffix is bounded and quoted and only appears for fields that are set.
 pub(crate) fn task_line(t: &TaskRow, policy: andaime_store::LeasePolicy) -> String {
@@ -168,6 +180,9 @@ pub(crate) fn task_line(t: &TaskRow, policy: andaime_store::LeasePolicy) -> Stri
     let mut line = format!("- {} [{}] {title} ({}, {}, {})", t.id, t.state, t.cluster, t.kind, t.priority);
     if !t.deps.is_empty() {
         let _ = write!(line, "; after {}", t.deps.join(", "));
+    }
+    if let Some(lower) = &t.data.builds_on {
+        let _ = write!(line, "; builds on {lower}, lands after it and waits in the gate until then");
     }
     if let Some(owner) = &t.owner {
         let _ = write!(line, "; owner {owner}");
@@ -182,7 +197,10 @@ pub(crate) fn task_line(t: &TaskRow, policy: andaime_store::LeasePolicy) -> Stri
         let _ = write!(line, "; helper of {parent}");
     }
     let lease = andaime_store::Lease::of_data(&t.data, &t.kind, policy);
-    if lease.read_only {
+    if let Some(what) = written_aside(t) {
+        // Called read-only, the overseer told its agent to stop, for it could not do its task.
+        let _ = write!(line, "; writes {what}, for which its agent has all it needs");
+    } else if lease.read_only {
         line.push_str("; read-only");
     } else {
         let mode = match lease.mode {

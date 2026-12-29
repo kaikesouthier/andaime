@@ -43,7 +43,7 @@ use handlers::{
     add_task, decide, message_agent, narrow_lease, new_agent, pause_agent, pause_cluster, reassign, release_lease,
     restart_agent, resume_agent, retire, set_priority, split, stop_agent,
 };
-use outcomes::{answer_outcome, outcome_state, outcomes, prove_now, put_outcome, put_recipe};
+use outcomes::{answer_outcome, outcome_state, outcomes, prove_now, put_outcome, put_recipe, specialists};
 use read::{agent, agents, notes, status, task, tasks};
 use reading::{read_record, read_requests, release_site};
 use results::{findings, progress};
@@ -92,6 +92,7 @@ pub fn routes() -> Router<PanelState> {
         .route("/api/outcomes/{id}/answer", post(answer_outcome))
         .route("/api/progress", get(progress))
         .route("/api/findings", get(findings))
+        .route("/api/specialists", get(specialists))
         .route("/api/recipe", post(put_recipe))
         .route("/api/run/prove", post(prove_now))
         .route("/api/notes", get(notes))
@@ -126,6 +127,7 @@ pub fn routes() -> Router<PanelState> {
         .route("/api/projects/{project}/outcomes/{id}/answer", post(answer_outcome))
         .route("/api/projects/{project}/progress", get(progress))
         .route("/api/projects/{project}/findings", get(findings))
+        .route("/api/projects/{project}/specialists", get(specialists))
         .route("/api/projects/{project}/recipe", post(put_recipe))
         .route("/api/projects/{project}/run/prove", post(prove_now))
         .route("/api/projects/{project}/notes", get(notes))

@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "andaime"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-agent",
  "andaime-controller",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-agent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-core",
  "andaime-provider",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-controller"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-agent",
  "andaime-core",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-fake"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-agent",
  "andaime-core",
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-pki"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hex",
  "rcgen",
@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-core",
  "proptest",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-provider"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-core",
  "async-trait",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-release"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "clap",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-core",
  "andaime-proto",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-tools"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-core",
  "andaime-web",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "andaime-worker"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "andaime-core",
  "andaime-pki",

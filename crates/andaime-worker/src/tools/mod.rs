@@ -179,6 +179,8 @@ pub(crate) struct Tools {
     images: Flights<Result<(), Unready>>,
     /// Declarations that failed lately.
     failed: Mutex<HashMap<String, (Instant, Unready)>>,
+    /// What each sealed checkout declared when its first sealed call came.
+    sealed: Mutex<HashMap<PathBuf, Declaration>>,
     slots: Semaphore,
 }
 
@@ -200,6 +202,7 @@ impl Tools {
             units: Flights::default(),
             images: Flights::default(),
             failed: Mutex::default(),
+            sealed: Mutex::default(),
             slots: Semaphore::new(INSTALLS),
         }
     }

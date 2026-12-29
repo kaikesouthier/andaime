@@ -54,3 +54,8 @@ where
     let mut st = c.prepare_cached(sql).ctx(what)?;
     st.query_row(params, map).ctx(what)
 }
+
+/// Refuses with `why`, which takes the whole write back, unless a conditional update `changed` its one row.
+pub(crate) fn one_row(changed: usize, why: &'static str) -> Result<(), StoreError> {
+    if changed == 1 { Ok(()) } else { Err(StoreError::Refused(why)) }
+}

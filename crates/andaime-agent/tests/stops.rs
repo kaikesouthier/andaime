@@ -228,6 +228,31 @@ async fn an_abort_during_compaction_does_not_replace_the_turns_with_the_fallback
     );
 }
 
+/// The same while the only server is out, and the summary waits for its next probe: nobody waits for that.
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_a_summary_waits_for_a_server_that_is_out_is_heard_at_once() {
+    let slow = Arc::new(Slow::default());
+    let main = route(Arc::clone(&slow) as Arc<dyn Provider>, Scheduler::new("bulk", 4, Duration::from_secs(60)), 8000);
+    for _ in 0..10 {
+        main.breaker.record(true);
+    }
+    assert!(main.breaker.is_open());
+    let book = Arc::new(Book::default());
+    let session = session(main, &book, long_session());
+    let ctl = Ctl::default();
+    let stop = ctl.stop.clone();
+    let running = tokio::spawn(async move {
+        let (_tx, mut rx) = mpsc::channel(1);
+        session.run(&mut rx, &ctl).await
+    });
+    let asked = tokio::time::Instant::now();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    stop.cancel();
+    assert_eq!(running.await.unwrap(), Ended::Stopped);
+    assert_eq!(asked.elapsed(), Duration::from_secs(1), "the stop ends the wait");
+    assert!(slow.seen.lock().unwrap().is_empty() && book.checkpoints.lock().unwrap().is_empty());
+}
+
 /// A stop while an answer streams waits for it: the paid answer and its tool results are
 /// stored, then the session stops before the next turn.
 #[tokio::test(start_paused = true)]

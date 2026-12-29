@@ -57,9 +57,31 @@ struct Shaky {
     others: BTreeSet<String>,
 }
 
+impl Shaky {
+    /// Its name as the check wrote it, numbers and all: whoever reads the task looks for that file.
+    fn written(&self) -> &str {
+        let line = self.known.last_said().lines().next().unwrap_or_default().trim();
+        if chance::comparable(line).as_ref() == Some(&self.name) { line } else { &self.name }
+    }
+}
+
+/// The tests that main fails and that the open task `id` alone repairs, one a line. Each test belongs to one repair,
+/// so a task that has some is no other's duplicate.
+///
+/// Seen live: the overseer retired three repairs of a broken main as duplicates of a fourth, which had other tests.
+/// Then they were used up, and main stayed red.
+pub(in crate::run) async fn alone_repairs(ctx: &RunCtx, id: &str) -> Option<String> {
+    let book = chance::read_book(ctx).await;
+    let red = book.into_iter().filter(|(_, known)| known.is_red_with(id));
+    let tests: Vec<String> =
+        red.map(|(name, known)| format!("- {}", Shaky { name, known, others: BTreeSet::new() }.written())).collect();
+    (!tests.is_empty()).then(|| tests.join("\n"))
+}
+
 /// Notes which repairs are over, and makes a task for the tests that need one.
 async fn go(ctx: &RunCtx, now: i64) -> Result<(), StoreError> {
     settle(ctx, now).await?;
+    chance::tell_given_up(ctx, now).await;
     let repairs = |tasks: Vec<TaskRow>| tasks.into_iter().filter(|t| t.data.created_by == FOR_TESTS);
     let open: Vec<TaskRow> = repairs(ctx.store.open_tasks(ctx.run_id).await?).collect();
     let at_work = open.iter().filter(|t| t.state != TaskState::Gate).count();
@@ -148,7 +170,7 @@ fn titled(shaky: &[Shaky]) -> String {
         _ => "on main or by chance",
     };
     match shaky {
-        [one] => format!("Repair a test that fails {what}: {}", one.name),
+        [one] => format!("Repair a test that fails {what}: {}", one.written()),
         many => format!("Repair {} tests that fail {what}", many.len()),
     }
 }
@@ -164,8 +186,9 @@ fn told(shaky: &[Shaky]) -> String {
         "These tests fail by chance: each of them failed and then passed on the very same files. Every such failure \
          costs a whole run of the checks, and it hides what is really broken. (A `#` stands for a number.)\n"
     });
+    s.push_str("No other open task has these tests: each belongs to one repair.\n");
     for test in shaky {
-        let _ = write!(s, "\n- `{}`", test.name.replace('`', "'"));
+        let _ = write!(s, "\n- `{}`", test.written().replace('`', "'"));
         if test.known.is_red() {
             s.push_str(", on main itself");
         }
@@ -253,7 +276,7 @@ mod tests {
         go(&kit.ctx, now_ms()).await.unwrap();
         let made = tasks(&kit).await;
         assert_eq!(made.len(), 1);
-        assert_eq!(made[0].title, format!("Repair a test that fails on main: {LOGIN}"));
+        assert_eq!(made[0].title, "Repair a test that fails on main: FAIL: tests/test_login.py (exit 1)");
         let says = &made[0].data.description;
         assert!(says.contains("on main itself") && says.contains("500 != 200") && says.contains("`git log`"), "{says}");
 
@@ -277,6 +300,35 @@ mod tests {
         assert_eq!(tasks(&kit).await.len(), 1, "nobody is asked while it may be over");
         chance::passed(&kit.ctx, "ci").await;
         assert_eq!(book(&kit).await[LOGIN]["red"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_broken_main_is_never_left_to_nobody() {
+        let kit = Kit::new().await;
+        let mut events = kit.ctx.events.subscribe();
+        let mut asked = || std::iter::from_fn(|| events.try_recv().ok()).filter(is_question).count();
+        let out = andaime_core::ToolOutput::ok("FAIL: tests/test_a24_login.py (exit 1)\n  AssertionError: 500 != 200");
+        chance::main_failed(&kit.ctx, "ci", &out).await;
+        for n in 1..=chance::REPAIRS {
+            go(&kit.ctx, now_ms()).await.unwrap();
+            let made = tasks(&kit).await;
+            assert_eq!(made.len(), usize::try_from(n).unwrap());
+            let last = made.last().unwrap();
+            assert!(last.title.ends_with("tests/test_a24_login.py (exit 1)"), "the file as it is: {}", last.title);
+            let alone = alone_repairs(&kit.ctx, &last.id).await;
+            assert_eq!(alone.as_deref(), Some("- FAIL: tests/test_a24_login.py (exit 1)"));
+            assert_eq!(asked(), 0, "somebody has it");
+            kit.ctx.store.set_task_state(&last.id, TaskState::Replaced, None).await.unwrap();
+        }
+        // Main is not run again for the same files: the machine sees by itself that nobody has it any more.
+        go(&kit.ctx, now_ms()).await.unwrap();
+        go(&kit.ctx, now_ms()).await.unwrap();
+        assert_eq!((tasks(&kit).await.len(), asked()), (3, 1), "then the overseer hears of it, once");
+        assert_eq!(alone_repairs(&kit.ctx, &tasks(&kit).await[2].id).await, None);
+    }
+
+    fn is_question(event: &crate::run::RunEvent) -> bool {
+        matches!(event, crate::run::RunEvent::Escalation { reason, .. } if reason.contains("test_a#_login"))
     }
 
     #[tokio::test]

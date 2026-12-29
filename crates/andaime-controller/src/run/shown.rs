@@ -1,15 +1,18 @@
 //! How the pages of a project were shown. Each agent used to find out for itself how the project
 //! is built, started and signed in to, a build at a time; now it is told what worked for others.
 
+mod form;
+mod session;
+
 use super::RunCtx;
 use super::shots::page;
 use crate::sandbox::WORKDIR;
 use andaime_store::{ShownLook, TaskRow, now_ms};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::fmt::Write as _;
 
 /// The parts of a `look` that say how the pages are reached, not which ones or what is done there.
-const HOW: [&str; 5] = ["build", "root", "start", "port", "cookies"];
+const HOW: [&str; 6] = ["build", "root", "start", "port", "sign_in", "cookies"];
 /// Older looks than this say little about the project as it is now.
 const KNOWN_FOR_MS: i64 = 2 * 24 * 3_600_000;
 /// The most looks read, the latest first.
@@ -19,7 +22,7 @@ const READ_FOR_TOURS: u32 = 400;
 /// The most ways told.
 const TOLD: usize = 3;
 /// A longer way than this is no help to read.
-const MAX_CHARS: usize = 600;
+const MAX_CHARS: usize = 900;
 /// The most pages named for each way.
 const PAGES: usize = 4;
 
@@ -79,9 +82,8 @@ fn toured(looks: &[ShownLook], most: usize, turn: usize, without: &[Map<String, 
     }
     let mut ways: Vec<Map<String, Value>> = Vec::new();
     let mut pages: Vec<Page> = Vec::new();
-    for look in looks {
-        let how = how(&look.input, look.cwd.as_deref());
-        if !(how.contains_key("build") || how.contains_key("start")) || without.contains(&how) {
+    for (look, how) in repeatable(looks) {
+        if without.contains(&how) {
             continue;
         }
         let way = ways.iter().position(|w| *w == how).unwrap_or_else(|| {
@@ -123,16 +125,34 @@ fn toured(looks: &[ShownLook], most: usize, turn: usize, without: &[Map<String, 
     tours
 }
 
+/// The `looks` that anybody can make again, each with how it was made. One that neither builds nor starts anything
+/// found what an earlier one had left, and one with a session that only its agent had ends at the sign-in page.
+fn repeatable(looks: &[ShownLook]) -> impl Iterator<Item = (&ShownLook, Map<String, Value>)> {
+    let dead = session::dead(looks);
+    looks.iter().filter_map(move |look| {
+        let how = how(&look.input, look.cwd.as_deref());
+        let starts = how.contains_key("build") || how.contains_key("start");
+        (starts && !session::handed_out(&how).iter().any(|s| dead.contains(s))).then_some((look, how))
+    })
+}
+
+/// Whether the call `input` signs in with a session that nobody else has.
+pub(super) fn signs_in_alone(input: &Value) -> bool {
+    input.as_object().is_some_and(|how| !session::handed_out(how).is_empty())
+}
+
 /// The pages that `look` named and the project had, as far as it says so: a way that shows one part of a
-/// product answers "not found" for the pages of the others.
+/// product answers "not found" for the pages of the others. Where the sign-in page came up, nobody saw them.
 fn opened(look: &ShownLook) -> impl Iterator<Item = &str> {
     let pages = look.input.get("pages").and_then(Value::as_array).into_iter().flatten();
     let named = pages.filter_map(|page| page.as_str().or_else(|| page.get("path")?.as_str()));
-    named.filter(|path| look.opened.as_ref().is_none_or(|opened| opened.iter().any(|o| o == path)))
+    named
+        .filter(|path| look.opened.as_ref().is_none_or(|opened| opened.iter().any(|o| o == path)))
+        .filter(|path| !look.turned_away.iter().any(|away| away == path))
 }
 
 /// How the call `input`, made in the checkout `cwd`, reached its pages. A command that names the
-/// checkout says `.` instead: the reader has another one.
+/// checkout says `.` instead: the reader has another one. What was given empty was not given.
 fn how(input: &Value, cwd: Option<&str>) -> Map<String, Value> {
     let place = cwd.and_then(|c| c.rsplit('/').next()).map(|task| format!("{WORKDIR}/{task}"));
     let own = |v: &Value| match (v, &place) {
@@ -141,16 +161,18 @@ fn how(input: &Value, cwd: Option<&str>) -> Map<String, Value> {
         }
         _ => v.clone(),
     };
-    HOW.iter().filter_map(|key| Some(((*key).to_owned(), own(input.get(*key).filter(|v| !v.is_null())?)))).collect()
+    let given = |v: &&Value| !v.is_null() && **v != json!("") && **v != json!({});
+    let mut how: Map<String, Value> =
+        HOW.iter().filter_map(|key| Some(((*key).to_owned(), own(input.get(*key).filter(given)?)))).collect();
+    form::takes_the_form(&mut how, input);
+    how
 }
 
-/// `looks`, the latest first, by how they were made. One that neither builds nor starts anything
-/// found what an earlier one had left: it helps nobody who has a fresh checkout.
+/// `looks`, the latest first, by how they were made.
 fn counted(looks: &[ShownLook]) -> Vec<Way> {
     let mut ways: Vec<Way> = Vec::new();
-    for look in looks {
-        let how = how(&look.input, look.cwd.as_deref());
-        if !(how.contains_key("build") || how.contains_key("start")) || opened(look).next().is_none() {
+    for (look, how) in repeatable(looks) {
+        if opened(look).next().is_none() {
             continue;
         }
         let at = ways.iter().position(|w| w.how == how).unwrap_or_else(|| {
@@ -217,10 +239,61 @@ pub(super) fn may_show(ctx: &RunCtx, task: &TaskRow) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn look(input: Value, task: &str) -> ShownLook {
-        ShownLook { input, cwd: Some(format!("agents/builder-01/{task}")), opened: None }
+        ShownLook { input, cwd: Some(format!("agents/builder-01/{task}")), opened: None, turned_away: Vec::new() }
+    }
+
+    /// Seen live: the cookie of one agent's test copy was told to twenty-four others, who all stood before the
+    /// sign-in page, and so did the machine for half of a day.
+    #[test]
+    fn a_session_that_only_one_agent_had_is_told_to_nobody() {
+        const OWN: &str = "e3fac48d32615f3c0c8e7eea2af6a77c";
+        let with = |cookie: &str, start: &str, page: &str, task: &str| {
+            look(json!({"start": start, "port": 1, "cookies": {"session": cookie}, "pages": [page]}), task)
+        };
+        let away = |mut look: ShownLook, page: &str| {
+            look.turned_away = vec![page.to_owned()];
+            look
+        };
+        let seeded = format!("python3 seed.py {OWN} && python3 web.py");
+        let looks = [
+            with(OWN, "python3 web.py", "/sites", "T-1"),
+            with(OWN, &seeded, "/mail", "T-1"),
+            with("tok-alice", "npm start", "/users", "T-2"),
+            away(with("tok-bob", "npm start", "/staff", "T-2"), "/staff"),
+        ];
+        let told = |looks: &[ShownLook]| counted(looks).iter().map(|w| w.pages.join(" ")).collect::<Vec<_>>();
+        assert_eq!(told(&looks), ["/mail", "/users"], "a page behind a sign-in was seen by nobody");
+        let toured: Vec<String> = toured(&looks, 9, 0, &[]).into_iter().map(|t| t.pages.join(" ")).collect();
+        assert_eq!(toured, ["/mail", "/users"]);
+
+        // One that let two in is the project's own, until it turns somebody away.
+        let shared = [with(OWN, "a", "/sites", "T-1"), with(OWN, "a", "/sites", "T-2"), with(OWN, "a", "/apps", "T-3")];
+        assert_eq!(told(&shared), ["/sites /apps"]);
+        let [first, second, third] = shared;
+        assert!(told(&[first, second, away(third, "/apps")]).is_empty());
+        assert!(
+            signs_in_alone(&looks[0].input) && !signs_in_alone(&looks[1].input) && !signs_in_alone(&looks[2].input)
+        );
+    }
+
+    /// Seen live: an agent had signed in on the form for its one page. The machine left that out of the way there, and
+    /// its own tour took a picture of the sign-in page for each such page.
+    #[test]
+    fn a_page_behind_the_form_is_opened_by_signing_in_on_it() {
+        let form = json!([{"type": "#password", "text": "test"}, {"click": "button"}]);
+        let looks = [
+            look(json!({"start": "a", "port": 1, "pages": ["/plans"], "actions": form, "cookies": {}}), "T-1"),
+            look(json!({"start": "a", "port": 1, "pages": ["/about"], "build": ""}), "T-2"),
+        ];
+        let tours = toured(&looks, 9, 0, &[]);
+        let ways: Vec<_> = tours.iter().map(|t| (t.pages.join(" "), t.how.get("sign_in").cloned())).collect();
+        assert_eq!(
+            ways,
+            [("/plans".into(), Some(json!({"page": "/plans", "actions": form}))), ("/about".into(), None)]
+        );
+        assert!(tours.iter().all(|t| t.how.len() == 2 + usize::from(t.how.contains_key("sign_in"))), "{tours:?}");
     }
 
     #[test]
@@ -306,7 +379,7 @@ mod tests {
                 json!({"start": "cd ./panel && npm run dev", "port": 3000, "pages": ["/d", "/e"], "build": null}),
                 "T-4",
             ),
-            look(json!({"start": "x".repeat(700), "port": 1, "pages": ["/long"]}), "T-5"),
+            look(json!({"start": "x".repeat(1000), "port": 1, "pages": ["/long"]}), "T-5"),
         ];
         let ways = counted(&looks);
         assert_eq!(ways.len(), 2, "{ways:?}");

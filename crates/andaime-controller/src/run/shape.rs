@@ -4,11 +4,13 @@
 //! Seen live: one file of a product grew to 20,000 lines. Every agent had to search it, their changes met in it, and
 //! each added its part there because the last one had. Beside it lay old copies of the same file that were only made to
 //! compare something. So a builder is told of the long files it is about to change ([`told`]), and `finish` stops
-//! once for a change that makes one longer or brings leftovers ([`stopped`]). It is a question, not a wall: the
+//! once for a change that makes one longer, brings leftovers or works in one checkout only ([`stopped`]). It is a question, not a wall: the
 //! agent that calls `finish` again as it is has answered it.
 
 use super::RunCtx;
+use super::prove::played::is_text;
 use crate::git::{GitError, Lines, MAIN, full_sha};
+use crate::sandbox::WORKDIR;
 use andaime_agent::HostResult;
 use andaime_store::{Level, NewEvent, StoreError};
 use std::collections::BTreeMap;
@@ -67,8 +69,17 @@ const HIDDEN: &[&str] = &[
     ".vscode",
     ".well-known",
 ];
-/// What a comparison, a run or an editor leaves.
-const LEFT: &[&str] = &["bak", "diff", "log", "orig", "prof", "pyc", "rej", "swp", "tmp"];
+/// What a comparison, a run or an editor leaves, and what a running program keeps.
+const LEFT: &[&str] =
+    &["bak", "db", "diff", "log", "orig", "pid", "prof", "pyc", "rej", "sock", "sqlite", "sqlite3", "swp", "tmp"];
+/// What a look at a page leaves, where it is hidden at the top of a repository.
+const SEEN: &[&str] = &["html", "jpeg", "jpg", "out", "png", "txt"];
+/// Folders in which a file may have the number of a task in its name.
+const NAMED_SO: &[&str] = &["__tests__", "docs", "e2e", "spec", "test", "testdata", "tests"];
+/// Folders with samples, of what is a leftover elsewhere too.
+const SAMPLES: &[&str] = &["fixtures", "testdata"];
+/// Files that are empty for good.
+const EMPTY: &[&str] = &["__init__.py", "py.typed"];
 
 fn ending(file: &str) -> Option<String> {
     let name = file.rsplit('/').next()?;
@@ -94,13 +105,37 @@ fn left_at(file: &str) -> Option<String> {
     let mut at = String::new();
     for (n, folder) in folders(file).enumerate() {
         let _ = write!(at, "{folder}/");
-        if MADE.contains(&folder) || (n == 0 && folder.starts_with('.') && !HIDDEN.contains(&folder)) {
+        let own = folder == "tmp" || (folder.starts_with('.') && !HIDDEN.contains(&folder));
+        if MADE.contains(&folder) || (n == 0 && own) {
             return Some(at);
         }
     }
-    let name = file.rsplit('/').next().unwrap_or_default();
-    let left = ending(file).is_some_and(|e| LEFT.contains(&e.as_str())) || name.starts_with(".tmp");
-    left.then(|| file.to_owned())
+    let hidden = file.starts_with('.') && !file.contains('/');
+    let left = !folders(file).any(|f| SAMPLES.contains(&f))
+        && ending(file).is_some_and(|e| LEFT.contains(&e.as_str()) || (hidden && SEEN.contains(&e.as_str())));
+    (left || of_one_task(file)).then(|| file.to_owned())
+}
+
+/// Whether `file` has its name from the work of one task: `bench_t7632.py`, `_diag_console_tmp.py`.
+fn of_one_task(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+    let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
+    let number = |word: &str| {
+        word.strip_prefix('t').is_some_and(|n| (3..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let may_have_a_number = !ending(file).is_some_and(|e| CODE.contains(&e.as_str()))
+        || stem.contains("test")
+        || folders(file).any(|f| NAMED_SO.contains(&f));
+    name.starts_with(".tmp")
+        || stem.ends_with("_tmp")
+        || stem.ends_with("-tmp")
+        || (!may_have_a_number && stem.split(|c: char| !c.is_ascii_alphanumeric()).any(number))
+}
+
+/// Whether there is nothing in the new file `file`, and nothing says why.
+fn empty(file: &Lines) -> bool {
+    let name = file.file.rsplit('/').next().unwrap_or_default();
+    (file.added, file.taken) == (0, 0) && !name.starts_with('.') && !EMPTY.contains(&name)
 }
 
 /// Where the leftovers among `files` lie, and how many there are in each place. The fullest first.
@@ -177,15 +212,39 @@ fn points(changed: &[Lines], now: Vec<Lines>, new: &[String], others: bool) -> V
     points.extend(leftovers(new.iter().map(String::as_str)).into_iter().take(NAMED).map(|(at, files)| {
         let many = if files > 1 { format!(" ({files} files)") } else { String::new() };
         let says = format!(
-            "`{at}`{many} looks like something left from your work or made by a tool. Take it out with `git rm -r -q \
-             --cached`, and delete it. Is it made again by a command? Then name it in `.gitignore`."
+            "`{at}`{many} looks like something left from your work or made by a tool. Delete it. Is it made again by \
+             a command? Then name it in `.gitignore` as well, and delete it right before you finish."
         );
         Point { key: format!("left {at}"), says }
+    }));
+    let nothing = changed.iter().filter(|c| new.contains(&c.file) && left_at(&c.file).is_none() && empty(c));
+    points.extend(nothing.take(NAMED).map(|c| {
+        let says = format!(
+            "`{}` is new and empty. Did a command make it? Then name it in `.gitignore`, and delete it right before you \
+             finish.",
+            c.file
+        );
+        Point { key: format!("empty {}", c.file), says }
     }));
     points
 }
 
-async fn found(ctx: &RunCtx, sha: &str, others: bool) -> Result<Vec<Point>, GitError> {
+/// The files among `changed` that only run in the checkout of this one `task`, because they name it.
+async fn of_this_checkout(ctx: &RunCtx, task: &str, sha: &str, changed: &[Lines]) -> Result<Vec<Point>, GitError> {
+    let checkout = format!("{WORKDIR}/{task}");
+    let naming = ctx.repos.naming(&ctx.settings.project, sha, &checkout).await?;
+    let runs = |file: &String| !is_text(file) && left_at(file).is_none() && changed.iter().any(|c| c.file == **file);
+    let point = |file: String| Point {
+        says: format!(
+            "`{file}` names `{checkout}`. That is your own checkout, which is nowhere else: neither where the change is \
+             checked nor where it is used. Begin at the folder of the file, or at the root of the repository."
+        ),
+        key: format!("checkout {file}"),
+    };
+    Ok(naming.into_iter().filter(runs).take(NAMED).map(point).collect())
+}
+
+async fn found(ctx: &RunCtx, task: &str, sha: &str, others: bool) -> Result<Vec<Point>, GitError> {
     let project = &ctx.settings.project;
     let Some(main) = ctx.repos.rev(project, MAIN).await? else { return Ok(Vec::new()) };
     if !full_sha(sha) || !ctx.repos.has_commit(project, sha).await? {
@@ -199,10 +258,18 @@ async fn found(ctx: &RunCtx, sha: &str, others: bool) -> Result<Vec<Point>, GitE
         .collect();
     let now = if grown.is_empty() { Vec::new() } else { ctx.repos.lines(project, sha, &grown).await? };
     let new = ctx.repos.new_files(project, &main, sha).await?;
-    Ok(points(&changed, now, &new, others))
+    let mut points = points(&changed, now, &new, others);
+    points.extend(of_this_checkout(ctx, task, sha, &changed).await?);
+    if points.iter().any(|p| p.key.starts_with("empty ")) {
+        // The task itself emptied it: `finish` has asked about that already.
+        let emptied = ctx.repos.emptied(project, &main, sha).await?;
+        points.retain(|p| !emptied.iter().any(|(file, _)| p.key.strip_prefix("empty ") == Some(file)));
+    }
+    Ok(points)
 }
 
-/// What `finish` answers when the commit `sha` makes a long file longer or brings leftovers: each such thing once.
+/// What `finish` answers when the commit `sha` makes a long file longer, brings leftovers or names the checkout it was
+/// made in: each such thing once.
 /// `others` says whether the task may write files that it does not name; if not, it cannot take anything apart.
 pub(super) async fn stopped(
     ctx: &RunCtx,
@@ -210,7 +277,7 @@ pub(super) async fn stopped(
     sha: &str,
     others: bool,
 ) -> Result<Option<HostResult>, StoreError> {
-    let mut points = found(ctx, sha, others).await.unwrap_or_else(|e| {
+    let mut points = found(ctx, task, sha, others).await.unwrap_or_else(|e| {
         tracing::warn!(task, error = %e, "could not see what a change does to the shape of the repository");
         Vec::new()
     });

@@ -1,0 +1,29 @@
+/* A text written in Markdown. */
+.md{max-width:76ch;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.md>*{margin:0 0 12px}
+.md>:last-child{margin-bottom:0}
+.md :is(h2,h3,h4,h5,h6){margin:22px 0 8px;font-size:15px;line-height:1.35;text-wrap:balance}
+.md>:first-child{margin-top:0}
+.md :is(ul,ol){padding-left:22px}
+.md :is(li>ul,li>ol){margin:4px 0}
+.md li{margin:0 0 6px}
+.md li::marker{color:var(--faint);font-variant-numeric:normal}
+.md code{font-size:.88em;padding:1px 5px;border-radius:5px;background:var(--chip)}
+.md pre{padding:12px 14px;font-size:12.5px;line-height:1.55;white-space:pre-wrap;background:var(--subtle);border:1px solid var(--line-soft);border-radius:10px}
+.md li>pre{margin:8px 0}
+.md pre code{padding:0;font:inherit;background:none}
+.md blockquote{padding:2px 0 2px 14px;color:var(--muted);border-left:3px solid var(--line-strong)}
+.md blockquote>*{margin:0 0 8px}
+.md hr{border:none;border-top:1px solid var(--line)}
+.md table{border:1px solid var(--line-soft);border-radius:10px;overflow:hidden}
+.md td{vertical-align:top}
+@container page (width < 560px){
+  .md thead{display:none}
+  .md :is(table,tbody,tr,td){display:block}
+  .md tr{padding:8px 12px;border-bottom:1px solid var(--line-soft)}
+  .md tr:last-child{border-bottom:none}
+  .md .t td{padding:2px 0;border:none}
+  .md td:first-child{font-weight:600}
+  .md td+td::before{content:attr(data-k) ': ';color:var(--muted)}
+  .md td:empty{display:none}
+}

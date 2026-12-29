@@ -19,7 +19,7 @@ It runs on Linux machines of your own, with model providers of your choice. *And
 scaffolding.
 
 > [!NOTE]
-> Andaime is young (0.2). It runs models that cost money, it makes mistakes, and what it builds needs a
+> Andaime is young (0.3). It runs models that cost money, it makes mistakes, and what it builds needs a
 > person's eye before anybody relies on it.
 
 <p>
@@ -161,6 +161,24 @@ lands the others. [How it works](docs/HOW_IT_WORKS.md#the-merge-gate) tells the 
 
 <img src="docs/art/demo.webp" alt="A short film of the panel: the owner answers a question with one click, changes land, and one more goal works" width="100%">
 
+## Seven agents look for what no test asks
+
+Tests show that the goals work. These agents take the finished product and look for the rest:
+
+| Agent | What it asks |
+|---|---|
+| **Red team** | Can I get at what is not mine? |
+| **Breaker** | What happens on a bad day: stopped in the middle of a write, the same thing sent twice, a program it needs switched off? |
+| **Inspector** | Does what the product says it did really happen? |
+| **Newcomer** | Does somebody who has never seen it get through? |
+| **Speed tester** | Is it still quick with a hundred times the data? |
+| **Fact checker** | Is it true what the product says about itself? |
+| **Copy editor** | Does every text read right, in every language? |
+
+The first five use a copy of their own that has no network, so they never touch a live site. What they find counts only
+after the machine has seen it happen twice in a fresh copy. Then it becomes a task, and once that is done the machine tries
+the same thing again. [How it works](docs/HOW_IT_WORKS.md#looking-at-pages) tells more.
+
 ## One controller, any number of machines
 
 <p>
@@ -172,6 +190,18 @@ lands the others. [How it works](docs/HOW_IT_WORKS.md#the-merge-gate) tells the 
 
 The controller holds the projects, the keys and the panel. The workers run commands. For a first project one
 machine can be both.
+
+## Several projects at once
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/art/screenshots/all-light.png">
+  <img src="docs/art/screenshots/all.png" alt="The page of all projects: how many agents are at work, how many tokens they read and write, the live mesh of five projects and seven machines, and what landed last in each" width="100%">
+</picture>
+</p>
+
+All projects share the machines and the model providers. Each has a team, a budget and goals of its own, and a
+weight says how much of the models it gets when there is not enough for everybody.
 
 ## Try it in a few minutes, without paying
 

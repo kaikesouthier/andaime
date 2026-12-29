@@ -1,0 +1,19 @@
+/* ---- Sign-in page ---------------------------------------------------------------------------- */
+
+.login{min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
+.login-card{width:100%;max-width:400px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:28px;display:flex;flex-direction:column;gap:16px;box-sizing:border-box}
+.login-brand{display:flex;align-items:center;gap:10px}
+.login-brand svg{flex:none;background:var(--side);border-radius:6px}
+.login-brand span{font-weight:700;font-size:19px}
+.login label{font-size:13px;font-weight:600;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+.login input{font:inherit;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:13px;padding:10px 12px;border-radius:8px;border:1px solid var(--line-strong);background:var(--subtle);color:var(--text);min-height:40px;box-sizing:border-box}
+.login input:focus-visible{outline-offset:1px}
+.login input[aria-invalid=true]{border-color:var(--bad)}
+.login p{margin:0;font-size:13px;color:var(--muted)}
+.login code{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;background:var(--chip);border-radius:4px;padding:1px 5px}
+.login .err{color:var(--bad);font-weight:600}
+.login .btn{justify-content:center}
+@media (width < 600px){
+  .login{padding:16px;align-items:flex-start;padding-top:12vh}
+  .login-card{padding:22px}
+}

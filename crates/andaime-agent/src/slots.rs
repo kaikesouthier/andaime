@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+use tokio::sync::Notify;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -40,6 +41,8 @@ pub(crate) struct SchedulerSlots {
     /// A stream it holds already, for its first attempt.
     held: Mutex<Option<Stream>>,
     left: Mutex<Option<Left>>,
+    /// It has a stream: told anew for each attempt.
+    given: Notify,
 }
 
 /// The route a request left its line for, and the stream it has there, if one was free.
@@ -53,7 +56,7 @@ impl SchedulerSlots {
         gate: Option<Arc<dyn Gate>>,
     ) -> Self {
         let (held, left) = (Mutex::new(None), Mutex::new(None));
-        Self { scheduler, ticket, stop, gate, others: Vec::new(), own: None, held, left }
+        Self { scheduler, ticket, stop, gate, others: Vec::new(), own: None, held, left, given: Notify::new() }
     }
 
     /// With a stream of its route that it holds already, and `others` to go to when it has to wait.
@@ -72,6 +75,11 @@ impl SchedulerSlots {
     /// The route the request left its line for. It did not start then.
     pub(crate) fn left_for(&self) -> Option<Left> {
         self.left.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    /// Until the request has a stream: it no longer waits in line.
+    pub(crate) async fn given(&self) {
+        self.given.notified().await;
     }
 
     /// A stream of the route; none when the request leaves the line for another one.
@@ -151,10 +159,14 @@ impl SlotSource for SchedulerSlots {
                 stream = async { if held.is_some() { held } else { self.stream().await } } => stream?,
             };
             let gate = self.gate.as_ref().filter(|_| waited || asked.elapsed() >= GATE_AGE);
-            let Some(gate) = gate else { return Some(Box::new(stream)) };
-            if !gate.is_closed().await {
+            let closed = match gate {
+                Some(gate) => gate.is_closed().await.then_some(gate),
+                None => None,
+            };
+            let Some(gate) = closed else {
+                self.given.notify_one();
                 return Some(Box::new(stream));
-            }
+            };
             // The run was paused while this turn waited: the stream is for the next in line.
             drop(stream);
             if !gate.wait(&self.stop, cancel).await {

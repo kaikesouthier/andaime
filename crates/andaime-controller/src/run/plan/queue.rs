@@ -5,8 +5,10 @@
 //! So a request joins one that waits for the same cluster or tasks, with its reasons added, and a
 //! request a planner already works on is not queued again.
 
-use super::{PlanError, PlanKind, PlanRequest, quote};
+use super::PlanError;
+use super::request::{PlanKind, PlanRequest};
 use crate::run::RunCtx;
+use crate::run::control::quote;
 use crate::run::flow::FlowLimits;
 use andaime_agent::Ended;
 use std::collections::HashMap;

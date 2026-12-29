@@ -1,0 +1,64 @@
+/* ===== Network, Playbooks and Settings ===== */
+/* Network.dc.html, Improve.dc.html and Settings.dc.html. */
+
+.page-network,.page-improve,.page-settings{gap:18px}
+.num,.t th.num,.t td.num{text-align:right;font-variant-numeric:tabular-nums}
+.sec-h{margin:0;font-size:18px}
+.fld-label{font-size:13px;font-weight:600;color:var(--muted)}
+.fld-err{font-size:12px;font-weight:600;color:var(--bad)}
+.inp[aria-invalid=true]{border-color:var(--bad)}
+
+/* Profile cards: the selected one has the ink border and shadow. */
+.pcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.pcard{font:inherit;text-align:left;display:flex;flex-direction:column;gap:6px;padding:14px;min-width:0;cursor:pointer;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:12px;transition:border-color .15s ease}
+.pcard:hover{border-color:var(--line-strong)}
+.pcard[aria-pressed=true]{border:2px solid var(--ink);padding:13px;box-shadow:0 2px 0 var(--ink)}
+.pc-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;min-width:0}
+.pc-top strong{font-size:14px;min-width:0;overflow-wrap:anywhere}
+.pc-kind{font-size:12px;font-weight:600;color:var(--muted)}
+.pc-reach{font-size:12px}
+.pc-use{font-size:12px;color:var(--faint)}
+
+.pdetail{flex:3 1 460px}
+.pd-body{display:flex;flex-direction:column;gap:14px;min-width:0}
+.pd-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px}
+.pd-title{display:flex;flex-direction:column;gap:4px;min-width:0}
+.pd-title h2{font-size:20px;overflow-wrap:anywhere}
+.pd-meta,.pd-text{margin:0;font-size:13px;color:var(--muted)}
+.pd-text{color:var(--text)}
+.pd-sec{display:flex;flex-direction:column;gap:8px;min-width:0}
+.pd-sec h3,.pb-vers h3,.set-run h3{margin:0;font-size:14px}
+.hosts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.hosts li{font-size:12px;padding:4px 8px;border-radius:6px;background:var(--chip);overflow-wrap:anywhere}
+.always-box{display:flex;flex-direction:column;gap:6px;font-size:13px;background:var(--subtle);border:1px dashed var(--line-strong);border-radius:10px;padding:12px}
+.always{margin:0;padding-left:18px;color:var(--muted)}
+
+/* Long lists as listboxes (blocked requests, tokens): two-line rows the virtual list places. */
+.blk-sec{flex:2 1 340px}
+.lsec{min-width:0}
+.lbox{position:relative;overflow-y:auto;overscroll-behavior:contain;max-height:max(280px,calc(100dvh - 420px));border:1px solid var(--line-soft);border-radius:10px}
+.lbox:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;gap:2px 12px;box-sizing:border-box;padding:8px 12px;font-size:13px;background:var(--surface);border-bottom:1px solid var(--line-soft)}
+.lbox .lrow{cursor:pointer}
+.lbox .lrow:hover{background:var(--subtle)}
+.lbox .lrow[aria-selected=true]{background:var(--sel)}
+.lbox:focus-visible .lrow.is-active{box-shadow:inset 0 0 0 2px var(--accent)}
+.lrow .cell{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lbox-sk{border:1px solid var(--line-soft);border-radius:10px;overflow:hidden}
+.lbox-sk .lrow{height:56px}
+.lbox-empty{margin:0;padding:20px 12px;font-size:13px;color:var(--muted);border:1px dashed var(--line);border-radius:10px}
+.blk .c-host{font-weight:600}
+.blk .c-time{font-size:12px;color:var(--muted);text-align:right}
+.blk .c-who,.toks .c-uses,.toks .c-exp{font-size:12px;color:var(--faint)}
+.blk .c-who{grid-column:1/-1}
+.toks .c-name{font-weight:600}
+.toks .c-state,.toks .c-exp{text-align:right}
+
+/* Who uses which profile: a mark where a cluster and its profile meet. */
+.mx{min-width:560px}
+.mx th.mx-p,.mx td.mx-c{text-align:center}
+.mx th.mx-p{font-size:11px;white-space:nowrap}
+.mx th.mx-cl{width:30%}
+.mx-n{display:block;font-size:12px;font-weight:400;color:var(--faint)}
+.mx-on{display:inline-grid;place-items:center;color:var(--accent)}
+.mx-sk{display:flex;flex-direction:column;gap:8px}

@@ -21,6 +21,18 @@ const REFUSAL_EVENT_EVERY: Duration = Duration::from_secs(600);
 /// Addresses remembered for that.
 const MAX_REFUSAL_ADDRESSES: usize = 1024;
 
+/// Who enrolls.
+struct Newcomer<'a> {
+    name: String,
+    version: &'a str,
+    caps: &'a Capabilities,
+    ip: IpAddr,
+}
+
+fn refused(reason: impl Into<String>) -> ControllerMsg {
+    ControllerMsg::Refused { reason: reason.into() }
+}
+
 impl Hub {
     /// Checks a session's certificate and protocol. Returns the worker id, or why it is refused.
     /// A session with a renewed certificate makes it the worker's current one.
@@ -56,6 +68,8 @@ impl Hub {
         Ok(worker.id)
     }
 
+    /// Makes a worker of whoever sent this: its token is looked at, its certificate signed and its row written. The
+    /// answer is for the worker.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn enroll(
         &self,
@@ -67,29 +81,16 @@ impl Hub {
         caps: &Capabilities,
         peer: &Peer,
     ) -> ControllerMsg {
-        let refuse = |reason: &str| ControllerMsg::Refused { reason: reason.to_owned() };
-        if protocol != PROTOCOL_VERSION {
-            return refuse(&format!("protocol {protocol} is not supported (the controller speaks {PROTOCOL_VERSION})"));
-        }
         let ip = peer.addr.ip();
-        if let Err(wait) = self.enroll_gate.check(ip, Instant::now()) {
-            tracing::debug!(%ip, "an enrollment while this address is held back");
-            return refuse(&format!(
-                "too many failed enrollments from this address; try again in {} s",
-                wait.as_secs().max(1)
-            ));
-        }
-        let Ok(token) = EnrollToken::parse(token) else {
-            self.enroll_gate.failed(ip, Instant::now());
-            return refuse("that is not an enrollment token");
+        let token = match self.token_of_ours(protocol, token, ip) {
+            Ok(token) => token,
+            Err(reason) => return refused(reason),
         };
-        if token.ca_fingerprint != self.ca.fingerprint() {
-            return refuse("the token belongs to another controller");
-        }
-        let name = clean_name(name, caps);
+        let newcomer = Newcomer { name: clean_name(name, caps), version, caps, ip };
+        let name = &newcomer.name;
         let Ok(capabilities) = serde_json::to_value(caps) else {
             tracing::error!(name = %name, "could not encode the capabilities of an enrolling worker");
-            return refuse("unreadable capabilities");
+            return refused("unreadable capabilities");
         };
         let request = Enrollment { token_id: token.id.clone(), secret: token.secret, name: name.clone(), capabilities };
         let ca = Arc::clone(&self.ca);
@@ -100,52 +101,12 @@ impl Hub {
         };
         match self.store.enroll_worker(request, sign).await {
             Ok(EnrollOutcome::Enrolled { worker_id, cert_pem }) => {
-                tracing::info!(worker = %worker_id, %name, version, "worker enrolled");
-                if !version.is_empty()
-                    && let Err(e) = self.store.set_worker_version(&worker_id, version).await
-                {
-                    tracing::warn!(worker = %worker_id, error = %e, "could not record a worker's version");
-                }
-                self.event(NewEvent {
-                    level: Level::Info,
-                    kind: "enroll",
-                    subject: worker_id.clone(),
-                    title: format!("Worker {worker_id} ({name}) enrolled"),
-                    detail: format!(
-                        "{} cores, {} MB, {} isolation, from {}",
-                        caps.cpus,
-                        caps.memory_mb,
-                        caps.isolation,
-                        peer.addr.ip()
-                    ),
-                    link: "fleet",
-                })
-                .await;
-                self.emit(HubEvent::Workers);
+                self.record_enrolled(&worker_id, &newcomer).await;
                 ControllerMsg::Enrolled { worker_id, cert_pem, ca_pem: self.ca.cert_pem().to_owned() }
             }
             Ok(EnrollOutcome::Refused(problem)) => {
-                self.enroll_gate.failed(ip, Instant::now());
-                if let Some(quiet) = self.refusal_event_due(ip) {
-                    tracing::warn!(token = %token.id, problem = problem.describe(), quiet, "enrollment refused");
-                    let more = if quiet > 0 {
-                        format!(" ({quiet} more refused since the last notice)")
-                    } else {
-                        String::new()
-                    };
-                    self.event(NewEvent {
-                        level: Level::Warn,
-                        kind: "enroll",
-                        subject: token.id,
-                        title: format!("Refused a worker enrollment from {ip}"),
-                        detail: format!("{}{more}", problem.describe()),
-                        link: "fleet",
-                    })
-                    .await;
-                } else {
-                    tracing::debug!(token = %token.id, problem = problem.describe(), "enrollment refused");
-                }
-                refuse(match problem {
+                self.record_refused(token.id, problem, ip).await;
+                refused(match problem {
                     TokenProblem::Expired => "the token has expired",
                     TokenProblem::UsedUp => "the token has no uses left",
                     TokenProblem::Revoked => "the token was revoked",
@@ -154,13 +115,77 @@ impl Hub {
             }
             Err(StoreError::Sign(e)) => {
                 tracing::warn!(error = %e, "an enrollment with a bad certificate signing request");
-                refuse("the certificate signing request is not valid")
+                refused("the certificate signing request is not valid")
             }
             Err(e) => {
                 tracing::error!(error = %e, "enrollment failed");
-                refuse("the controller could not register the worker")
+                refused("the controller could not register the worker")
             }
         }
+    }
+
+    /// The token in `text`, if somebody at `ip` may try one now and this controller made it. Else why not, in words
+    /// for the worker.
+    fn token_of_ours(&self, protocol: u32, text: &str, ip: IpAddr) -> Result<EnrollToken, String> {
+        if protocol != PROTOCOL_VERSION {
+            return Err(format!("protocol {protocol} is not supported (the controller speaks {PROTOCOL_VERSION})"));
+        }
+        if let Err(wait) = self.enroll_gate.check(ip, Instant::now()) {
+            tracing::debug!(%ip, "an enrollment while this address is held back");
+            return Err(format!(
+                "too many failed enrollments from this address; try again in {} s",
+                wait.as_secs().max(1)
+            ));
+        }
+        let Ok(token) = EnrollToken::parse(text) else {
+            self.enroll_gate.failed(ip, Instant::now());
+            return Err("that is not an enrollment token".into());
+        };
+        if token.ca_fingerprint != self.ca.fingerprint() {
+            return Err("the token belongs to another controller".into());
+        }
+        Ok(token)
+    }
+
+    /// Records that `newcomer` is the worker `worker_id` from now on.
+    async fn record_enrolled(&self, worker_id: &str, newcomer: &Newcomer<'_>) {
+        let &Newcomer { ref name, version, caps, ip } = newcomer;
+        tracing::info!(worker = %worker_id, %name, version, "worker enrolled");
+        if !version.is_empty()
+            && let Err(e) = self.store.set_worker_version(worker_id, version).await
+        {
+            tracing::warn!(worker = %worker_id, error = %e, "could not record a worker's version");
+        }
+        self.event(NewEvent {
+            level: Level::Info,
+            kind: "enroll",
+            subject: worker_id.to_owned(),
+            title: format!("Worker {worker_id} ({name}) enrolled"),
+            detail: format!("{} cores, {} MB, {} isolation, from {ip}", caps.cpus, caps.memory_mb, caps.isolation),
+            link: "fleet",
+        })
+        .await;
+        self.emit(HubEvent::Workers);
+    }
+
+    /// Counts a refused token against `ip`, and tells of it unless that address was told of lately.
+    async fn record_refused(&self, token_id: String, problem: TokenProblem, ip: IpAddr) {
+        self.enroll_gate.failed(ip, Instant::now());
+        let Some(quiet) = self.refusal_event_due(ip) else {
+            tracing::debug!(token = %token_id, problem = problem.describe(), "enrollment refused");
+            return;
+        };
+        tracing::warn!(token = %token_id, problem = problem.describe(), quiet, "enrollment refused");
+        let more = if quiet > 0 { format!(" ({quiet} more refused since the last notice)") } else { String::new() };
+        self.event(NewEvent {
+            level: Level::Warn,
+            kind: "enroll",
+            subject: token_id,
+            title: format!("Refused a worker enrollment from {ip}"),
+            detail: format!("{}{more}", problem.describe()),
+            link: "fleet",
+        })
+        .await;
     }
 
     /// Whether a refused enrollment from `ip` gets an event now; if so, how many went quietly

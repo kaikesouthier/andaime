@@ -1,0 +1,35 @@
+/* ---- Lists, badges, forms: the Agents and Tasks pages (Agents.dc.html, Tasks.dc.html) -------- */
+
+.page-agents{gap:18px}
+.hdr-lead{max-width:720px}
+.hdr-t{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.lead{margin:0;font-size:14px;color:var(--muted)}
+.badge{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap}
+.b-thinking,.tb-done{background:var(--ok-bg);color:var(--ok)}
+.b-tool,.tb-run{background:var(--info-bg);color:var(--info)}
+.b-queued,.b-idle,.tb-ready,.tb-wait{background:var(--q);color:var(--muted)}
+.b-paused,.tb-hold{background:var(--warn-bg);color:var(--warn)}
+.b-stopped{background:var(--bad-bg);color:var(--bad)}
+.tb-gate{background:var(--ink);color:var(--on-ink)}
+.inp{font:inherit;font-size:13px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:8px;min-height:40px;box-sizing:border-box;background:var(--surface);color:var(--text)}
+.inp.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.inp:focus-visible{outline-offset:1px}
+textarea.inp{resize:vertical;min-height:64px}
+textarea.brief{height:clamp(160px,28vh,360px);min-height:120px;line-height:1.5}
+textarea.brief.drop{border-color:var(--accent);background:var(--chip)}
+.brief-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.team-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:12px}
+.dlg:has(.brief){width:min(640px,calc(100vw - 32px))}
+
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pill{font:inherit;font-size:13px;font-weight:600;border-radius:999px;padding:7px 14px;min-height:40px;cursor:pointer;border:1px solid var(--line-strong);background:var(--surface);color:var(--text);transition:background-color .15s ease,color .15s ease}
+.pill:hover{background:var(--chip)}
+.pill[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--on-ink)}
+.pill-n{font-size:12px;opacity:.8}
+.search{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.search-inp{width:200px}
+@container page (width < 560px){
+  .search{margin-left:0;flex:1 1 100%}
+  .search-inp{flex:1 1 auto;width:auto;min-width:0}
+}

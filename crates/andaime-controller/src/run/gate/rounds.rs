@@ -17,6 +17,8 @@ const REMARK: &str = "A remark, no reason to send it back: ";
 const LATE: &str = "\n\nIts checks ran on after that, and one failed too:\n";
 /// The name of the audit among an attempt's checks.
 pub(super) const CHECK: &str = "audit";
+/// The folder with what the machine lays for an agent. It belongs in no commit.
+const OWN: &str = ".andaime/";
 /// The most of one point that the next auditor reads, in characters.
 const POINT_CHARS: usize = 600;
 
@@ -37,11 +39,13 @@ pub(super) fn late(found: &str) -> String {
 }
 
 /// The points in the reason of an entry that came back. A check that failed beside the audit is
-/// told before them, or after them if it was [`late`].
+/// told before them, or after them if it was [`late`]. One about [`OWN`] can never be mended and is left out: 130 pieces
+/// of work went back in 90 minutes, round after round, because auditors wanted these files restored.
 fn points(reason: &str) -> Vec<String> {
     let Some((_, list)) = reason.rsplit_once(&format!("{AUDIT}\n- ")) else { return Vec::new() };
     let list = list.split_once(LATE).map_or(list, |(list, _)| list);
-    list.split("\n- ").map(str::trim).filter(|p| !p.starts_with(REMARK.trim_end())).map(str::to_owned).collect()
+    let asks = |p: &&str| !p.starts_with(REMARK.trim_end()) && !p.contains(OWN);
+    list.split("\n- ").map(str::trim).filter(asks).map(str::to_owned).collect()
 }
 
 /// What earlier audits of the task asked for, by round, the newest last. `entry`: the one that is
@@ -120,6 +124,8 @@ mod tests {
         assert_eq!(points(&format!("`ci` failed:\n- 3 tests\n\n{said}")), wanted, "a check failed beside it");
         assert_eq!(points(&(said + &late("`ci` failed:\n- 3 tests"))), wanted, "a check failed after it");
         assert!(points("`ci` failed:\n- 3 tests").is_empty(), "no audit sent that back");
+        let own = "The change deletes `.andaime/notes.md` entirely (1017 lines). Restore it.";
+        assert_eq!(points(&reason(&listed(&all(&["The key is logged.", own]), &[]))), all(&["The key is logged."]));
     }
 
     /// Seen live: three auditors in a row wanted sources for a table that no page has. In the fourth round its

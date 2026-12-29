@@ -1,0 +1,117 @@
+/* ===== Mesh: Cortex ===== */
+/* Artboard A of the mesh designs: neurons in layers, blinking by state, a spike per hand-off. The
+   states differ in lightness, not only hue: dim to bright in dark queued, tool, paused, thinking;
+   in light the reverse. Spikes restart by swapping two identical animations. */
+
+.mesh,.fw{--n-t:light-dark(#00603c,#76ebb6);--n-w:light-dark(#2b66e0,#4386f0);--n-p:light-dark(#dd6b1d,#f39448);--n-q:light-dark(#9aa9a1,#5a7064);--n-r:light-dark(#7ea6f0,#9cc3ff);--n-x:light-dark(#e11d48,#fb7185)}
+.mesh{position:relative;flex:none;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px;display:flex;flex-direction:column;gap:12px}
+.mesh :focus-visible{outline-color:var(--accent)}
+.mesh-h{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center}
+.mesh h2{margin:0;font-size:17px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;list-style:none;margin:0;padding:0;font-size:12px;color:var(--muted)}
+.legend li{display:flex;align-items:center;gap:6px}
+.lg-t{background:var(--n-t)}.lg-w{background:var(--n-w)}.lg-q{background:var(--n-q)}.lg-p{background:var(--n-p)}
+.lg-i{box-sizing:border-box;border:1.5px solid var(--n-q)}
+.legend strong{font-weight:600;color:var(--text)}
+.mesh-box{min-width:0;position:relative;min-height:max(var(--mesh-h,240px),clamp(280px,26cqw,360px))}
+.mesh-svg{position:absolute;inset:0;display:block;width:100%;height:100%;font-variant-numeric:tabular-nums;user-select:none}
+.mesh-svg text{fill:var(--text);paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round}
+.mesh-svg .m-ctxt,.mesh-svg .m-wtxt{fill:var(--muted)}
+.mesh-svg .m-cap{fill:var(--faint);font-variant-numeric:normal}
+/* The links to the workers run behind the names of the teams. */
+.mesh-svg:not(.narrow) .blab text{stroke-width:7px}
+.m-btxt,.m-otxt{font-weight:600}
+.mesh-svg .m-otxt.in{fill:light-dark(#fff,#04140d);stroke:none;font-weight:700}
+.band rect{fill:var(--soft)}
+.band.sel rect{fill:var(--sel);stroke:var(--accent);stroke-width:1.5px}
+.band,.blab{cursor:pointer}
+.mesh-svg .blab.sel .m-btxt{fill:var(--accent)}
+.mesh-svg.narrow .blab text{stroke:var(--soft)}
+.mesh-svg.narrow .blab.sel text{stroke:var(--sel)}
+.cl{stroke:var(--accent);stroke-width:1.5px;stroke-opacity:.5}
+.mn{fill:var(--sel);stroke:var(--accent);stroke-width:2px}
+.ov{fill:var(--accent)}
+.ovh{fill:none;stroke:var(--accent);stroke-width:2px;stroke-opacity:.3}
+.wk rect,.m-gate{fill:var(--subtle);stroke:var(--line-strong);stroke-width:1.5px}
+.wk-busy rect{stroke:var(--n-w);stroke-width:2px}
+.m-gate{stroke:var(--accent)}
+/* Links: master to agent, brighter while it thinks (dense: only busy agents); agent to worker on a tool. */
+.ml{stroke:var(--line-strong);stroke-width:.8px}
+.ml.n-t{stroke:var(--n-t);stroke-opacity:.4}
+.dense .ml:not(.n-t,.n-w){display:none}
+.wl{display:none;stroke:var(--n-w);stroke-opacity:.5}
+.wl.n-w{display:inline;animation:m-fade .3s ease-out}
+/* Neurons: thinking breathes with a ring, a tool flickers, a pause breathes slowly, queued is still, idle hollow. */
+.nu{fill:var(--n-q)}
+.ha{display:none;fill:none;stroke-width:1.5px;transform-box:fill-box;transform-origin:center}
+.n-t .nu{fill:var(--n-t);animation:m-breathe 1.5s ease-in-out infinite}
+.n-t .ha{display:inline;stroke:var(--n-t);opacity:.45;animation:m-ring 1.5s ease-out infinite}
+.n-w .nu{fill:var(--n-w);animation:m-flick .45s steps(2,jump-none) infinite}
+.n-w .ha{display:inline;stroke:var(--n-w);opacity:.3}
+.n-p .nu{fill:var(--n-p);animation:m-breathe 2.6s ease-in-out infinite}
+.n-p .ha{display:inline;stroke:var(--n-p);opacity:.55}
+.n-i .nu{fill:none;stroke:var(--n-q)}
+.dense .n-w .ha{display:none}
+.crowd .n-t .ha{animation:none;opacity:.35}
+.m-sp{fill:none;stroke-width:3px;stroke-linecap:round;stroke-dasharray:7 220;stroke-dashoffset:8;opacity:0}
+.dense .m-sp{stroke-width:2.5px}
+.m-sa{opacity:1;animation:m-run-a .9s linear both}
+.m-sb{opacity:1;animation:m-run-b .9s linear both}
+.mk-d{stroke:var(--text)}.mk-t{stroke:var(--n-w)}.mk-r{stroke:var(--n-r)}.mk-f,.mk-v{stroke:var(--n-t)}.mk-e{stroke:var(--n-p)}
+@keyframes m-breathe{50%{opacity:.55}}
+@keyframes m-flick{50%{opacity:.4}}
+@keyframes m-ring{to{transform:scale(1.6);opacity:0}}
+@keyframes m-fade{from{stroke-opacity:0}}
+@keyframes m-run-a{from{stroke-dashoffset:8}to{stroke-dashoffset:-102}}
+@keyframes m-run-b{from{stroke-dashoffset:8}to{stroke-dashoffset:-102}}
+@media (prefers-reduced-motion: reduce){.nu,.ha,.wl{animation:none}.m-sp{display:none}}
+/* A pop: two rings burst from the agent, green when it finished, red when it failed; a flash when still. */
+.m-pop{pointer-events:none}
+.m-pop circle{fill:none;stroke:var(--pc);stroke-width:2.5px;transform-box:fill-box;transform-origin:center;animation:m-pop 1.2s cubic-bezier(.2,.7,.3,1) both}
+.m-pop circle+circle{stroke-width:1.5px;animation-delay:.15s}
+.m-pop.still circle{fill:var(--pc);fill-opacity:.35}
+.m-pop-good{--pc:var(--n-t)}.m-pop-bad{--pc:var(--n-x)}.m-pop-info{--pc:var(--n-r)}
+@keyframes m-pop{from{opacity:1}to{transform:scale(3.4);opacity:0}}
+.m-off *{animation-play-state:paused}
+@container page (width < 600px){.mesh{padding:14px 14px 12px}}
+/* The mesh of every project: free agents are small, so that they do not drown those at work, and the
+   other projects step back while one is pointed at. */
+.all-mesh .nu{transition:r .3s ease,transform .3s ease}
+.all-mesh .n-i .nu{transform:scale(.5);stroke-width:2px}
+.all-mesh .ml:not(.n-t,.n-w,.n-q){display:none}
+.all-mesh .hub .ovh{stroke-opacity:.25}
+.hub.n-t .ovh,.hub.n-w .ovh{transform-box:fill-box;transform-origin:center;animation:m-breathe 1.8s ease-in-out infinite}
+.hub.n-i .ov{fill:var(--sel);stroke:var(--accent);stroke-width:1.5px}
+.hub.is-rest .ov{fill:none;stroke:var(--n-q);stroke-width:1.5px}
+.hub.is-rest .ovh{display:none}
+.all-mesh [data-id]{transition:opacity .2s ease}
+.all-mesh [data-back]{opacity:.22}
+.all-mesh .m-wtxt{stroke-width:5px}
+.no-wk .wk{cursor:default}
+.m-ground{fill:var(--soft)}
+/* A worker fills up with the commands that run on it; one that is offline is only an outline. */
+.wk .wk-fill{fill:var(--n-w);stroke:none;opacity:.28;transition:y .5s ease,height .5s ease}
+.mesh-svg .wk-n{fill:var(--muted);stroke:none;font-weight:600}
+.mesh-svg .wk-busy .wk-n{fill:var(--text)}
+.wk-off rect{fill:none;stroke:var(--n-q);stroke-dasharray:3 4}
+.wk-drain rect:first-child{stroke:var(--n-p)}
+.wk-off text{opacity:.7}
+/* Who a dot is. */
+.m-ring{fill:none;stroke:var(--accent);stroke-width:2px;pointer-events:none}
+.all-mesh .mesh-box:focus-visible{outline-offset:4px;border-radius:10px}
+.m-tip{position:absolute;z-index:2;box-sizing:border-box;display:flex;flex-direction:column;gap:3px;width:max-content;max-width:min(280px,100%);padding:9px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:0 6px 20px rgb(0 0 0/.16);font-size:12px;line-height:1.4;color:var(--muted);pointer-events:none}
+.m-tip[hidden]{display:none}
+.m-tip-h{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
+.m-tip strong{font-size:13px;color:var(--text)}
+.m-tip-s{display:flex;gap:6px;align-items:center;color:var(--text)}
+.m-tip-t{overflow-wrap:anywhere}
+.m-tip.is-touch{pointer-events:auto}
+.m-tip .btn{margin-top:5px}
+/* The mesh names its clusters itself: the buttons are for the keyboard, and show once it is there. */
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips:not(:focus-within){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.blab:hover .m-btxt{fill:var(--accent)}
+.chip{font:inherit;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;border-radius:999px;padding:6px 12px;min-height:32px;cursor:pointer;border:1px solid var(--line-strong);background:transparent;color:var(--text);transition:background-color .15s ease}
+.chip:hover{background:var(--chip)}
+.chip[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--on-ink)}
+.mesh-empty{margin:0;font-size:13px;color:var(--muted)}

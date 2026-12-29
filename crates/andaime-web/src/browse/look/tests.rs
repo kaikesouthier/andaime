@@ -1,9 +1,13 @@
 //! The driver against a scripted browser, and against what a real one sent (`recorded.jsonl`:
 //! Chromium 156 in an agent's sandbox without a network). The scripts themselves are tested in a
-//! real browser, by `tests/look_browser.rs`.
+//! real browser, by `tests/look_browser/`.
 
+use super::focus::FOCUS_JS;
+use super::picture::PICTURE_JS;
+use super::watch::own;
 use super::*;
 use crate::cdp::CdpError;
+use async_trait::async_trait;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -163,6 +167,7 @@ fn visit(views: Vec<View>) -> Visit {
         origin: Url::parse("http://127.0.0.1:4173/").unwrap(),
         views,
         cookies: Vec::new(),
+        sign_in: None,
         wait_for: None,
         actions: Vec::new(),
         full_page: true,

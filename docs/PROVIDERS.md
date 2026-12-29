@@ -190,6 +190,9 @@ fallback = { provider = "main", model = "small-model" }
   due 15 seconds sooner elsewhere; and it leaves the line for whichever has a place free first.
 - `fallback` is used when a model says that its own limit is reached.
 - `choices` are models that only a project gets which names them (`model` in its settings): for a second opinion, or a trial.
+- **Several models at one account** wait in one queue when their entries have `rate_scope = "account"`, and their keys the same
+  `billing_account` and the same `limits`. The weights of the projects then say who is next, whatever the model. With an
+  account of its own for each model, a busy model fills the places and the others are refused.
 - A request with a picture goes only to those with `accepts_images = true`, and a long one only to those whose
   `context_window` holds it.
 

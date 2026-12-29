@@ -1,3 +1,5 @@
+/* Joined from styles/ by `npm run build`: change it there. */
+
 /* Andaime panel.
    At 1440 px the colors, sizes and spacing are the design mockup's (Main.dc.html), its inline
    styles turned into classes since the CSP allows no inline styles. The layouts for phones,

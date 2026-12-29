@@ -1,0 +1,74 @@
+/* What works: a box per outcome, one segment per step. Marks and segments differ in shape too. */
+.oc-n{font-size:17px;font-variant-numeric:tabular-nums}
+.oc-n.all{color:var(--ok)}
+.oc-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.oc{min-width:0;border:1px solid var(--line);border-radius:12px;transition:border-color .15s ease}
+.oc:hover{border-color:var(--line-strong)}
+.oc-top{position:relative;display:flex;flex-direction:column;gap:8px;padding:12px 14px 14px}
+.oc-h{margin:0;font-size:14px;line-height:1.4}
+/* The button covers the box's top, so all of it opens; the task's link lies above. */
+.oc-b{display:grid;grid-template-columns:24px minmax(0,1fr) 16px;gap:12px;align-items:start;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.oc-b::after{content:'';position:absolute;inset:0;border-radius:12px}
+.oc-b:focus-visible{outline:none}
+.oc-b:focus-visible::after{outline:2px solid var(--accent);outline-offset:2px}
+.oc-says{display:block;padding-top:2px;text-wrap:pretty}
+.oc-chev{display:grid;place-items:center;height:24px;color:var(--faint);transition:transform .15s ease}
+.oc-b[aria-expanded=true] .oc-chev{transform:rotate(180deg)}
+.oc-m{display:flex;flex-direction:column;gap:6px;padding-left:36px}
+.oc-m a{position:relative;z-index:1;font-weight:600}
+.oc-line,.oc-live,.oc-meta,.oc-facts{margin:0;font-size:13px;line-height:1.45;text-wrap:pretty;overflow-wrap:anywhere}
+.oc-meta,.oc-facts{font-size:12px}
+.oc-rest,.oc-do span{color:var(--muted)}
+.oc-st{font-weight:600}
+.is-works .oc-st{color:var(--ok)}.is-broke .oc-st{color:var(--bad)}.is-stuck .oc-st{color:var(--warn)}.is-waits .oc-st{color:var(--info)}
+.oc-live{display:flex;gap:8px;font-weight:600;color:var(--ok)}
+.oc-live .dot8{margin-top:6px;background:#00a86b;animation:br 1.3s ease-in-out infinite}
+.oc-mk{position:relative;box-sizing:border-box;flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--q);color:var(--muted)}
+.oc-mk svg{stroke-width:2.6}
+.oc-mk-s{width:20px;height:20px}
+.mk-works,.mk-ok{background:var(--ok-bg);color:var(--ok)}
+.mk-broke{background:var(--bad-bg);color:var(--bad)}
+.mk-stuck,.mk-at{background:var(--warn-bg);color:var(--warn)}
+.mk-waits{background:var(--info-bg);color:var(--info)}
+.mk-untested,.mk-rest{background:none;border:2px dashed var(--line-strong)}
+.is-broke .mk-at{background:var(--bad-bg);color:var(--bad)}
+.oc-bar{display:flex;align-items:center;gap:4px;height:12px}
+.oc-seg{position:relative;flex:1 1 0;box-sizing:border-box;height:8px;border-radius:6px;background:var(--track)}
+.sg-ok{background:#00a86b;transition:background-color .4s ease}
+.sg-at{height:12px;background:var(--warn-bg);border:2px solid #f97316}
+.is-broke .sg-at{background:var(--bad-bg);border-color:#e11d48}
+/* Good news bursts the mesh's two rings; when still they show for a moment. */
+.oc-pop{position:absolute;left:50%;top:50%;pointer-events:none}
+.oc-pop i{position:absolute;left:-8px;top:-8px;box-sizing:border-box;width:16px;height:16px;border:2.5px solid #00a86b;border-radius:50%;animation:m-pop 1.2s cubic-bezier(.2,.7,.3,1) both}
+.oc-pop i+i{border-width:1.5px;animation-delay:.15s}
+.oc-d{display:flex;flex-direction:column;gap:12px;padding:14px;border-top:1px solid var(--line-soft)}
+.oc-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;font-size:13px;line-height:1.45}
+.oc-steps li{display:grid;grid-template-columns:24px 2ch minmax(0,1fr);column-gap:12px;align-items:start}
+.oc-mk-s{margin-left:2px}
+.oc-no{color:var(--faint);text-align:right;font-variant-numeric:tabular-nums}
+.oc-steps .is-rest{color:var(--muted)}
+.oc-steps .is-at .oc-ss{font-weight:600}
+.oc-sb{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}
+.oc-dt{margin:0;font-size:13px;line-height:1.45;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
+.oc-log{display:flex;flex-direction:column;gap:6px;min-width:0}
+.oc-log .callbox{max-height:220px;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere}
+.oc-fold:not([open]){gap:0}
+.panel .oc-fold>summary{display:flex;align-items:center;gap:8px;color:var(--text);font-size:13px}
+.oc-fold .oc-live{font-size:12px}
+.oc-fold .oc-live .dot8{margin-top:5px}
+@container page (width < 480px){
+  .oc-top{padding:12px 12px 14px}
+  .oc-m{padding-left:0}
+  .oc-d{padding:12px}
+}
+
+.progress{flex:2 1 520px;gap:8px}
+.chart{position:relative}
+.chart svg{width:100%;height:auto;display:block;font-variant-numeric:tabular-nums}
+.chart-empty{position:absolute;inset:9% 4% 17% 7%;margin:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--muted)}
+.c-band{fill:var(--soft)}.c-muted{fill:var(--muted)}.c-axis{stroke:var(--line-strong)}.c-area{fill:var(--ok-bg)}.c-acc{fill:var(--accent)}
+
+.reviews{flex:1 1 320px;gap:10px}
+.rv{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(48px,max-content) minmax(0,1fr);gap:8px 10px;font-size:13px}
+.rv li{display:grid;grid-column:1/-1;grid-template-columns:subgrid}
+.rv time{color:var(--muted)}

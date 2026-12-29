@@ -28,6 +28,9 @@ npm run build
 npm run preview                          # then open http://127.0.0.1:4791/?demo
 ```
 
+Its styles are the files in `panel/styles/`. The build joins them into `panel/app.css` in the order of the list `STYLES`
+in `panel/scripts/panel-build.ts`, so change them there and never in `app.css`.
+
 ## Before you send it
 
 ```sh
@@ -40,6 +43,9 @@ passes.
 
 Tests that need Docker or a browser are left out by default. If you change the containers or the web tools, run them on
 Linux: `cargo nextest run -p andaime-worker --run-ignored all`.
+
+The robot customer (`crates/andaime-controller/src/run/prove/robot/`) is one file where tests use it. To run its own tests
+by hand, join its parts with `testdata/join_robot.py` beside that folder: it says how.
 
 ## Where things are
 
@@ -89,10 +95,10 @@ A **skill** is a good first contribution. [skills/README.md](skills/README.md) s
 
 The number says what an update means for you, by [Semantic Versioning](https://semver.org). While the first number is 0:
 
-| Change | Next number after 0.2.0 |
+| Change | Next number after 0.3.0 |
 |---|---|
-| Only faults mended | 0.2.1 |
-| Something new, or a setting, a command or the database works in another way | 0.3.0 |
+| Only faults mended | 0.3.1 |
+| Something new, or a setting, a command or the database works in another way | 0.4.0 |
 
 From 1.0.0 on, what breaks an existing setup raises the first number, and something new the second.
 
@@ -100,9 +106,9 @@ Every version that goes out has all of this, made in this order:
 
 1. Its own section in [CHANGELOG.md](CHANGELOG.md), with the day. What was under "Not released yet" moves there. If settings change
    or something must be done by hand, the section says so first.
-2. The number in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, in one commit with the section: `chore: release 0.3.0`.
+2. The number in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, in one commit with the section: `chore: release 0.4.0`.
 3. All checks green on that commit.
-4. The tag `v0.3.0` on it, and a release page with the section as its text. The tag starts the build of the finished program, which
+4. The tag `v0.4.0` on it, and a release page with the section as its text. The tag starts the build of the finished program, which
    refuses a tag that does not fit the number or has no section.
 
 A tag is never moved and a released file never replaced by another build: a mistake gets the next number.

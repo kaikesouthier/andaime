@@ -24,8 +24,10 @@ const BEGINS: [&str; 5] = ["https://", "http://", "ghcr.io/", "docker.io/", "qua
 /// Hosts with room for everybody: the name behind them says whose it is.
 const SHARED: [&str; 7] =
     ["github.com", "raw.githubusercontent.com", "gitlab.com", "codeberg.org", "ghcr.io", "docker.io", "quay.io"];
-/// The endings of names nobody can have, and of those inside a network.
-const NOBODYS: [&str; 6] = [".example", ".test", ".invalid", ".localhost", ".local", ".internal"];
+/// The endings of names nobody can have.
+pub(in crate::run) const RESERVED: [&str; 4] = [".example", ".test", ".invalid", ".localhost"];
+/// The endings of names inside a network.
+const INSIDE: [&str; 2] = [".local", ".internal"];
 /// So many are named to the auditor.
 const SHOWN: usize = 6;
 
@@ -92,7 +94,7 @@ fn address(word: &str) -> Option<String> {
         return None;
     }
     let example = name.split('.').any(|part| part == "example");
-    if example || NOBODYS.iter().any(|end| name.ends_with(end)) {
+    if example || RESERVED.iter().chain(&INSIDE).any(|end| name.ends_with(end)) {
         return None;
     }
     let Some(shared) = SHARED.iter().find(|shared| name == **shared) else { return Some(name.to_owned()) };

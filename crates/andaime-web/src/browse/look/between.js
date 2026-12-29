@@ -9,10 +9,12 @@ async (page) => {
   const past = scrollX > 1 ? Math.round(root.scrollWidth - root.clientWidth) : 0;
   scrollTo({ left: 0, top: 0, behavior: "instant" });
   const BARS = "header, [role=banner], nav, [role=navigation]";
-  const bars = everything().filter((el) => el.matches(BARS) && seen(el) && box(el).top < 160 &&
-    !up(el)?.closest("main, article, section, aside, footer"));
+  // What opens a menu may also stand beside the bar.
+  const OPENS = "summary, button[aria-expanded], button[aria-controls], button[aria-haspopup], [role=button][aria-expanded]";
+  const above = (el) => seen(el) && box(el).top < 160 && !up(el)?.closest("main, article, section, aside, footer");
+  const bars = everything().filter((el) => el.matches(BARS) && above(el));
   const offers = everything().filter((el) => el.matches("a[href], button, summary, [role=button], [role=link]") && seen(el) &&
-    bars.some((bar) => bar.contains(el)));
+    (bars.some((bar) => bar.contains(el)) || (el.matches(OPENS) && above(el))));
   const called = (el) => short(el.innerText) || short(el.getAttribute("aria-label")) || short(el.title) || "a button without a name";
   const range = doc.createRange();
   const inner = offers.map((el) => {

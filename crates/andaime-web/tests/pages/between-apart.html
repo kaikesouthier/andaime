@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The menu stands beside the header</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.shell { display: grid; grid-template-columns: 1fr auto; align-items: center; } .shell > nav, .shell > main, .shell > footer { grid-column: 1 / -1; }
+.shell > .menu { display: none; } .menu > summary { padding: 12px 16px; cursor: pointer; } .shell > nav { display: flex; gap: 24px; }
+@media (max-width: 1100px) { .shell > .menu { display: block; } .menu:not([open]) + nav { display: none; } }
+</style>
+</head>
+<body class="shell">
+<header><a href="good">Rackworks</a></header>
+<details class="menu"><summary>Menu</summary></details>
+<nav aria-label="Main"><a href="good">Prices</a><a href="good">Sign in</a></nav>
+<main>
+<h1>Rent a rack</h1>
+<p>Monday: the first rack came.</p>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

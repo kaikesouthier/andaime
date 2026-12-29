@@ -4,7 +4,8 @@
 //! it again, as an update of the controller does: every agent goes on with what it was at. An agent
 //! that is one too many finishes what it holds first.
 
-use super::{ProjectError, ProjectRegistry, is_done};
+use super::life::is_done;
+use super::{ProjectError, ProjectRegistry};
 use crate::config::{
     ClusterConfig, MAX_PROJECT_AGENTS, ProjectConfig, ProjectSection, known_cluster, network_of, project_config_toml,
     team_of,
@@ -70,8 +71,17 @@ pub struct TeamPatch {
     /// The folders of the answers in a project whose agents only read (`[project] fills_in`), in place of
     /// those it had. With any, everything of it is offline.
     pub fills_in: Option<Vec<String>>,
+    /// Whether an agent reviews each piece before it is merged (`[project] reviewer`).
+    pub reviewer: Option<bool>,
+    /// Whether what works is looked at for more than its goals ask (`[project] critic`).
+    pub critic: Option<bool>,
+    /// Whether the tasks the owner hands in keep their words and their test (`[project] as_written`).
+    pub as_written: Option<bool>,
     /// Its part of the models beside the other projects' (`[project] weight`).
     pub weight: Option<f64>,
+    /// What every change must meet, for who builds and who reviews (`[project] standards`), in place of
+    /// what stood there.
+    pub standards: Option<String>,
     /// The files and folders no agent may change (`[project.gate] owned`), in place of those it had.
     pub owned: Option<Vec<String>>,
     /// The commit on main as of which those files are put back: agents may have changed them before.
@@ -102,8 +112,16 @@ pub struct Team {
     pub ai_only: Vec<String>,
     /// Its agents only read, and write nothing but answers in these folders; empty: they work as usual.
     pub fills_in: Vec<String>,
+    /// Whether an agent reviews each piece before it is merged.
+    pub reviewer: bool,
+    /// Whether what works is looked at for more than its goals ask.
+    pub critic: bool,
+    /// Whether the tasks the owner hands in keep their words and their test.
+    pub as_written: bool,
     /// Its part of the models where several projects want them: 2 gets twice what 1 gets.
     pub weight: f64,
+    /// What every change must meet.
+    pub standards: String,
     /// The files and folders no agent may change.
     pub owned: Vec<String>,
 }
@@ -120,7 +138,11 @@ impl Team {
             model: cfg.roles.as_ref().and_then(|roles| roles.worker.as_ref()).map(|worker| worker.models().join(", ")),
             ai_only: cfg.project.ai_only.clone(),
             fills_in: cfg.project.fills_in.clone(),
+            reviewer: cfg.project.reviewer,
+            critic: cfg.project.critic,
+            as_written: cfg.project.as_written,
             weight: cfg.project.weight,
+            standards: cfg.project.standards.clone(),
             owned: cfg.project.gate.owned.clone(),
         }
     }
@@ -159,6 +181,9 @@ fn apply(cfg: &mut ProjectConfig, patch: &TeamPatch) -> Result<(), ProjectError>
             held_to(&Reach::Profile(OFFLINE.into()), &mut cfg.project, &mut cfg.clusters);
         }
     }
+    cfg.project.reviewer = patch.reviewer.unwrap_or(cfg.project.reviewer);
+    cfg.project.critic = patch.critic.unwrap_or(cfg.project.critic);
+    cfg.project.as_written = patch.as_written.unwrap_or(cfg.project.as_written);
     // Who joins is held to what the others are.
     if let Some(reach) = &patch.reach {
         held_to(reach, &mut cfg.project, &mut cfg.clusters);
@@ -202,6 +227,9 @@ fn apply(cfg: &mut ProjectConfig, patch: &TeamPatch) -> Result<(), ProjectError>
     }
     if let Some(weight) = patch.weight {
         cfg.project.weight = weight;
+    }
+    if let Some(standards) = &patch.standards {
+        standards.trim().clone_into(&mut cfg.project.standards);
     }
     if let Some(owned) = &patch.owned {
         cfg.project.gate.owned.clone_from(owned);
@@ -347,6 +375,21 @@ mod tests {
     }
 
     #[test]
+    fn what_every_change_must_meet_reaches_who_builds_and_who_reviews() {
+        let mut cfg = small();
+        let rule = "## Sources\n\nA row counts only if the page it names has the version in it.";
+        apply(&mut cfg, &TeamPatch { standards: Some(format!("{rule}\n\n")), ..TeamPatch::default() }).unwrap();
+        apply(&mut cfg, &patch(&[("plan", 3)], None)).unwrap();
+        assert_eq!(Team::of(&cfg).standards, rule, "it stays when something else changes");
+        let text = project_config_toml(&cfg).unwrap().replace("goal = \"\"", "goal = \"g\"");
+        let settings = crate::config::Config::parse(&text).unwrap().run_settings(std::path::Path::new(".")).unwrap();
+        let read = settings.standards.unwrap();
+        assert!(andaime_agent::system_prompt(andaime_agent::Role::Auditor, Some(&read)).contains(rule));
+        apply(&mut cfg, &TeamPatch { standards: Some(" ".into()), ..TeamPatch::default() }).unwrap();
+        assert!(Team::of(&cfg).standards.is_empty() && !project_config_toml(&cfg).unwrap().contains("standards"));
+    }
+
+    #[test]
     fn what_the_owner_keeps_is_written_down_told_and_checked() {
         let mut cfg = small();
         let owned = vec!["ci.sh".to_owned(), "check/".to_owned()];
@@ -366,6 +409,32 @@ mod tests {
     }
 
     #[test]
+    fn a_project_whose_goals_are_all_that_is_wanted_has_nobody_look_further() {
+        let mut cfg = small();
+        cfg.project.goal = "Fill the tables.".into();
+        assert!(Team::of(&cfg).critic && !project_config_toml(&cfg).unwrap().contains("critic"));
+        apply(&mut cfg, &TeamPatch { critic: Some(false), ..TeamPatch::default() }).unwrap();
+        apply(&mut cfg, &TeamPatch { weight: Some(2.0), ..TeamPatch::default() }).unwrap();
+        assert!(!Team::of(&cfg).critic, "it stays as it is where nobody names it");
+        let text = project_config_toml(&cfg).unwrap();
+        let read = crate::config::Config::parse(&format!("{text}\n[critic]\nspecialists = [\"red-team\"]\n")).unwrap();
+        let critic = read.run_settings(std::path::Path::new(".")).unwrap().critic;
+        assert!(critic.nobody && !critic.has("red-team"));
+    }
+
+    #[test]
+    fn a_project_can_keep_what_is_handed_in_as_it_was_written() {
+        let mut cfg = small();
+        cfg.project.goal = "Fill the tables.".into();
+        assert!(!Team::of(&cfg).as_written && !project_config_toml(&cfg).unwrap().contains("as_written"));
+        apply(&mut cfg, &TeamPatch { as_written: Some(true), ..TeamPatch::default() }).unwrap();
+        apply(&mut cfg, &TeamPatch { weight: Some(2.0), ..TeamPatch::default() }).unwrap();
+        assert!(Team::of(&cfg).as_written, "it stays as it is where nobody names it");
+        let read = crate::config::Config::parse(&project_config_toml(&cfg).unwrap()).unwrap();
+        assert!(read.run_settings(std::path::Path::new(".")).unwrap().gate.as_written);
+    }
+
+    #[test]
     fn a_project_whose_agents_only_read_is_offline_and_they_are_told() {
         let mut cfg = small();
         let global = crate::config::Config::parse("[sandbox]\nenabled = true\n").unwrap();
@@ -382,6 +451,21 @@ mod tests {
         assert!(settings.only_reads());
         let told = settings.standards.unwrap().text;
         assert!(told.contains("no command line") && told.contains("only files in `answers/` are written"), "{told}");
+
+        // Its owner's check may decide alone, but there has to be one, and nobody else goes without a reviewer.
+        let mut alone = cfg.clone();
+        apply(&mut alone, &TeamPatch { reviewer: Some(false), ..TeamPatch::default() }).unwrap();
+        let said = global.validate_project_config(&mut alone.clone()).unwrap_err().to_string();
+        assert!(said.contains("project.reviewer") && said.contains("a check decides"), "{said}");
+        let check = toml::from_str("name = \"form\"\ncommand = \"sh ./ci.sh\"").unwrap();
+        alone.project.checks = vec![check];
+        global.validate_project_config(&mut alone).unwrap();
+        assert!(!Team::of(&alone).reviewer);
+        let text = project_config_toml(&alone).unwrap();
+        let read = crate::config::Config::parse(&format!("{text}\n[sandbox]\nenabled = true\n")).unwrap();
+        assert!(read.run_settings(std::path::Path::new(".")).unwrap().on_checks_alone().is_some());
+        apply(&mut alone, &TeamPatch { fills_in: Some(Vec::new()), ..TeamPatch::default() }).unwrap();
+        assert!(global.validate_project_config(&mut alone).unwrap_err().to_string().contains("project.reviewer"));
 
         // Who opens a way out later is refused, and so is one without boxes to hold it.
         let mut open = cfg.clone();

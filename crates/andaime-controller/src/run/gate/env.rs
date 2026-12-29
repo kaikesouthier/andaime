@@ -1,7 +1,7 @@
 //! The gate's notion of the environment a check ran in, for exec-id tags and the check cache.
 
-use super::exec::GateWorker;
-use crate::run::repo;
+use super::exec::{GateError, GateWorker};
+use crate::run::{CacheMode, GateSettings, repo};
 use andaime_core::ToolOutput;
 use andaime_proto::Capabilities;
 use andaime_store::{CheckCacheEntry, CheckKey, EnvIdentity, GATE_CACHE_SCHEMA, GATE_CACHE_TTL_MS, TestCounts};
@@ -12,6 +12,52 @@ use sha2::{Digest, Sha256};
 pub(crate) const PROBE_TIMEOUT_SECS: u32 = 60;
 /// The most of a probe's output the toolchain digest covers.
 const PROBE_OUTPUT_MAX: usize = 64 * 1024;
+
+/// The environment checks run in, as far as it is known.
+pub(in crate::run) struct Env {
+    pub(in crate::run) identity: EnvIdentity,
+    /// Its tag in exec ids.
+    pub(in crate::run) tag: String,
+    /// Whether what passes in it is remembered: only where it is known in full, and nobody asks for its tools
+    /// where nothing is to be remembered ([`probe_of`]).
+    pub(in crate::run) cache_on: bool,
+}
+
+impl Env {
+    pub(in crate::run) fn of(identity: EnvIdentity) -> Self {
+        Self { tag: identity.tag(), cache_on: identity.complete(), identity }
+    }
+
+    /// The environment `identity`, with the tools that the worker names in its `answer` to `probe`. One that cannot
+    /// say what it has only costs the memory of what passes there, and `unknown` hears why.
+    ///
+    /// # Errors
+    /// The run stops or is paused, or the worker is gone.
+    pub(in crate::run) fn probed(
+        mut identity: EnvIdentity,
+        probe: &str,
+        answer: Result<ToolOutput, GateError>,
+        unknown: impl FnOnce(&GateError),
+    ) -> Result<Self, GateError> {
+        match answer {
+            Ok(out) => identity.toolchain_digest = toolchain_digest(probe, &out).unwrap_or_default(),
+            Err(e @ (GateError::Stopped | GateError::Paused | GateError::WorkerGone(_))) => return Err(e),
+            Err(e) => unknown(&e),
+        }
+        Ok(Self::of(identity))
+    }
+
+    /// The environment as main's verdict records it; empty while nothing is remembered.
+    pub(in crate::run) fn in_verdict(&self) -> String {
+        if self.cache_on { self.identity.digest() } else { String::new() }
+    }
+}
+
+/// The command that tells the tools of a worker apart, where what passes with them is remembered.
+pub(in crate::run) fn probe_of(gate: &GateSettings) -> Option<&str> {
+    let probe = gate.toolchain_probe.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    probe.filter(|_| gate.cache == CacheMode::Run)
+}
 
 /// The environment identity from a worker's reported capabilities. `toolchain_digest` stays
 /// empty until the optional toolchain probe runs.
@@ -40,6 +86,12 @@ pub(crate) fn env_from_worker(project: &str, worker: &GateWorker) -> EnvIdentity
         shell_env_digest: worker.shell_env_digest.clone(),
         toolchain_digest: String::new(),
     }
+}
+
+/// The environment of `worker`, as far as it is known without asking for its tools. Nothing is known of one that
+/// is not there.
+pub(in crate::run) fn identity_of(project: &str, worker: Option<&GateWorker>) -> EnvIdentity {
+    worker.map_or_else(EnvIdentity::default, |worker| env_from_worker(project, worker))
 }
 
 /// What a pass of `command` stands for, as a tag: the command and the kind of machine it ran on, which

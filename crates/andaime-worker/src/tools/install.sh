@@ -40,6 +40,27 @@ if [ "$tool" = rust ]; then
   rm -rf "$RUSTUP_HOME"/downloads/* "$RUSTUP_HOME"/tmp/*
 fi
 
+# Gives a Python the test runner of the sandbox's own one; all of it is plain Python. It stands last on
+# the path and pip does not see it, so what a project installs itself goes first.
+give_pytest() {
+  home=$MISE_DATA_DIR/installs/python/$version
+  own=$MISE_DATA_DIR/pytest
+  site=$("$home/bin/python3" -c 'import site; print(site.getsitepackages()[0])') || return 1
+  mkdir -p "$own" || return 1
+  for part in pytest _pytest py.py pluggy iniconfig packaging; do
+    cp -r "/usr/lib/python3/dist-packages/$part" "$own/" || return 1
+  done
+  find "$own" -name __pycache__ -prune -exec rm -rf {} +
+  printf '%s\n' "$own" >"$site/zz-pytest.pth" || return 1
+  printf '#!/bin/sh\nexec "%s" -m pytest "$@"\n' "$home/bin/python3" >"$home/bin/pytest" || return 1
+  chmod 755 "$home/bin/pytest" && "$home/bin/python3" -m pytest --version
+}
+# One that is too old for it is as good without; why is said on stderr.
+if [ "$tool" = python ] && ! give_pytest >"$log" 2>&1 </dev/null; then
+  echo "without pytest: $(tail -n 1 "$log")" >&2
+  rm -rf "$own" "$home/bin/pytest" "${site:-$own}/zz-pytest.pth"
+fi
+
 bins=$(mise bin-paths "$tool@$version" 2>"$log" </dev/null) || fail
 env=$(mise env --json "$tool@$version" 2>"$log" </dev/null | tr -d '\n') || fail
 printf '%s\n' "$bins" | while IFS= read -r bin; do printf 'bin\t%s\n' "$bin"; done

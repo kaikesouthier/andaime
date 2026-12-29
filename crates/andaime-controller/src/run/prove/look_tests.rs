@@ -1,14 +1,20 @@
 //! The first look on a pretend worker: from a brief to the list, its first test and its first piece
 //! of work, and what follows when the owner says something new.
 
+use super::desk::Desk;
 use super::list::tests::{brief_of, files_of};
 use super::*;
+use crate::brief::Brief;
+use crate::run::Caller;
+use crate::run::desk::{Action, CardOption};
 use crate::run::prove::apart::tests::with_boxes;
 use crate::run::prove::loop_tests::{Loop, asked_for};
 use crate::run::prove::words::Place;
 use crate::run::prove::{all_work, write};
 use andaime_agent::{HostResult, Role};
+use andaime_store::{CardRow, OutcomeState};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 fn brief(name: &str) -> Brief {
     Brief { text: brief::check(brief_of(name)).unwrap(), ..Brief::default() }

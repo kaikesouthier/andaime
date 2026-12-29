@@ -2,8 +2,11 @@
 //! work tree: never shared, in the folder its agent's sandbox mounts, and named in the `.git`
 //! file as the sandbox sees it.
 
+use super::git::MAX_READ;
+use super::stream::Read;
 use super::*;
 use andaime_tools::PathGuard;
+use serde_json::json;
 use std::io::Write as _;
 use std::sync::Arc;
 

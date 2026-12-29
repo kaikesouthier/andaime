@@ -25,6 +25,12 @@ impl RunSettings {
         !self.gate.fills_in.is_empty()
     }
 
+    /// What stands in place of a review where the owner's checks decide alone (`[project] reviewer = false`).
+    #[must_use]
+    pub fn on_checks_alone(&self) -> Option<&'static str> {
+        (self.only_reads() && !self.gate.reviewer).then_some("nobody reviews here: the owner's checks decide alone")
+    }
+
     /// Whether an agent has a use for `tool` here, which its role may call.
     #[must_use]
     pub fn lets(&self, tool: &str) -> bool {

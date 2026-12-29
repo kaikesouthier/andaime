@@ -1,0 +1,83 @@
+/* The task graph: nodes are buttons over an SVG of the edges, on a canvas that pans and zooms. */
+.graph-sec{flex:3 1 560px}
+.tlegend{display:flex;flex-wrap:wrap;gap:12px;list-style:none;margin:0;padding:0;font-size:12px;color:var(--muted)}
+.tlegend li{display:flex;align-items:center;gap:6px}
+.sw{width:10px;height:10px;border-radius:3px;flex:none}
+.sw.t-done{background:#00a86b}.sw.t-run{background:#3b82f6}.sw.t-ready{background:#a9b8b0}.sw.t-hold{background:#f97316}.sw.t-gate{background:var(--ink)}
+.sw.t-wait{box-sizing:border-box;border:1px dashed var(--line-strong)}
+.graph-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.graph-filter{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.graph-tools{display:flex;align-items:center;gap:4px;margin-left:auto}
+.gctl{height:28px;min-width:28px;padding:0 7px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--text);font:inherit;font-size:13px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.gctl:hover{background:var(--sel);border-color:var(--line-strong)}
+.gctl:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.gctl-t{font-size:12px;padding:0 9px}
+.gzoom{min-width:40px;text-align:center;font-size:11px;color:var(--muted)}
+.graph-box{overflow:hidden;overscroll-behavior:contain;max-height:520px;border:1px solid var(--line-soft);border-radius:12px;background:var(--surface)}
+.graph-viewport{position:relative;overflow:hidden;touch-action:none;cursor:grab;outline-offset:2px;background-image:radial-gradient(circle, var(--line-soft) 1px, transparent 1.2px);background-size:22px 22px}
+.graph-viewport.dragging{cursor:grabbing;user-select:none}
+.graph-viewport:focus-visible{outline:2px solid var(--accent)}
+.graph-canvas{position:relative;transform-origin:0 0;will-change:transform}
+.graph-lanes{position:absolute;left:0;top:0;pointer-events:none}
+.graph-lane{position:absolute;box-sizing:border-box;border:1px solid var(--line-soft);border-radius:14px;background:var(--soft)}
+.graph-lane-t{position:absolute;left:14px;top:9px;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.graph-edges{position:absolute;left:0;top:0;display:block;pointer-events:none}
+.gedge{fill:none;stroke:var(--line-strong);stroke-width:1.4}
+.gedge.on{stroke:var(--ink);stroke-width:2}
+.gnode{position:absolute;width:172px;height:46px;box-sizing:border-box;font:inherit;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:4px 10px;cursor:pointer;color:var(--text);background:var(--subtle);border:1px solid var(--line);border-left:5px solid var(--line-strong);border-radius:8px}
+.gnode:hover{box-shadow:0 1px 6px rgb(0 0 0 / .12)}
+.gnode[aria-pressed=true]{border-width:2px 2px 2px 5px;border-color:var(--ink)}
+.gnode.t-done{background:var(--sel);border-left-color:#00a86b}
+.gnode.t-run{border-left-color:#3b82f6}
+.gnode.t-ready{border-left-color:#a9b8b0}
+.gnode.t-hold{background:var(--banner);border-left-color:#f97316}
+.gnode.t-gate{border-left-color:var(--ink)}
+.gnode.t-wait{background:var(--surface);border-style:dashed;border-left-style:solid;border-left-color:var(--line-strong)}
+.gn-id{font-size:11px;color:var(--muted)}
+.gn-t{font-size:13px;font-weight:600}
+.gn-id,.gn-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.graph-sk{display:block;height:300px;border-radius:10px}
+
+.queue-sec{flex:2 1 340px;gap:10px}
+.q-lead{margin:0;font-size:13px;color:var(--muted)}
+.queue{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.queue li{display:grid;grid-template-columns:74px minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 10px;background:var(--soft);border-radius:8px}
+.prio{font-size:11px;font-weight:700;border-radius:999px;padding:3px 8px;text-align:center}
+.p-control{color:var(--on-ink);background:var(--ink)}
+.p-path{color:var(--ok);background:var(--ok-bg)}
+.p-normal,.p-improve{color:var(--muted);background:var(--track)}
+.q-wait{font-size:12px;color:var(--muted)}
+.why{font-size:13px;font-weight:600}
+.queue-sk{display:flex;flex-direction:column;gap:6px}
+.queue-sk span{display:block;height:37px;border-radius:8px;background:var(--track);animation:sk 1.4s ease-in-out infinite}
+
+.t{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.t th{font-size:12px;color:var(--muted);font-weight:600;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--subtle)}
+.t td,.t tbody th{padding:9px 12px;border-bottom:1px solid var(--line-soft)}
+.t tbody th{font-size:13px;color:var(--text);background:none}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
+.t .ok{color:var(--ok);font-weight:600}.t .no{color:var(--bad);font-weight:600}.t .run{color:var(--info);font-weight:600}.t .wait{color:var(--faint)}
+.gate-sec{flex:3 1 560px;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.gate-head{padding:18px 18px 10px;display:flex;flex-direction:column;gap:6px}
+.gate-head h2{margin:0;font-size:18px}
+.gate-head p{margin:0;font-size:13px;color:var(--muted)}
+.gate-t{min-width:760px}
+.g-task{width:26%}.g-res{width:15%}
+.gate-empty{padding:0 18px 18px}
+@container page (width < 600px){.gate-head{padding:16px 16px 10px}.gate-empty{padding:0 16px 16px}}
+
+.tdetail{flex:2 1 340px}
+.tdetail h2{font-size:18px}
+.td-body{display:flex;flex-direction:column;gap:12px;min-width:0}
+.td-head{display:flex;flex-direction:column;gap:4px}
+.td-head .badge{align-self:flex-start}
+.td-id{font-size:12px;color:var(--muted)}
+.td-desc{margin:0;font-size:13px;color:var(--muted)}
+dl.tdl{margin:0;display:grid;grid-template-columns:96px minmax(0,1fr);gap:6px 12px;font-size:13px}
+dl.tdl dt{color:var(--muted)}
+dl.tdl dd{margin:0;font-size:12px;overflow-wrap:anywhere}
+.td-hist{display:flex;flex-direction:column;gap:6px}
+.td-k{margin:0;font-size:12px;font-weight:600;color:var(--muted)}
+.hist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.hist li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;font-size:13px}
+.hist time{color:var(--muted);font-size:12px}

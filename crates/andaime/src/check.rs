@@ -1,7 +1,8 @@
 //! `andaime check-config`: whether the controller would start on a configuration, asked before
 //! the running one is stopped for it. Opens no store and no connection.
 
-use crate::{Cli, DEFAULT_CONFIG, load_config, output, read_env_files, report};
+use crate::cli::{Cli, DEFAULT_CONFIG};
+use crate::{load_config, output, read_env_files, report};
 use andaime_controller::config::{Config, Env};
 use andaime_provider::{OpenAiClient, OpenAiConfig};
 use anyhow::{Context, Result, anyhow, bail};

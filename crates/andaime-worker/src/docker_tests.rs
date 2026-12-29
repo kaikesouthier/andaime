@@ -1,5 +1,5 @@
 //! What a repository declares, and the gate's checkouts, against a real Docker and the real
-//! internet. As the tests in `tests/sandbox.rs`, they run only with `ANDAIME_DOCKER_TESTS=1`, and
+//! internet. As the tests in `tests/sandbox/`, they run only with `ANDAIME_DOCKER_TESTS=1`, and
 //! `ANDAIME_SANDBOX_IMAGE` names the image to use.
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::print_stderr, clippy::indexing_slicing)]
@@ -123,6 +123,12 @@ impl World {
             .await
     }
 
+    /// A command as somebody runs it who must not get out of the checkout `dir`.
+    async fn sealed(&self, dir: &str, command: &str) -> ToolOutput {
+        let sandbox = Sandbox { network: Network::Sealed, ..sandbox(&gate_sandbox_name(dir).unwrap(), dir) };
+        self.call(Some(sandbox), Some(dir), "shell", json!({"command": command})).await
+    }
+
     /// A command as the agent `a` runs it in its checkout.
     async fn agent(&self, command: &str) -> ToolOutput {
         self.agent_tool("shell", json!({"command": command})).await
@@ -192,6 +198,32 @@ const NODE: [(&str, &str); 3] = [
     ),
     ("odd.test.js", "require('node:test')('odd', () => require('node:assert')(require('is-odd')(3)))\n"),
 ];
+
+/// What a checkout declared when it was built is there once it is sealed; what somebody in it declares after
+/// that is neither fetched nor looked up.
+#[tokio::test]
+async fn a_sealed_checkout_keeps_its_tools_and_gets_no_others() {
+    if !enabled() {
+        return;
+    }
+    let w = World::new(&[("mise.toml", "[tools]\nnode = \"22.12.0\"\n"), ("Aptfile", "jq\n")]);
+    let dir = "preflight/demo/red-team/0123456789ab-01abc";
+    w.check_out(dir).await;
+    let there = "node --version; echo '{\"a\": 5}' | jq .a";
+    let built = w.gate(dir, there).await;
+    assert_eq!(passed(&built), "v22.12.0\n5");
+    let ask = "printf 'cowsay\\n' >Aptfile; printf '[tools]\\nnode = \"20\"\\n' >mise.toml";
+    assert_eq!(passed(&w.sealed(dir, ask).await), "");
+    let out = w.sealed(dir, &format!("{there}; cat Aptfile; ls /usr/games 2>&1 | grep cowsay || echo none")).await;
+    assert_eq!(passed(&out), "v22.12.0\n5\ncowsay\nnone");
+    assert_eq!(out.metadata["environment_digest"], built.metadata["environment_digest"]);
+    // One that never ran with a network has nothing, and gets nothing.
+    let never = "preflight/demo/red-team/0123456789ab-02abc";
+    std::fs::create_dir_all(w.path(never)).unwrap();
+    std::fs::write(w.path(never).join("Aptfile"), "cowsay\n").unwrap();
+    let out = w.sealed(never, "true").await;
+    assert_eq!(out.metadata, json!({"environment": "unavailable"}), "{}", out.content);
+}
 
 #[tokio::test]
 async fn a_gate_checkout_has_its_tools_and_working_git_and_goes_with_its_container() {
@@ -282,8 +314,9 @@ const USE_ALL_MEMORY: &str = "cat > /tmp/fill.c <<'C'
 #include <sys/shm.h>
 int main(void) {
     for (;;) {
-        int id = shmget(IPC_PRIVATE, 1 << 20, 0600 | IPC_CREAT);
-        for (int i = 0; i < 1 << 20; i += 1 << 17) {
+        // Large ones: a system holds 4096, and with swap the memory lasts longer than that many small ones.
+        int id = shmget(IPC_PRIVATE, 1 << 23, 0600 | IPC_CREAT);
+        for (int i = 0; i < 1 << 23; i += 1 << 17) {
             char *at = shmat(id, 0, 0);
             if (id < 0 || at == (void *)-1) return 3;
             memset(at + i, 1, 1 << 17);
@@ -385,6 +418,10 @@ async fn go_and_python_projects_are_tested() {
     ]);
     let out = w.agent("go version && go test ./...").await;
     assert!(passed(&out).contains("go1.22.12") && out.content.contains("ok  \tdemo"), "{}", out.content);
+    // Seen live: 15 finished pieces a day went back because the Python a project declared had no pytest.
+    let script = "python3 -m pytest --version && head -2 \"$(command -v pytest)\" && pytest --version";
+    let out = w.agent(script).await;
+    assert!(passed(&out).contains("/python@3.12.4-pytest/") && !out.content.contains("No module"), "{}", out.content);
     let script =
         "python -m venv /tmp/v && /tmp/v/bin/pip install -q six pytest && /tmp/v/bin/python -m pytest -q test_a.py";
     assert!(passed(&w.agent(script).await).contains("1 passed"));

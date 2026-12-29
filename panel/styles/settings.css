@@ -1,0 +1,27 @@
+/* Settings: the run, the budget, the models, the owner and the tokens. */
+.set-run{flex:3 1 460px}
+.run-facts{display:flex;flex-direction:column;gap:12px;min-width:0}
+.set-budget{flex:2 1 320px}
+.set-tokens{flex:3 1 520px;min-width:0}
+.set-owner{flex:2 1 280px}
+.set-web{display:flex;flex-direction:column;gap:8px}
+.goal{max-width:72ch}
+.set-run .t td.mono{overflow-wrap:anywhere}
+.set-run .t .num{white-space:nowrap}
+.budgets{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
+.budget{display:flex;flex-direction:column;gap:8px}
+.bg-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bg-top .btn{margin-left:auto}
+.bg-bar{position:relative;height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.bg-fill{display:block;height:100%;background:var(--ok);transition:width .2s ease}
+.bg-fill.bg-warn{background:var(--warn)}
+.bg-fill.bg-capped{background:var(--bad)}
+.bg-target{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
+.bg-nums{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px}
+.bg-spent{font-size:14px;font-variant-numeric:tabular-nums}
+.roles{min-width:600px}
+.roles td.mono{white-space:nowrap}
+.roles th[scope=row]{min-width:180px}
+.roles th[scope=row] .note{display:block;font-weight:400}
+.role-n{display:block;font-weight:600}
+.roles-sk{display:flex;flex-direction:column;gap:10px}

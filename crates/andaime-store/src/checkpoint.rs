@@ -8,7 +8,7 @@
 use crate::{Durability, Sql, StoreError};
 use rusqlite::Connection;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -17,6 +17,9 @@ use std::time::Duration;
 const EVERY: Duration = Duration::from_secs(2);
 /// From this length, in pages (64 MB), the log is made to start over.
 const LONG: i64 = 16_384;
+/// The log's file goes back to this many bytes once it has started over. Without that it stays as long as it
+/// ever was, and what was deleted since can still be read behind its end.
+pub(crate) const FILE_BYTES: i64 = LONG * 4096;
 /// To start the log over, nobody may write, and those who read what it holds have to end. The writer
 /// is held up for no longer than this, and it is tried again after [`EVERY`].
 const HOLDS_UP: Duration = Duration::from_millis(150);
@@ -27,6 +30,8 @@ const HOLDS_UP_LONGER: Duration = Duration::from_secs(2);
 pub(crate) struct Checkpointer {
     /// Counts the committed batches.
     written: Arc<AtomicU64>,
+    /// Somebody wants nothing to be left in the log.
+    empty: Arc<AtomicBool>,
     thread: Mutex<Option<(mpsc::Sender<()>, JoinHandle<()>)>>,
 }
 
@@ -38,17 +43,23 @@ impl Checkpointer {
         crate::db::configure(&conn, true, Durability::Full)?;
         let written = Arc::new(AtomicU64::new(0));
         let (stop, stopped) = mpsc::channel();
-        let counted = Arc::clone(&written);
+        let empty = Arc::new(AtomicBool::new(false));
+        let (counted, wanted) = (Arc::clone(&written), Arc::clone(&empty));
         let thread = std::thread::Builder::new()
             .name("andaime-store-log".into())
-            .spawn(move || run(&conn, &stopped, &counted))
+            .spawn(move || run(&conn, &stopped, &counted, &wanted))
             .map_err(|source| StoreError::Io { path: path.to_owned(), source })?;
-        Ok(Self { written, thread: Mutex::new(Some((stop, thread))) })
+        Ok(Self { written, empty, thread: Mutex::new(Some((stop, thread))) })
     }
 
     /// Where the writer counts its commits.
     pub(crate) fn written(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.written)
+    }
+
+    /// Empties the log as soon as nobody reads from it: what was deleted is then in neither file.
+    pub(crate) fn empty(&self) {
+        self.empty.store(true, Ordering::Relaxed);
     }
 
     /// Moves what is left of the log, and ends.
@@ -61,15 +72,20 @@ impl Checkpointer {
     }
 }
 
-fn run(conn: &Connection, stopped: &mpsc::Receiver<()>, written: &AtomicU64) {
+fn run(conn: &Connection, stopped: &mpsc::Receiver<()>, written: &AtomicU64, empty: &AtomicBool) {
     let mut seen = 0;
     loop {
         let last = !matches!(stopped.recv_timeout(EVERY), Err(mpsc::RecvTimeoutError::Timeout));
         let now = written.load(Ordering::Relaxed);
-        if now != seen {
-            match advance(conn) {
-                Ok(()) => seen = now,
+        let wanted = empty.swap(false, Ordering::Relaxed);
+        if now != seen || wanted {
+            let done = advance(conn, wanted);
+            match &done {
+                Ok(_) => seen = now,
                 Err(e) => tracing::warn!(error = %e, "could not move the store's log into its file"),
+            }
+            if wanted && !matches!(done, Ok(true)) {
+                empty.store(true, Ordering::Relaxed);
             }
         }
         if last {
@@ -78,19 +94,21 @@ fn run(conn: &Connection, stopped: &mpsc::Receiver<()>, written: &AtomicU64) {
     }
 }
 
-/// Moves what can be moved while others read and write; makes a long log start over.
-fn advance(conn: &Connection) -> Result<(), StoreError> {
+/// Moves what can be moved while others read and write; makes a long log start over, and one that is to be
+/// `empty` at any length. Says whether it started over.
+fn advance(conn: &Connection, empty: bool) -> Result<bool, StoreError> {
     let (_, length) = checkpoint(conn, "PRAGMA wal_checkpoint(PASSIVE)")?;
-    if length < LONG {
-        return Ok(());
+    if length < LONG && !empty {
+        return Ok(false);
     }
     let patience = if length < TOO_LONG { HOLDS_UP } else { HOLDS_UP_LONGER };
     conn.busy_timeout(patience).ctx("set busy_timeout")?;
-    let (busy, _) = checkpoint(conn, "PRAGMA wal_checkpoint(RESTART)")?;
+    let how = if empty { "PRAGMA wal_checkpoint(TRUNCATE)" } else { "PRAGMA wal_checkpoint(RESTART)" };
+    let (busy, _) = checkpoint(conn, how)?;
     if busy && length >= TOO_LONG {
         tracing::warn!(pages = length, "the store's log is long and somebody always reads from it");
     }
-    Ok(())
+    Ok(!busy)
 }
 
 /// Whether somebody was in the way, and the log's length in pages.
@@ -130,17 +148,18 @@ mod tests {
         reader.execute_batch("BEGIN; SELECT COUNT(*) FROM t;").unwrap();
         reader.query_row("SELECT COUNT(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap();
         writer.execute("INSERT INTO t VALUES (1)", []).unwrap();
-        advance(&log).unwrap();
+        assert!(!advance(&log, false).unwrap() && !advance(&log, true).unwrap());
         writer.execute("INSERT INTO t VALUES (2)", []).unwrap();
         assert!(wal(dir.path()) > long, "appended to");
 
         reader.execute_batch("COMMIT").unwrap();
-        advance(&log).unwrap();
-        let before = wal(dir.path());
-        fill();
-        assert_eq!(wal(dir.path()), before, "what came after went over the old");
+        assert!(advance(&log, false).unwrap());
+        writer.execute("INSERT INTO t VALUES (3)", []).unwrap();
+        assert_eq!(wal(dir.path()), 64 << 20, "it started over, and its file is short again");
+        assert!(advance(&log, true).unwrap());
+        assert_eq!(wal(dir.path()), 0, "nothing is left in it");
         let rows: i64 = reader.query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0)).unwrap();
-        assert_eq!(rows, 42);
+        assert_eq!(rows, 23);
     }
 
     #[tokio::test]

@@ -75,9 +75,11 @@ impl Wanted {
         }
     }
 
-    /// The unit's folder: the tool and version, and a hash of the rest when there is any.
+    /// The unit's folder: the tool and version, and a hash of the rest when there is any. A Python comes with
+    /// pytest since it has this name, so one from before is installed anew.
     pub(crate) fn unit_name(&self) -> String {
-        let plain = format!("{}@{}", self.tool, self.version);
+        let with = if self.tool == "python" { "-pytest" } else { "" };
+        let plain = format!("{}@{}{with}", self.tool, self.version);
         if self.components.is_empty() && self.targets.is_empty() {
             return plain;
         }

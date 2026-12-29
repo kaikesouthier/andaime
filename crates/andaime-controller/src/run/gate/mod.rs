@@ -43,17 +43,20 @@ pub(super) mod baseline;
 mod batch;
 mod below;
 pub(in crate::run) mod chance;
+mod claim;
 mod clash;
 mod commit;
 mod control;
 pub mod counts;
 pub mod crowded;
+mod end;
 pub(crate) mod env;
 mod exec;
 pub mod failure;
 mod fetches;
 mod groups;
 mod guess;
+pub(in crate::run) mod job;
 mod lately;
 mod left_out;
 mod metrics;
@@ -63,18 +66,21 @@ pub mod repair;
 mod rest;
 mod rounds;
 mod scheduler;
+mod sealed;
 pub mod select;
+mod sent_back;
+mod serial;
 pub mod settle;
 mod sources;
+mod waiting;
 
 pub use attempt::{AttemptOutcome, AttemptPlan, run_attempt};
 pub use batch::{BatchOutcome, run_batch};
 pub(crate) use chance::reported;
-pub use commit::{
-    BatchLandOutcome, GateCommitter, LandOutcome, MoveDelta, MoveKind, UnmergedCause, UnmergedOutcome, land_if_main_at,
-};
+pub use commit::{GateCommitter, LandOutcome, MoveDelta, MoveKind, UnmergedCause, UnmergedOutcome, land_if_main_at};
 pub use control::{GateControl, set_paused_locked};
 pub use exec::{CleanOutcome, ExecCall, GateError, GateExec, GateWorker, HubExec, WorkerCapacity};
+pub(in crate::run) use fetches::RESERVED;
 pub(crate) use groups::a_round;
 pub(in crate::run) use groups::checked_before;
 pub use metrics::{
@@ -83,22 +89,22 @@ pub use metrics::{
 };
 pub use parts::{Before, Rest};
 pub use scheduler::GateScheduler;
+pub use sealed::Sealed;
 pub use select::{
     PickPlan, RankedEntry, ReadyEntry, SelectionInput, SelectionOutcome, SkipReason, WorkerView, call_width_for,
     choose_next, rank_waiting, reserve_for, select_batch, select_entries,
 };
+pub use serial::Step;
 
 use super::repo::gist;
 use super::{LiveSessions, ModelRole, RunCtx, RunEvent, Unavailable};
-use crate::git::{MAIN, full_sha};
 use crate::run::repo;
-use andaime_store::{
-    AttemptState, FailureClass, FailureInfo, GateAttemptRow, GateCheck, GateProgress, GateRow, GateState, Level,
-    TaskRow, now_ms,
-};
+use andaime_store::{GateAttemptRow, GateRow, Level, TaskRow};
+use sent_back::{held_for, send_back_detail, send_back_holds, unmerged_cause};
 use settle::Settle;
 use std::sync::Arc;
 use std::time::Duration;
+use waiting::{BranchCheck, Precheck};
 
 /// After a failure that is not the task's, or main moving twice, the gate tries again after
 /// this long.
@@ -137,74 +143,12 @@ pub async fn run_gate_with_control(
     Box::pin(GateScheduler::new(gate).run()).await;
 }
 
-/// What one step of the gate did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Step {
-    /// The queue is empty.
-    Idle,
-    /// An entry ended: merged, sent back or held.
-    Done,
-    /// The entry could not be worked on now; try again later.
-    Wait(String),
-    /// The run is paused: the gate waits for it to resume.
-    Paused,
-    /// The controller is stopping; the entry is picked up after the restart.
-    Stopped,
-}
-
-/// The limit on merge-conflict send-backs: `max_conflict_send_backs`, or `max_send_backs` when 0.
-pub(super) fn conflict_send_back_limit(settings: &crate::run::RunSettings) -> u32 {
-    if settings.max_conflict_send_backs == 0 { settings.max_send_backs } else { settings.max_conflict_send_backs }
-}
-
 /// Whether what passed the gate on a main of before stays passed: then ready attempts land
 /// together, after one check of all of them on the main of that moment (`gate_batch_size` above 1).
 /// With a size of 1, or while the run's parallel switch is off, an attempt lands only on the very
 /// main it was checked on. A store that cannot be read counts as off, as everywhere in the gate.
 pub(in crate::run) async fn pooled(ctx: &crate::run::RunCtx) -> bool {
     ctx.settings.gate_batch_size > 1 && !ctx.store.gate_parallel_off(ctx.run_id).await.unwrap_or(true)
-}
-
-/// What a held task's record says of the send-back that was one too many.
-pub(super) fn held_for(cause: &str, reason: &str, attempt: Option<i64>) -> FailureInfo {
-    let class = if cause == "conflict" { FailureClass::Conflict } else { FailureClass::TaskCode };
-    FailureInfo::now(cause, reason, now_ms(), attempt, Some(class))
-}
-
-/// Whether a task's send-back history holds it for the overseer. Under the legacy policy and
-/// the default `max_conflict_send_backs = 0` every send-back counts alike (the existing
-/// behavior); under the optimistic policy or an explicit conflict limit, merge conflicts and
-/// other causes hold separately: `max_send_backs` for the others and the conflict limit for
-/// conflicts.
-pub(super) fn send_back_holds(settings: &crate::run::RunSettings, data: &andaime_store::TaskData) -> bool {
-    let separated =
-        settings.lease_policy == andaime_store::LeasePolicy::Optimistic || settings.max_conflict_send_backs > 0;
-    if !separated {
-        return data.send_backs >= settings.max_send_backs;
-    }
-    let conflicts = data.conflict_send_backs.min(data.send_backs);
-    let others = data.send_backs.saturating_sub(conflicts);
-    others >= settings.max_send_backs || conflicts >= conflict_send_back_limit(settings)
-}
-
-/// The persisted gate event detail: conflict-caused send-backs start with `merge conflict: `.
-pub(super) fn send_back_detail(reason: &str, conflict: bool) -> String {
-    let line = gist(reason);
-    if conflict { format!("merge conflict: {line}") } else { line }
-}
-
-/// Maps an attempt's typed send-back cause to the committer's cause.
-pub(super) fn unmerged_cause(cause: &str) -> UnmergedCause {
-    match cause {
-        "done_test" => UnmergedCause::DoneTestFailed,
-        "audit" => UnmergedCause::AuditSendBack,
-        "env_command_not_found" => UnmergedCause::EnvCommandNotFound,
-        "env_missing_module" => UnmergedCause::EnvMissingModule,
-        "env_toolchain" => UnmergedCause::EnvToolchain,
-        "packet_noop_done_test" => UnmergedCause::PacketInvalid,
-        "packet_done_test_syntax" => UnmergedCause::PacketSyntax,
-        _ => UnmergedCause::CheckFailed,
-    }
 }
 
 /// The merge gate of one run: compatibility serial driver ([`Gate::step`]) and the shared state
@@ -228,22 +172,6 @@ pub struct Gate {
     pub(super) faults_announced: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Whether the gate waits for an audit model now, so that it is said once each time it begins.
     audit_away: bool,
-}
-
-/// What the look at a waiting entry's branch found.
-pub(super) enum Precheck {
-    /// The entry was ended without an attempt.
-    Ended(Step),
-    /// There may be something to merge; `None` when main or the branch has no commit to compare.
-    Open(Option<BranchCheck>),
-}
-
-/// The two commits a waiting entry's branch was checked with. While neither moves, the check says
-/// the same again.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct BranchCheck {
-    pub head: String,
-    pub main: String,
 }
 
 /// The exec-id prefix of every call of one attempt (with the trailing dot, for `abandon_prefix`).
@@ -363,68 +291,6 @@ impl Gate {
         }
     }
 
-    /// Sends a task back without creating an attempt (the task, or its branch, is gone): the old
-    /// wrapper transaction, events, branch cleanup and the `max_send_backs` hold.
-    pub(super) async fn sent_back_without_attempt(
-        &self,
-        entry: &GateRow,
-        task: &TaskRow,
-        checks: &[GateCheck],
-        reason: &str,
-        cause: SendBackCause,
-    ) -> Result<(), GateError> {
-        let mut data = task.data.clone();
-        let conflict = cause == SendBackCause::Conflict;
-        data.send_backs = data.send_backs.saturating_add(1);
-        if conflict {
-            data.conflict_send_backs = data.conflict_send_backs.saturating_add(1);
-        }
-        let maxed = send_back_holds(&self.ctx.settings, &data);
-        let detail = send_back_detail(reason, conflict);
-        if maxed {
-            data.held_for.push(held_for(cause.as_str(), reason, None));
-            self.ctx.store.gate_held(entry.id, &task.id, Some(checks), reason, &data).await?;
-            tracing::warn!(
-                task = %task.id,
-                send_backs = data.send_backs,
-                conflict_send_backs = data.conflict_send_backs,
-                reason = %gist(reason),
-                "the gate held a task for the overseer"
-            );
-            let title = format!("{} held by the gate for the overseer", task.id);
-            self.event(Level::Warn, &task.id, title, detail).await;
-            self.ctx.emit(RunEvent::Task { id: task.id.clone() });
-            self.ctx.emit(RunEvent::Gate);
-            self.delete_gate_branches(task, entry).await;
-            let agent = task.owner.clone().unwrap_or_else(|| "gate".to_owned());
-            let why = format!(
-                "{} was sent back {} times and is paused; the last time: {}",
-                task.id,
-                data.send_backs,
-                gist(reason)
-            );
-            self.escalate(&agent, why);
-            self.metrics.record_send_back(SendBackCause::MaxSendBacks);
-            self.metrics.record_hold();
-        } else {
-            self.ctx.store.gate_sent_back(entry.id, &task.id, checks, reason, &data).await?;
-            tracing::info!(
-                task = %task.id,
-                send_backs = data.send_backs,
-                conflict_send_backs = data.conflict_send_backs,
-                reason = %gist(reason),
-                "the gate sent a task back"
-            );
-            let title = format!("{} sent back by the gate", task.id);
-            self.event(Level::Note, &task.id, title, detail).await;
-            self.ctx.emit(RunEvent::Task { id: task.id.clone() });
-            self.ctx.emit(RunEvent::Gate);
-            self.delete_gate_branches(task, entry).await;
-            self.metrics.record_send_back(cause);
-        }
-        Ok(())
-    }
-
     /// Ends an attempt whose task went back before its checks ended. What they found `late` is added to
     /// why it came back, and told the agent that is at work on it.
     pub(super) async fn told_late(&self, attempt: &GateAttemptRow, late: Option<&str>) -> Result<(), GateError> {
@@ -437,139 +303,6 @@ impl Gate {
             self.live.tell(&attempt.task_id, found);
         }
         self.ctx.emit(RunEvent::Gate);
-        Ok(())
-    }
-
-    /// Whether `commit` is on main already. A commit the repository does not have is not.
-    async fn on_main(&self, commit: &str) -> Result<bool, GateError> {
-        let (repos, project) = (&self.ctx.repos, self.project());
-        if !full_sha(commit) || !repos.has_commit(project, commit).await? {
-            return Ok(false);
-        }
-        match repos.rev(project, MAIN).await? {
-            Some(main) => Ok(repos.is_ancestor(project, commit, &main).await?),
-            None => Ok(false),
-        }
-    }
-
-    /// Classifies a waiting entry's task branch before an attempt is claimed: a missing branch
-    /// is sent back as before, a branch still at main is sent back once with a clear reason
-    /// (nothing to merge, not an infrastructure failure), and a branch whose head is already
-    /// contained in main is finalized books-only without claiming an attempt or moving main.
-    pub(super) async fn precheck_waiting_branch(
-        &self,
-        entry: &GateRow,
-        task: &TaskRow,
-        branch: &str,
-    ) -> Result<Precheck, GateError> {
-        let Some(head) = self.ctx.repos.rev(self.project(), branch).await? else {
-            let reason = format!("The branch {branch} was never pushed: finish the task again.");
-            self.sent_back_without_attempt(entry, task, &[], &reason, SendBackCause::Check).await?;
-            return Ok(Precheck::Ended(Step::Done));
-        };
-        let Some(main) = self.ctx.repos.rev(self.project(), MAIN).await? else {
-            return Ok(Precheck::Open(None));
-        };
-        if !full_sha(&head) || !full_sha(&main) {
-            return Ok(Precheck::Open(None));
-        }
-        if head == main {
-            let reason = format!(
-                "The branch {branch} has no commits beyond main: nothing to merge. Make and commit the task's \
-                 change, then finish again."
-            );
-            self.sent_back_without_attempt(entry, task, &[], &reason, SendBackCause::Check).await?;
-            return Ok(Precheck::Ended(Step::Done));
-        }
-        if self.ctx.repos.has_commit(self.project(), &head).await?
-            && self.ctx.repos.is_ancestor(self.project(), &head, &main).await?
-        {
-            let progress = self.ctx.store.gate_progress(entry.id).await?.unwrap_or_default();
-            self.legacy_merged(entry, task, &head, &progress).await?;
-            return Ok(Precheck::Ended(Step::Done));
-        }
-        Ok(Precheck::Open(Some(BranchCheck { head, main })))
-    }
-
-    /// Sends a waiting entry back whose done-test cannot be read by the shell, or by Python: no attempt of it could ever
-    /// pass, so none is spent. Like every fault of the packet it is not charged to the task.
-    /// Returns whether it did.
-    pub(super) async fn refuse_bad_done_test(&self, entry: &GateRow, task: &TaskRow) -> Result<bool, GateError> {
-        let Some(why) = failure::unreadable_done_test(&task.data.done_test) else { return Ok(false) };
-        let reason = attempt::unreadable_reason(&task.data.done_test, &why);
-        let cause = UnmergedCause::PacketSyntax.cause_str();
-        self.ctx.store.gate_sent_back_for(entry.id, &task.id, cause, &reason, &task.data).await?;
-        tracing::warn!(task = %task.id, %cause, %why, "the gate sent a task back whose done-test cannot be read");
-        let title = format!("{} sent back by the gate (invalid task packet)", task.id);
-        self.event(Level::Note, &task.id, title, format!("invalid task packet: {}", gist(&reason))).await;
-        self.ctx.emit(RunEvent::Task { id: task.id.clone() });
-        self.ctx.emit(RunEvent::Gate);
-        self.delete_gate_branches(task, entry).await;
-        self.metrics.record_failure_class(failure::class_of(cause).as_str());
-        self.metrics.record_send_back(SendBackCause::PacketInvalid);
-        Ok(true)
-    }
-
-    /// Recovers a legacy post-CAS entry (an older controller moved main and stopped before the
-    /// books): a `checking` row with no active attempt, `commit_sha` already on main. Books only.
-    pub(super) async fn recover_legacy_post_cas(&self, entry: &GateRow, task: &TaskRow) -> Result<bool, GateError> {
-        if entry.state != GateState::Checking {
-            return Ok(false);
-        }
-        let Some(commit) = entry.commit_sha.clone() else {
-            return Ok(false);
-        };
-        if self.ctx.store.active_gate_attempt_for(entry.id).await?.is_some() || !self.on_main(&commit).await? {
-            return Ok(false);
-        }
-        let progress = self.ctx.store.gate_progress(entry.id).await?.unwrap_or_default();
-        self.legacy_merged(entry, task, &commit, &progress).await?;
-        Ok(true)
-    }
-
-    /// Finalizes books for a legacy entry (an older controller moved main and stopped before the
-    /// books): records a synthetic merged attempt and writes books only, never moving main.
-    async fn legacy_merged(
-        &self,
-        entry: &GateRow,
-        task: &TaskRow,
-        commit: &str,
-        progress: &GateProgress,
-    ) -> Result<(), GateError> {
-        let attempt_no = self.ctx.store.gate_attempt_next_no(entry.id).await?;
-        let dir = repo::gate_dir(self.project());
-        let branch = progress.branch.clone().unwrap_or_default();
-        let main = progress.main.as_ref().filter(|m| m.commit == commit);
-        let Some(ready) = self
-            .ctx
-            .store
-            .gate_attempt_legacy_merged(
-                entry.id,
-                &task.id,
-                attempt_no,
-                &dir,
-                &branch,
-                commit,
-                &entry.checks,
-                &task.data,
-                progress.sample,
-                main,
-            )
-            .await?
-        else {
-            return Err(GateError::Store(andaime_store::StoreError::Refused("legacy gate merge was refused")));
-        };
-        tracing::info!(task = %task.id, %commit, unblocked = ready.len(), "the gate recovered a legacy merge: main moved");
-        let title = format!("{} merged", task.id);
-        self.event(Level::Info, &task.id, title, task.title.clone()).await;
-        self.ctx.emit(RunEvent::Task { id: task.id.clone() });
-        for id in ready {
-            self.ctx.emit(RunEvent::Task { id });
-        }
-        self.ctx.emit(RunEvent::Gate);
-        self.delete_branch(&repo::task_branch(task)).await;
-        self.delete_gate_branches(task, entry).await;
-        self.metrics.record_attempt_merged();
         Ok(())
     }
 
@@ -626,335 +359,6 @@ impl Gate {
         Ok(true)
     }
 
-    /// Works the next entry to its end, if it can (the serial one-entry driver; fresh entries use
-    /// attempt number 0 and the same exec ids and branch shape as before).
-    ///
-    /// # Errors
-    /// The store or the repository failed before the entry could be worked on.
-    pub async fn step(&mut self) -> Result<Step, GateError> {
-        if self.run_paused().await? {
-            return Ok(Step::Paused);
-        }
-        let open = self.ctx.store.gate_open_entries(self.ctx.run_id).await?;
-        let tasks = self.ctx.store.open_tasks(self.ctx.run_id).await?;
-        let Some(entry) = choose_next(open, &tasks, self.ctx.settings.lease_policy) else {
-            return Ok(Step::Idle);
-        };
-        let Some(task) = self.ctx.store.task(&entry.task_id).await? else {
-            self.ctx.store.gate_update(entry.id, GateState::SentBack, &[], "the task no longer exists", None).await?;
-            self.ctx.emit(RunEvent::Gate);
-            return Ok(Step::Done);
-        };
-        let active = self.ctx.store.active_gate_attempt_for(entry.id).await?;
-        // Stopped after main moved but before the books were written (legacy store): books only.
-        if active.is_none() && self.recover_legacy_post_cas(&entry, &task).await? {
-            return Ok(Step::Done);
-        }
-        let branch = repo::task_branch(&task);
-        if active.is_none() {
-            if let Precheck::Ended(step) = self.precheck_waiting_branch(&entry, &task, &branch).await? {
-                return Ok(step);
-            }
-            if self.refuse_bad_done_test(&entry, &task).await? {
-                return Ok(Step::Done);
-            }
-        }
-        loop {
-            if self.run_paused().await? {
-                return Ok(Step::Paused);
-            }
-            let mut attempt = self.ctx.store.active_gate_attempt_for(entry.id).await?;
-            if let Some(a) = attempt.clone() {
-                let plan_fp = repo::plan_fingerprint(&self.ctx.settings, &task);
-                let worker = a.worker_id.clone().unwrap_or_default();
-                let env_tag = self
-                    .exec
-                    .worker_info(&worker)
-                    .map(|w| env::env_from_worker(self.project(), &w).tag())
-                    .unwrap_or_default();
-                let branch_head = self.ctx.repos.rev(self.project(), &branch).await?;
-                let invalid = if a.plan_fp != plan_fp {
-                    Some(("plan_changed", "the check plan changed while the attempt ran".to_owned()))
-                } else if !self.keeps(&worker) {
-                    Some(("worker_gone", format!("the gate worker {worker} cannot host the gate now")))
-                } else if env_tag != a.env_tag && !self.exec.away(&worker) {
-                    Some(("env_changed", "the gate worker's environment changed while the attempt ran".to_owned()))
-                } else if a.task_head_sha.as_deref().is_some_and(|head| branch_head.as_deref() != Some(head)) {
-                    Some(("task_branch_changed", format!("the task branch {branch} moved while the attempt ran")))
-                } else {
-                    None
-                };
-                if let Some((cause, reason)) = invalid {
-                    let prefix = attempt_exec_prefix(&task.id, entry.id, a.attempt_no);
-                    let _ = self.exec.abandon_prefix(&worker, &prefix, &reason).await;
-                    self.committer.supersede(&a, cause, &reason, MoveDelta::NONE, 0).await?;
-                    attempt = None;
-                }
-            }
-            let attempt = if let Some(a) = attempt {
-                a
-            } else {
-                if let Precheck::Ended(step) = self.precheck_waiting_branch(&entry, &task, &branch).await? {
-                    return Ok(step);
-                }
-                if let Some(why) = self.audit_away().await {
-                    return Ok(Step::Wait(why));
-                }
-                let online = self.eligible();
-                if online.is_empty() {
-                    return Ok(Step::Wait("no gate worker is online".into()));
-                }
-                // The same worker admission as selection: a free worker with room for the
-                // reserved agent-work slot plus the attempt's call width (P1-2 parity).
-                let agents = self.ctx.store.agents(self.ctx.run_id).await?;
-                let working = self.live.working_on();
-                let online_set: std::collections::HashSet<String> = online.iter().cloned().collect();
-                let reserve = reserve_for(&tasks, &agents, &working, &online_set, self.ctx.settings.lease_policy);
-                let width = call_width_for(self.project_test(), &task);
-                let needed = reserve.saturating_add(width);
-                let active = self.ctx.store.active_gate_attempts(self.ctx.run_id).await?;
-                let mut wait_reason: Option<String> = None;
-                let mut chosen: Option<String> = None;
-                for candidate in &online {
-                    if !self.exec.stays(candidate) {
-                        wait_reason.get_or_insert_with(|| format!("gate worker {candidate} is about to be updated"));
-                        continue;
-                    }
-                    if active.iter().any(|a| a.worker_id.as_deref() == Some(candidate.as_str())) {
-                        wait_reason.get_or_insert_with(|| {
-                            format!("gate worker {candidate} already runs an attempt for this project")
-                        });
-                        continue;
-                    }
-                    let cap = self.exec.worker_capacity(candidate);
-                    let capacity = cap.map_or(u32::MAX, |c| c.capacity.max(1));
-                    let reported = cap.map_or(0, |c| c.running);
-                    let open = u32::try_from(self.ctx.store.open_execs(candidate).await?.len()).unwrap_or(u32::MAX);
-                    let available = capacity.saturating_sub(reported.max(open));
-                    if available >= needed {
-                        chosen = Some(candidate.clone());
-                        break;
-                    }
-                    let why = if available < width {
-                        format!(
-                            "gate worker {candidate} has {available} free slot(s), less than the call width {width}"
-                        )
-                    } else {
-                        format!(
-                            "gate worker {candidate} has {available} free slot(s); {reserve} reserved for ready work and \
-                             call width {width} need {needed}"
-                        )
-                    };
-                    wait_reason.get_or_insert(why);
-                }
-                // `last_worker` is settle-only: a new attempt takes the first eligible worker that
-                // fits (the same order the scheduler's serial selection makes).
-                let Some(worker) = chosen else {
-                    return Ok(Step::Wait(
-                        wait_reason.unwrap_or_else(|| "no gate worker has headroom for the attempt".into()),
-                    ));
-                };
-                let attempt_no = self.ctx.store.gate_attempt_next_no(entry.id).await?;
-                let ulid = repo::new_ulid();
-                let dir = repo::attempt_dir(self.project(), entry.id, attempt_no, &ulid);
-                let gate_branch_name = repo::gate_branch(&task, &entry, attempt_no);
-                let plan_fp = repo::plan_fingerprint(&self.ctx.settings, &task);
-                let env_tag = self
-                    .exec
-                    .worker_info(&worker)
-                    .map(|w| env::env_from_worker(self.project(), &w).tag())
-                    .unwrap_or_default();
-                let carry = select::carry_for_next(self.ctx.store.latest_gate_attempt(entry.id).await?.as_ref());
-                if let Some(a) = self
-                    .ctx
-                    .store
-                    .claim_gate_attempt(
-                        entry.id,
-                        attempt_no,
-                        0,
-                        &worker,
-                        &dir,
-                        &gate_branch_name,
-                        &plan_fp,
-                        &env_tag,
-                        carry,
-                    )
-                    .await?
-                {
-                    self.last_worker = Some(worker);
-                    self.metrics.record_attempt_started();
-                    self.ctx.emit(RunEvent::Gate);
-                    a
-                } else {
-                    let now_entry = self.ctx.store.gate_row(entry.id).await?;
-                    if now_entry.is_none_or(|g| !matches!(g.state, GateState::Queued | GateState::Checking)) {
-                        return Ok(Step::Done);
-                    }
-                    return Ok(Step::Wait("the gate entry could not be claimed".into()));
-                }
-            };
-            if matches!(attempt.state, AttemptState::Ready | AttemptState::Landing) {
-                let fresh_entry = self.ctx.store.gate_row(entry.id).await?.unwrap_or_else(|| entry.clone());
-                let fresh_task = self.ctx.store.task(&task.id).await?.unwrap_or_else(|| task.clone());
-                let out = Box::pin(self.committer.land(&attempt, &fresh_entry, &fresh_task)).await?;
-                match out {
-                    LandOutcome::Merged { .. } => return Ok(Step::Done),
-                    LandOutcome::Paused => return Ok(Step::Paused),
-                    LandOutcome::Stale { kind, .. } => {
-                        if let Some(step) = self.after_move(&fresh_entry, &fresh_task, attempt.id, kind, true).await? {
-                            return Ok(step);
-                        }
-                    }
-                    LandOutcome::Superseded { .. } => {}
-                    LandOutcome::Refused { reason } => return Ok(Step::Wait(reason)),
-                }
-                continue;
-            }
-            let outcome = Box::pin(run_attempt(
-                &self.ctx,
-                &self.exec,
-                &self.metrics,
-                &self.committer,
-                attempt.clone(),
-                entry.clone(),
-                task.clone(),
-            ))
-            .await;
-            match outcome {
-                AttemptOutcome::Ready { .. } => {
-                    let fresh_entry = self.ctx.store.gate_row(entry.id).await?.unwrap_or_else(|| entry.clone());
-                    let fresh_task = self.ctx.store.task(&task.id).await?.unwrap_or_else(|| task.clone());
-                    let out = Box::pin(self.committer.land(&attempt, &fresh_entry, &fresh_task)).await?;
-                    match out {
-                        LandOutcome::Merged { .. } => return Ok(Step::Done),
-                        LandOutcome::Paused => return Ok(Step::Paused),
-                        LandOutcome::Stale { kind, .. } => {
-                            if let Some(step) =
-                                self.after_move(&fresh_entry, &fresh_task, attempt.id, kind, true).await?
-                            {
-                                return Ok(step);
-                            }
-                        }
-                        LandOutcome::Superseded { .. } => {}
-                        LandOutcome::Refused { reason } => return Ok(Step::Wait(reason)),
-                    }
-                }
-                AttemptOutcome::Conflict { base, onto, files } => {
-                    let told = self.committer.conflict((&attempt, &entry, &task), (&onto, &base), &files);
-                    let out = Box::pin(told).await?;
-                    if let Some(step) = self.unmerged_step(&entry, &task, &attempt, out).await? {
-                        return Ok(step);
-                    }
-                }
-                AttemptOutcome::SentBack { reason, cause, .. } => {
-                    let cause = unmerged_cause(cause);
-                    let told = self.committer.unmerged(&attempt, &entry, &task, cause, &reason, None);
-                    let out = Box::pin(told).await?;
-                    if let Some(step) = self.unmerged_step(&entry, &task, &attempt, out).await? {
-                        return Ok(step);
-                    }
-                }
-                AttemptOutcome::Held { reason, .. } => {
-                    let cause = UnmergedCause::AuditNoVerdict;
-                    let told = self.committer.unmerged(&attempt, &entry, &task, cause, &reason, None);
-                    let out = Box::pin(told).await?;
-                    if let Some(step) = self.unmerged_step(&entry, &task, &attempt, out).await? {
-                        return Ok(step);
-                    }
-                }
-                AttemptOutcome::Stale { .. } => {
-                    let new_main = self.ctx.repos.rev(self.project(), MAIN).await?.unwrap_or_default();
-                    let kind = self.committer.classify_main(&new_main).await?;
-                    let (cause, reason) = move_cause(kind, &task.id, &new_main);
-                    self.committer.supersede(&attempt, cause, &reason, MoveDelta::of(kind), 0).await?;
-                    if let Some(step) = self.after_move(&entry, &task, attempt.id, kind, true).await? {
-                        return Ok(step);
-                    }
-                }
-                AttemptOutcome::WorkerGone(why) => {
-                    let worker = attempt.worker_id.clone().unwrap_or_default();
-                    let prefix = attempt_exec_prefix(&task.id, entry.id, attempt.attempt_no);
-                    let _ = self.exec.abandon_prefix(&worker, &prefix, &why).await;
-                    self.committer.supersede(&attempt, "worker_gone", &why, MoveDelta::NONE, 0).await?;
-                    if self.eligible().is_empty() {
-                        return Ok(Step::Wait(why));
-                    }
-                }
-                AttemptOutcome::Infra(e) => {
-                    let why = e.to_string();
-                    let row = self.committer.supersede(&attempt, "infra", &why, MoveDelta::NONE, 1).await?;
-                    let failures = row.as_ref().map_or(1, |r| r.failures);
-                    self.metrics.record_failure_class(failure::FailureClass::WorkerInfra.as_str());
-                    self.event(Level::Warn, &task.id, format!("The gate could not check {}", task.id), why.clone())
-                        .await;
-                    if self.hold_after_infra(&entry, &task, failures, &why).await? {
-                        return Ok(Step::Done);
-                    }
-                    return Ok(Step::Wait(why));
-                }
-                AttemptOutcome::Wait(why) => return Ok(Step::Wait(why)),
-                AttemptOutcome::Paused => return Ok(Step::Paused),
-                AttemptOutcome::Stopped => return Ok(Step::Stopped),
-                AttemptOutcome::Told { late } => {
-                    Box::pin(self.told_late(&attempt, late.as_deref())).await?;
-                    return Ok(Step::Done);
-                }
-                AttemptOutcome::Superseded { cause, reason } => {
-                    if let Some(a) = self.ctx.store.gate_attempt(attempt.id).await?
-                        && a.state.is_active()
-                    {
-                        self.committer
-                            .supersede(&a, cause, &reason, MoveDelta::NONE, u32::from(cause == "infra"))
-                            .await?;
-                    }
-                    let class = failure::class_of(cause);
-                    self.metrics.record_failure_class(class.as_str());
-                    // A baseline-red main or environment fault is not the task's: the entry stays
-                    // in the gate and retries after backoff, with one event/escalation per cause.
-                    if cause == "baseline_red_main" {
-                        let key = format!("baseline:{}", reason.split("): ").next().unwrap_or(&reason));
-                        if self.note_fault(&key) {
-                            self.event(Level::Warn, &task.id, "gate.baseline_red_main".into(), reason.clone()).await;
-                            self.escalate("gate", format!("{}: {reason}", task.id));
-                        }
-                        return Ok(Step::Wait(reason));
-                    }
-                    if class == failure::FailureClass::Environment {
-                        if self.note_fault(&format!("env:{reason}")) {
-                            self.event(Level::Warn, &task.id, "gate.environment_fault".into(), reason.clone()).await;
-                            self.escalate("gate", format!("{}: {reason}", task.id));
-                        }
-                        return Ok(Step::Wait(reason));
-                    }
-                    // A worker fault does not count toward the entry's hold budget; back off
-                    // before the next round instead of re-merging immediately in this step. The
-                    // same goes for an audit model that went away during the attempt, and for tests
-                    // that fail with everybody's work.
-                    if matches!(
-                        cause,
-                        "worker_fault" | "worker_lost_checkout" | "audit_unavailable" | chance::EVERYBODYS
-                    ) {
-                        return Ok(Step::Wait(reason));
-                    }
-                }
-            }
-        }
-    }
-
-    async fn unmerged_step(
-        &mut self,
-        entry: &GateRow,
-        task: &TaskRow,
-        attempt: &andaime_store::GateAttemptRow,
-        out: UnmergedOutcome,
-    ) -> Result<Option<Step>, GateError> {
-        match out {
-            UnmergedOutcome::SentBack { .. } | UnmergedOutcome::Held { .. } => Ok(Some(Step::Done)),
-            UnmergedOutcome::Stale { kind, .. } => self.after_move(entry, task, attempt.id, kind, true).await,
-            UnmergedOutcome::Superseded { .. } => Ok(None),
-        }
-    }
-
     /// Runs settle while nothing is open, active or running (used by the scheduler and tests).
     pub async fn settle(&mut self) -> Result<Settle, GateError> {
         settle::settle(self).await
@@ -975,5 +379,13 @@ pub(super) fn move_cause(kind: MoveKind, task_id: &str, new_main: &str) -> (&'st
     }
 }
 
+#[cfg(test)]
+mod alone_tests;
+#[cfg(test)]
+mod exec_tests;
+#[cfg(test)]
+mod order_tests;
+#[cfg(test)]
+mod overlap_tests;
 #[cfg(test)]
 mod tests;

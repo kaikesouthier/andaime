@@ -8,6 +8,7 @@
 use super::ahead;
 use super::claim;
 use super::doubt::Doubt;
+use super::mend;
 use super::next;
 use super::round::Site;
 use super::stop::{at_one_place, counts, same_place};
@@ -77,7 +78,7 @@ impl ProveTool {
             return refuse("your task is not running under you any more. Call `finish`.");
         }
         let Some((row, last)) = outcome_of(ctx, &task).await? else {
-            return refuse("this task belongs to no outcome. Run your own tests, then call `finish`.");
+            return Box::pin(mend::prove(ctx, self.link.as_ref(), (caller, exec_id), &task)).await;
         };
         let Some(how) = How::of(ctx, &row.id).await? else {
             return refuse("there is no proof of this outcome yet. Run your own tests, then call `finish`.");
@@ -122,8 +123,9 @@ impl ControllerTool for ProveTool {
             name: PROVE.into(),
             description: format!(
                 "Try your task's outcome on the whole product, as a customer would use it, and see the first step \
-                 that does not work. Call it before `finish`. It takes a few minutes and you have {RUNS} runs for \
-                 each place where it stops, so test the parts yourself first."
+                 that does not work. If your task came with scripts of what goes wrong, it runs those. Call it before \
+                 `finish`. It takes a few minutes and you have {RUNS} runs for each place where it stops, so test the \
+                 parts yourself first."
             ),
             parameters: json!({"type": "object", "properties": {}}),
         }
@@ -360,7 +362,8 @@ pub(super) async fn left_behind(ctx: &RunCtx, task: &TaskRow) -> String {
     }
     format!(
         "\nWhat {} wrote is pushed and not on main, {} file(s) of it. Read it before you write anything (`git diff \
-         origin/main...origin/{branch}`), and take from it what is right.\n",
+         origin/main...origin/{branch}`), and take from it what is right, change by change: never a whole file over one \
+         of main.\n",
         task.id,
         changed.len()
     )

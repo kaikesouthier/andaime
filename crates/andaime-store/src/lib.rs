@@ -21,6 +21,7 @@ mod gating;
 mod invitations;
 pub mod lease;
 mod members;
+mod meta;
 mod meter;
 mod oversight;
 mod projects;
@@ -49,7 +50,7 @@ pub use desk::{
 pub use dispatch::{NewNote, NoteRow, NotesFor};
 pub use egress::{BlockedRow, BlockedWindow, MAX_BLOCKED_ROWS, NewBlocked};
 pub use events::{EventRow, NewEvent};
-pub use execs::{Abandoned, ExecRow, LookRow, NewExec, OTHER_CALL, SessionCall, ShownLook, valid_exec_id};
+pub use execs::{Abandoned, ExecRow, LookRow, NewExec, OTHER_CALL, SessionCall, ShownLook, turned_away, valid_exec_id};
 pub use forget::DeletedProject;
 pub use gate_attempts::{AttemptCarry, AttemptEnd, AttemptState, AttemptTimings, GateAttemptRow};
 pub use gate_batches::{
@@ -74,6 +75,10 @@ pub use runs::{AgentCount, MainTest, ReviewRow, RunEnd, RunRow, TaskTally, TestS
 pub use schema::SCHEMA_VERSION;
 pub use sessions::{NewSession, SessionPrincipal, SessionRow};
 pub use skills::{SKILL_TASKS, SkillCount, SkillTask, SkillUse};
+pub use states::{
+    AgentOrigin, AgentState, AuditActorKind, AuditOutcome, ExecState, GateState, GlobalRole, Level, ProjectRole,
+    ProjectState, TaskState, UserStatus, WorkerState,
+};
 pub use tasks::{
     AdmissionPolicy, AmendProblem, BatchOptions, DoneTestCheck, FOR_LOOKS, FOR_OUTCOMES, FOR_PAGES, FOR_PLAN,
     FailureClass, FailureInfo, FinishOutcome, FinishTo, GateCheck, GateRow, HelperLimits, LeaseChange, LeaseMode,
@@ -209,192 +214,12 @@ mod desk;
 mod gate_attempts;
 mod gate_batches;
 mod outcomes;
+mod states;
 
 /// A stored text that names no known value.
 #[derive(Debug, thiserror::Error)]
 #[error("unknown value `{0}`")]
 pub struct UnknownValue(String);
-
-text_enum! {
-    /// Where a worker stands, as the controller last saw it.
-    pub enum WorkerState {
-        Online = "online",
-        Offline = "offline",
-        /// Finishing what it runs, taking nothing new.
-        Draining = "draining",
-        /// Drained: nothing runs and it takes nothing new.
-        Drained = "drained",
-    }
-}
-
-text_enum! {
-    /// An exec's progress. `Queued` and `Sent` are open: the controller re-sends them after
-    /// the worker reconnects.
-    pub enum ExecState {
-        Queued = "queued",
-        Sent = "sent",
-        Done = "done",
-        /// Finished with an error output.
-        Failed = "failed",
-    }
-}
-
-text_enum! {
-    /// What an agent is doing, as the panel shows it.
-    pub enum AgentState {
-        /// Has no work.
-        Idle = "idle",
-        /// Waiting for an API stream.
-        Queued = "queued",
-        /// A model is answering it.
-        Thinking = "thinking",
-        /// Its tool call is running.
-        Tool = "tool",
-        /// Paused by the owner, the watchdogs, the overseer, or the recovery ladder.
-        Paused = "paused",
-        /// Stopped by the owner: it takes no work until resumed.
-        Stopped = "stopped",
-    }
-}
-
-text_enum! {
-    /// Who may retire an agent row. `Configured` is the configured floor (and every row from
-    /// before the column existed), `Extra` is created or re-activated by the dynamic pool and
-    /// may be retired when idle, `Owner` is created from the panel and never retired by the pool.
-    pub enum AgentOrigin {
-        Configured = "configured",
-        Extra = "extra",
-        Owner = "owner",
-    }
-}
-
-text_enum! {
-    /// Where a task stands in the graph.
-    pub enum TaskState {
-        /// A task it depends on is not merged yet.
-        Waiting = "waiting",
-        Ready = "ready",
-        Running = "running",
-        /// Finished by its owner and in the merge gate.
-        Gate = "gate",
-        /// The gate refused it; it goes back to its owner.
-        SentBack = "sent_back",
-        /// Held by the owner or the overseer.
-        Paused = "paused",
-        Merged = "merged",
-        /// Split: the tasks a re-plan added in its place do its work, and its dependents wait
-        /// on them. Nothing waits on it and nobody takes it.
-        Replaced = "replaced",
-    }
-}
-
-impl TaskState {
-    /// Whether the task is still open work: anything but merged (a research task's notes end it
-    /// merged too) or replaced by the tasks a split added. Held, paused, sent-back and gate
-    /// tasks are open. A run is done only when no task is open.
-    #[must_use]
-    pub fn is_open(self) -> bool {
-        !matches!(self, Self::Merged | Self::Replaced)
-    }
-}
-
-text_enum! {
-    /// A merge gate entry's progress.
-    pub enum GateState {
-        Queued = "queued",
-        Checking = "checking",
-        Merged = "merged",
-        SentBack = "sent_back",
-    }
-}
-
-text_enum! {
-    /// How much an event matters, from the panel's point of view.
-    pub enum Level {
-        Info = "info",
-        Note = "note",
-        Warn = "warn",
-        Bad = "bad",
-    }
-}
-
-text_enum! {
-    /// A registered project's lifecycle state.
-    pub enum ProjectState {
-        Active = "active",
-        Paused = "paused",
-        Archived = "archived",
-    }
-}
-
-text_enum! {
-    /// A user's controller-wide role.
-    pub enum GlobalRole {
-        Admin = "admin",
-        Auditor = "auditor",
-        Member = "member",
-    }
-}
-
-text_enum! {
-    /// A user account's status.
-    pub enum UserStatus {
-        Active = "active",
-        Invited = "invited",
-        Disabled = "disabled",
-    }
-}
-
-text_enum! {
-    /// A user's role inside one project.
-    pub enum ProjectRole {
-        Owner = "owner",
-        Operator = "operator",
-        Developer = "developer",
-        Viewer = "viewer",
-        Auditor = "auditor",
-    }
-}
-
-text_enum! {
-    /// What kind of principal performed an audited action.
-    pub enum AuditActorKind {
-        User = "user",
-        System = "system",
-        Anonymous = "anonymous",
-    }
-}
-
-text_enum! {
-    /// How an audited action ended.
-    pub enum AuditOutcome {
-        Ok = "ok",
-        Denied = "denied",
-        Failed = "failed",
-    }
-}
-
-impl GlobalRole {
-    pub const ALL: [Self; 3] = [Self::Admin, Self::Auditor, Self::Member];
-}
-
-impl ProjectRole {
-    pub const ALL: [Self; 5] = [Self::Owner, Self::Operator, Self::Developer, Self::Viewer, Self::Auditor];
-}
-
-#[allow(clippy::derivable_impls)]
-impl Default for AuditActorKind {
-    fn default() -> Self {
-        Self::System
-    }
-}
-
-#[allow(clippy::derivable_impls)]
-impl Default for AuditOutcome {
-    fn default() -> Self {
-        Self::Ok
-    }
-}
 
 /// How durably the store makes a committed write before answering its caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -466,125 +291,6 @@ impl Store {
             tracing::error!("closing the store failed");
         }
     }
-
-    /// A value from the `meta` table.
-    ///
-    /// # Errors
-    /// The read failed.
-    pub async fn meta(&self, key: &str) -> Result<Option<String>, StoreError> {
-        let key = key.to_owned();
-        self.db
-            .read(move |c| {
-                crate::query::query_one(c, "SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0), "read meta")
-            })
-            .await
-    }
-
-    /// Sets a value in the `meta` table.
-    ///
-    /// # Errors
-    /// The write failed.
-    pub async fn set_meta(&self, key: &str, value: &str) -> Result<(), StoreError> {
-        let (key, value) = (key.to_owned(), value.to_owned());
-        self.db
-            .write(move |c| {
-                c.execute(
-                    "INSERT INTO meta (key, value) VALUES (?1, ?2)
-                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                    [key, value],
-                )
-                .ctx("write meta")
-                .map(drop)
-            })
-            .await
-    }
-
-    /// Sets `key` in the `meta` table only when it is absent; returns whether it wrote. A
-    /// one-shot marker: concurrent callers get `true` for exactly one of them.
-    ///
-    /// # Errors
-    /// The write failed.
-    pub async fn set_meta_once(&self, key: &str, value: &str) -> Result<bool, StoreError> {
-        let (key, value) = (key.to_owned(), value.to_owned());
-        self.db
-            .write(move |c| {
-                let n = c
-                    .execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)", [key, value])
-                    .ctx("mark meta once")?;
-                Ok(n == 1)
-            })
-            .await
-    }
-
-    /// Replaces a value in the `meta` table with what `edit` makes of it, in one step: of two
-    /// writers, neither loses what the other wrote. An `edit` that returns `None` changes nothing.
-    ///
-    /// # Errors
-    /// The write failed.
-    pub async fn edit_meta(
-        &self,
-        key: &str,
-        edit: impl FnOnce(Option<String>) -> Option<String> + Send + 'static,
-    ) -> Result<(), StoreError> {
-        let key = key.to_owned();
-        self.db
-            .write(move |c| {
-                let old = crate::query::query_one(
-                    c,
-                    "SELECT value FROM meta WHERE key = ?1",
-                    [&key],
-                    |r| r.get(0),
-                    "read meta",
-                )?;
-                let Some(new) = edit(old) else { return Ok(()) };
-                c.execute(
-                    "INSERT INTO meta (key, value) VALUES (?1, ?2)
-                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                    [key, new],
-                )
-                .ctx("write meta")
-                .map(drop)
-            })
-            .await
-    }
-
-    /// Takes a value out of the `meta` table: it is gone afterwards, and no other caller gets it.
-    ///
-    /// # Errors
-    /// The write failed.
-    pub async fn take_meta(&self, key: &str) -> Result<Option<String>, StoreError> {
-        let key = key.to_owned();
-        self.db
-            .write(move |c| {
-                crate::query::query_one(
-                    c,
-                    "DELETE FROM meta WHERE key = ?1 RETURNING value",
-                    [key],
-                    |r| r.get(0),
-                    "take meta",
-                )
-            })
-            .await
-    }
-
-    /// Every `(key, value)` in `meta` whose key starts with `prefix`, in key order.
-    ///
-    /// # Errors
-    /// The read failed.
-    pub async fn meta_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, StoreError> {
-        let prefix = prefix.to_owned();
-        self.db
-            .read(move |c| {
-                crate::query::query_all(
-                    c,
-                    "SELECT key, value FROM meta WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
-                    [prefix],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                    ("prepare meta prefix", "list meta by prefix"),
-                )
-            })
-            .await
-    }
 }
 
 #[cfg(test)]
@@ -599,112 +305,4 @@ pub(crate) mod testing {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use testing::store;
-
-    #[tokio::test]
-    async fn meta_survives_reopening() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("andaime.db");
-        {
-            let s = Store::open(&path).await.unwrap();
-            s.set_meta("k", "v").await.unwrap();
-            s.set_meta("k", "w").await.unwrap();
-            s.close().await;
-        }
-        let s = Store::open(&path).await.unwrap();
-        assert_eq!(s.meta("k").await.unwrap().as_deref(), Some("w"));
-        assert_eq!(s.meta("other").await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn writes_after_close_fail_and_reads_still_work() {
-        let (_d, s) = store().await;
-        s.set_meta("k", "v").await.unwrap();
-        s.close().await;
-        assert!(matches!(s.set_meta("k", "w").await, Err(StoreError::Closed)));
-        assert_eq!(s.meta("k").await.unwrap().as_deref(), Some("v"));
-    }
-
-    #[tokio::test]
-    async fn many_concurrent_writes_all_commit() {
-        let (_d, s) = store().await;
-        let writes: Vec<_> = (0..500)
-            .map(|i| {
-                let s = s.clone();
-                tokio::spawn(async move { s.set_meta(&format!("k{i}"), &i.to_string()).await })
-            })
-            .collect();
-        for w in writes {
-            w.await.unwrap().unwrap();
-        }
-        for i in [0, 250, 499] {
-            assert_eq!(s.meta(&format!("k{i}")).await.unwrap(), Some(i.to_string()));
-        }
-    }
-
-    #[tokio::test]
-    async fn a_failing_write_does_not_spoil_its_batch() {
-        let (_d, s) = store().await;
-        let bad = s.db.write(|c| {
-            c.execute("INSERT INTO meta (key, value) VALUES ('a', '1')", []).ctx("insert")?;
-            c.execute("INSERT INTO nowhere VALUES (1)", []).ctx("insert into a missing table").map(drop)
-        });
-        let (bad, good) = tokio::join!(bad, s.set_meta("b", "2"));
-        assert!(matches!(bad, Err(StoreError::Sqlite { what: "insert into a missing table", .. })));
-        good.unwrap();
-        assert_eq!(s.meta("a").await.unwrap(), None, "the failed job is rolled back as a whole");
-        assert_eq!(s.meta("b").await.unwrap().as_deref(), Some("2"));
-    }
-
-    #[test]
-    fn text_enums_round_trip_through_text_and_serde() {
-        for state in [ExecState::Queued, ExecState::Sent, ExecState::Done, ExecState::Failed] {
-            assert_eq!(state.as_str().parse::<ExecState>().unwrap(), state);
-            assert_eq!(serde_json::to_value(state).unwrap(), state.as_str());
-        }
-        for state in [WorkerState::Online, WorkerState::Offline, WorkerState::Draining, WorkerState::Drained] {
-            assert_eq!(serde_json::to_value(state).unwrap(), state.as_str());
-        }
-        for origin in [AgentOrigin::Configured, AgentOrigin::Extra, AgentOrigin::Owner] {
-            assert_eq!(origin.as_str().parse::<AgentOrigin>().unwrap(), origin);
-            assert_eq!(serde_json::to_value(origin).unwrap(), origin.as_str());
-        }
-        assert!("nope".parse::<Level>().is_err());
-        assert!("pool".parse::<AgentOrigin>().is_err());
-    }
-
-    #[test]
-    fn role_and_audit_enums_round_trip_and_reject_unknown_text() {
-        for role in GlobalRole::ALL {
-            assert_eq!(role.as_str().parse::<GlobalRole>().unwrap(), role);
-            assert_eq!(serde_json::to_value(role).unwrap(), role.as_str());
-        }
-        for role in ProjectRole::ALL {
-            assert_eq!(role.as_str().parse::<ProjectRole>().unwrap(), role);
-            assert_eq!(serde_json::to_value(role).unwrap(), role.as_str());
-        }
-        for state in [ProjectState::Active, ProjectState::Paused, ProjectState::Archived] {
-            assert_eq!(state.as_str().parse::<ProjectState>().unwrap(), state);
-        }
-        for status in [UserStatus::Active, UserStatus::Invited, UserStatus::Disabled] {
-            assert_eq!(status.as_str().parse::<UserStatus>().unwrap(), status);
-        }
-        for kind in [AuditActorKind::User, AuditActorKind::System, AuditActorKind::Anonymous] {
-            assert_eq!(kind.as_str().parse::<AuditActorKind>().unwrap(), kind);
-        }
-        for outcome in [AuditOutcome::Ok, AuditOutcome::Denied, AuditOutcome::Failed] {
-            assert_eq!(outcome.as_str().parse::<AuditOutcome>().unwrap(), outcome);
-        }
-        assert!("superuser".parse::<GlobalRole>().is_err());
-        assert!("maintainer".parse::<ProjectRole>().is_err());
-    }
-
-    #[test]
-    fn constant_time_equality_is_equality() {
-        assert!(eq_constant_time("abc", "abc"));
-        assert!(!eq_constant_time("abc", "abd"));
-        assert!(!eq_constant_time("abc", "abcd"));
-    }
-}
+mod tests;

@@ -2,8 +2,9 @@
 //! all who wait, and never a checkout that fails for the store's sake.
 
 use super::super::git_dir_tests::{World, checkout, git, world};
-use super::super::{plain, remove_entry_sync};
 use super::*;
+use crate::repo::remove::remove_entry_sync;
+use crate::repo::shape::plain;
 use andaime_tools::ToolCtx;
 use serde_json::json;
 

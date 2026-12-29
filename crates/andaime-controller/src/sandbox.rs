@@ -37,6 +37,8 @@ pub const DIRECT: &str = "direct";
 pub const OFFLINE: &str = "offline";
 /// The profile of a project that names the sites it may open itself (`[project] sites`).
 pub const OWN_SITES: &str = "own-sites";
+/// Where the checkouts lie in which something is only tried out.
+const TRIED_OUT: &str = "preflight/";
 /// Where a sandbox sees its folder: what `pwd` answers in the sandbox of a gate checkout.
 pub const WORKDIR: &str = "/work";
 
@@ -177,6 +179,29 @@ impl SandboxPlan {
         Ok(Some(sandbox))
     }
 
+    /// The sandbox of the checkout `dir` in which an agent runs whatever it likes: without a network, also for
+    /// what the checkout declares, whatever the gate's profile says, and with the limits of an agent. `None` when `dir` is not one
+    /// that is made for trying something out: the merge gate's own checkouts are never closed off, and
+    /// nobody plays in them.
+    ///
+    /// # Errors
+    /// The limits are not ones a sandbox may have.
+    pub fn sealed_sandbox(&self, dir: &str) -> Result<Option<Sandbox>, NoSandbox> {
+        let Some(name) = gate_sandbox_name(dir).filter(|_| dir.starts_with(TRIED_OUT)) else { return Ok(None) };
+        let sandbox = Sandbox {
+            name,
+            dir: dir.to_owned(),
+            image: self.image.clone(),
+            cpus: self.cpus,
+            memory_mb: self.memory_mb,
+            pids: self.pids,
+            network: Network::Sealed,
+            egress: None,
+        };
+        sandbox.validate()?;
+        Ok(Some(sandbox))
+    }
+
     pub(crate) fn network(&self, profile: &str) -> Result<(Network, Option<EgressProfile>), NoSandbox> {
         Ok(match self.profiles.get(profile).ok_or_else(|| NoSandbox::UnknownProfile(profile.to_owned()))? {
             NetProfile::Direct => (Network::Default, None),
@@ -277,6 +302,22 @@ mod tests {
         assert_eq!(plan.gate_sandbox("gate-main/demo/1").unwrap().unwrap().network, Network::Proxy);
         plan.gate.profile = "gone".into();
         assert!(matches!(plan.gate_sandbox("gate-main/demo/1"), Err(NoSandbox::UnknownProfile(_))));
+    }
+
+    #[test]
+    fn a_sealed_checkout_has_no_network_whatever_the_gates_profile_says() {
+        let mut plan = plan();
+        let dir = "preflight/demo/red-team/0123456789ab-01abc";
+        for profile in [DIRECT, OFFLINE, "builders", "gone"] {
+            plan.gate.profile = profile.into();
+            let s = plan.sealed_sandbox(dir).unwrap().unwrap();
+            assert_eq!((s.network, s.egress), (Network::Sealed, None), "{profile}");
+            assert_eq!((s.dir.as_str(), Some(s.name)), (dir, gate_sandbox_name(dir)), "{profile}");
+            assert_eq!((s.cpus, s.memory_mb, s.pids), (2.0, 4096, 512), "an agent's limits, not the gate's");
+        }
+        for other in ["gate-attempts/demo/7.0.01abc", "gate-main/demo/1", "agents/builder-01/T-1", "preflight/demo/x"] {
+            assert_eq!(plan.sealed_sandbox(other), Ok(None), "{other}");
+        }
     }
 
     #[test]

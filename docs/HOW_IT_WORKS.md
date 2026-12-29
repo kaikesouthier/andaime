@@ -114,7 +114,12 @@ who did not look at it.
 
 Later, when `main` has moved, the machine opens finished pages again by itself, and what it finds becomes work. When
 builders have nothing to do, a critic takes one page or one goal at a time and asks what a demanding person would send
-back.
+back. Beside it stand types of agents that each look at the whole product for one thing: a fact checker for what the product
+says about itself, a copy editor for every text. Five more use the product, each in a copy of its own without any network: a
+red team that wants what is not its own, a breaker that gives it one bad day after the other, an inspector that asks
+whether what it does really happens, a newcomer who has never seen it, and a speed tester who fills it to the brim. What
+they find is a script, and nobody hears of it before the machine has seen it happen twice in a fresh copy. Once it is
+mended, the machine runs the same script again and sees for itself.
 
 In depth: [Pages](ARCHITECTURE.md#pages-someone-has-to-look), [`look`](ARCHITECTURE.md#look).
 

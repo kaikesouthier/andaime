@@ -1,5 +1,6 @@
 //! Search tests against recorded answers: no network.
 
+use super::merge::{on_topic, terms};
 use super::*;
 use std::sync::Mutex as StdMutex;
 

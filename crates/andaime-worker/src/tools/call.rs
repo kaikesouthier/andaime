@@ -1,9 +1,9 @@
 //! What one call gets of what its checkout declares.
 
 use super::{Base, Declaration, Environment, INSTALL_LIMIT, Tools, Unready};
-use crate::sandbox::{CheckoutTools, SandboxError, Sandboxes, Stopped, user_of};
+use crate::sandbox::{CheckoutTools, SandboxError, Sandboxes, Stopped, lock, user_of};
 use andaime_core::ToolOutput;
-use andaime_proto::Sandbox;
+use andaime_proto::{Network, Sandbox};
 use andaime_tools::PathGuard;
 use serde_json::{Map, Value};
 use std::path::{Component, Path, PathBuf};
@@ -62,13 +62,32 @@ fn checkout_of(root: &Path, cwd: &Path, gate: bool) -> Option<PathBuf> {
     }
 }
 
+impl Tools {
+    /// What the checkout at `root` declares. Whoever runs commands in a `sealed` one can write these files
+    /// too, so there it stays at what they said when the first came.
+    pub(super) fn declared_in(&self, guard: &PathGuard, root: &Path, sealed: bool) -> Result<Declaration, Unready> {
+        if !sealed {
+            return Self::read(guard, root);
+        }
+        if let Some(kept) = lock(&self.sealed).get(root) {
+            return Ok(kept.clone());
+        }
+        let declaration = Self::read(guard, root)?;
+        let mut kept = lock(&self.sealed);
+        kept.retain(|checkout, _| checkout.is_dir());
+        kept.insert(root.to_owned(), declaration.clone());
+        Ok(declaration)
+    }
+}
+
 impl Sandboxes {
     /// Looks up what the checkout that holds `cwd` declares, for a call in `sandbox` whose folder
     /// is `root`; `None` when `cwd` is in no checkout. The caller holds the agent's lock, so the
     /// agent's own commands do not change the files meanwhile.
     ///
     /// # Errors
-    /// A declaration is wrong, or the image it is met with cannot be looked at.
+    /// A declaration is wrong, the image it is met with cannot be looked at, or something is missing in a
+    /// sealed sandbox: an install would go through the network it must not have.
     pub(crate) async fn declared(
         &self,
         sandbox: &Sandbox,
@@ -77,7 +96,8 @@ impl Sandboxes {
         cwd: &Path,
     ) -> Result<Option<Start>, Unready> {
         let Some(checkout) = checkout_of(root, cwd, self.is_gate(&sandbox.name)) else { return Ok(None) };
-        let declaration = Tools::read(guard, &checkout)?;
+        let sealed = sandbox.network == Network::Sealed;
+        let declaration = self.tools().declared_in(guard, &checkout, sealed)?;
         if declaration.is_empty() {
             let digest = Tools::bare_digest(&sandbox.image);
             return Ok(Some(Start::Now(CheckoutTools { environment: None, digest })));
@@ -101,6 +121,9 @@ impl Sandboxes {
             if let Some(image) = &environment.image {
                 self.tools().forget_image(image);
             }
+        }
+        if sealed {
+            return Err(Unready::unavailable("nothing is fetched for a checkout that is sealed"));
         }
         Ok(Some(Start::After(Need { tools: Arc::clone(self.tools()), declaration, base, user })))
     }
@@ -262,7 +285,7 @@ esac
         std::fs::create_dir_all(&checkout).unwrap();
         std::fs::write(checkout.join("mise.toml"), "[tools]\nnode = \"99\"\n").unwrap();
 
-        let run = async |id: &str, tool: &str, input: Value| {
+        let run_on = async |network: Network, id: &str, tool: &str, input: Value| {
             let Ok(Start::New(cancel)) = ex.begin(id) else { panic!("{id} is not new") };
             let sandbox = Sandbox {
                 name: "a".into(),
@@ -271,7 +294,7 @@ esac
                 cpus: 1.0,
                 memory_mb: 512,
                 pids: 64,
-                network: andaime_proto::Network::Default,
+                network,
                 egress: None,
             };
             let call = Call {
@@ -288,6 +311,11 @@ esac
             let out = ex.run_telling(call, cancel, None, &|secs| waited.lock().unwrap().push(secs)).await.0;
             (out, waited.into_inner().unwrap())
         };
+        let run = async |id: &str, tool: &str, input: Value| run_on(Network::Default, id, tool, input).await;
+        // Nothing is fetched for a sealed checkout, not even looked up.
+        let (out, waited) = run_on(Network::Sealed, "0", "shell", json!({"command": "node --version"})).await;
+        assert_eq!((out.metadata, waited), (json!({"environment": "unavailable"}), vec![]), "{}", out.content);
+        assert!(out.content.contains("a checkout that is sealed") && !dir.path().join("runs").exists());
         let (out, waited) = run("1", "shell", json!({"command": "node --version"})).await;
         assert_eq!((out.metadata, waited), (json!({"environment": "invalid"}), vec![660]), "{}", out.content);
         assert!(out.content.contains("mise.toml, line 2") && out.content.contains("22.12.0"), "{}", out.content);

@@ -16,8 +16,8 @@ photos, and nobody else's logos.
 | `screenshots/*.png` | The panel, dark (`name.png`) and light (`name-light.png`). |
 | `demo.webp` | The panel for a quarter of a minute: a question is answered, work lands, a goal starts to work. |
 
-The project in the pictures, *Skerry* (tickets and timetables for small ferries), is made up, and so is
-every number in it.
+The projects in the pictures, such as *Skerry* (tickets and timetables for small ferries), are made up, and so is
+every number in them. The version in the corner is the one of `Cargo.toml`: make them again for a release.
 
 ## Make it again
 

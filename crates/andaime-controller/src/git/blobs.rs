@@ -2,7 +2,8 @@
 //! landing, and the contents of many small files at once. Its tests are with what uses it, in
 //! `run/results/tests.rs`.
 
-use super::{GitError, Repos, full_sha, raw_blobs};
+use super::changes::raw_blobs;
+use super::{GitError, Repos, full_sha};
 use std::fmt::Write as _;
 
 /// A file of a commit.

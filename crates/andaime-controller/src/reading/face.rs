@@ -1,9 +1,10 @@
 //! What a command asks: `$PAGES_URL/https://example.org/page` answers as the site itself would.
 
-use super::{No, PAGES, Reader, Who, kept::Page};
+use super::kept::{self, Page};
+use super::{No, PAGES, Reader, Who, stored};
 use axum::body::Body;
-use axum::http::header::{ALLOW, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, RETRY_AFTER};
-use axum::http::{Method, StatusCode};
+use axum::http::header::{AGE, ALLOW, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, RETRY_AFTER};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ impl Reader {
         who: &Who,
         token: &str,
         (method, below, query): (&Method, &str, Option<&str>),
+        headers: &HeaderMap,
     ) -> Response {
         if !matches!(*method, Method::GET | Method::HEAD) {
             let mut response = said(StatusCode::METHOD_NOT_ALLOWED, "only_reads", "pages are only read: use GET", None);
@@ -33,7 +35,9 @@ impl Reader {
                 format!("put the whole address of a page behind it: ${}/https://example.org/page", super::PAGES_ENV);
             return said(StatusCode::BAD_REQUEST, "no_address", &text, None);
         };
-        match self.read(&url, who, WAIT).await {
+        let only_stored = stored::is_asked_for(headers);
+        let read = if only_stored { self.stored_only(&url, who).await } else { self.read(&url, who, WAIT).await };
+        match read {
             Ok(read) => passed(read.page, read.from_store, token, *method == Method::HEAD),
             Err(no) => {
                 tracing::info!(reading = %self.limit.name, by = %who.by, code = no.code(), "a page was not read");
@@ -58,6 +62,7 @@ fn address(below: &str, query: Option<&str>) -> Option<Url> {
 
 /// A page as its site gave it. One that moved leads to the same place through here.
 fn passed(page: Page, from_store: bool, token: &str, head: bool) -> Response {
+    let secs = kept::age(&page).as_secs();
     let Page { said, body } = page;
     let mut response = Response::new(if head { Body::empty() } else { Body::from(body) });
     *response.status_mut() = StatusCode::from_u16(said.status).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -70,6 +75,7 @@ fn passed(page: Page, from_store: bool, token: &str, head: bool) -> Response {
     response
         .headers_mut()
         .insert(FROM, HeaderValue::from_static(if from_store { "from the store" } else { "from the site" }));
+    response.headers_mut().insert(AGE, HeaderValue::from(secs));
     response
 }
 
@@ -96,6 +102,7 @@ impl No {
             Self::Waiting { .. } | Self::Full { .. } => "wait",
             Self::Failed { .. } => "no_answer",
             Self::TooLarge { .. } => "too_large",
+            Self::NotStored { .. } => "not_in_the_store",
         }
     }
 
@@ -107,6 +114,7 @@ impl No {
             Self::NotYet | Self::Waiting { .. } | Self::Full { .. } => 503,
             Self::Failed { .. } => 502,
             Self::TooLarge { .. } => 413,
+            Self::NotStored { .. } => 504,
         }
     }
 

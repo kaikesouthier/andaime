@@ -20,7 +20,7 @@ use crate::run::gate::GateExec;
 use crate::run::host::WorkerLink;
 use crate::run::preflight::LinkExec;
 use crate::run::{Caller, RunCtx, RunEvent, repo};
-use andaime_store::{Level, NewEvent, ProofResult, ProofRunRow, StoreError, TaskRow};
+use andaime_store::{Level, NewEvent, OutcomeRow, ProofResult, ProofRunRow, StoreError, TaskRow};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
@@ -53,92 +53,132 @@ pub(crate) async fn answer(
     let Some((row, _)) = outcome_of(ctx, task).await? else { return Ok(None) };
     let Some(how) = How::of(ctx, &row.id).await? else { return Ok(None) };
     let runs = runs_of(ctx, &task.id).await?;
-    let own = runs.iter().rfind(|r| how.compares(&r.run));
-    let before = Doubt::of(ctx, &row.id).await?;
-    let is_wrong = before.holds(how.proof.0);
+    let claim = Claim { ctx, task, reason, row, how, runs };
+    let id = &claim.row.id;
+    let before = Doubt::of(ctx, id).await?;
+    let is_wrong = before.holds(claim.how.proof.0);
     if before.answers(&task.id) >= if is_wrong { ANSWERS_WRONG } else { ANSWERS } {
         return Ok(None);
     }
-    let id = &row.id;
-    if is_wrong {
-        before.with_answer(&task.id).keep(ctx, id).await?;
-        return Ok(Some(wrong(own.map_or(task.data.step, |own| Some(own.run.green + 1)))));
-    }
-    let Some(own) = own else {
-        before.with_answer(&task.id).keep(ctx, id).await?;
-        return Ok(Some(not_tried(left(&runs))));
+    let own = match claim.known(is_wrong) {
+        Known::Told(told) => {
+            before.with_answer(&task.id).keep(ctx, id).await?;
+            return Ok(Some(told));
+        }
+        Known::Open(own) => own,
     };
-    match own.run.result {
-        ProofResult::Green => {
-            before.with_answer(&task.id).keep(ctx, id).await?;
-            return Ok(Some(WORKS.to_owned()));
+    let found = claim.look(link, (caller, exec_id), own).await?;
+    claim.settle(found, own).await
+}
+
+/// What a builder says of the test of its outcome, with all that it can be compared by.
+struct Claim<'a> {
+    ctx: &'a RunCtx,
+    task: &'a TaskRow,
+    reason: &'a str,
+    row: OutcomeRow,
+    how: How,
+    /// What the test said of the work so far.
+    runs: Vec<ProofRunRow>,
+}
+
+/// What can be said of a claim at once.
+enum Known<'a> {
+    /// All there is to say.
+    Told(String),
+    /// Nothing yet: the auditor compares the test with the product as it was in this run.
+    Open(&'a ProofRunRow),
+}
+
+impl Claim<'_> {
+    /// `is_wrong`: the test was found wrong already.
+    fn known(&self, is_wrong: bool) -> Known<'_> {
+        let own = self.runs.iter().rfind(|r| self.how.compares(&r.run));
+        if is_wrong {
+            return Known::Told(wrong(own.map_or(self.task.data.step, |own| Some(own.run.green + 1))));
         }
-        ProofResult::Broken => {
-            before.with_answer(&task.id).keep(ctx, id).await?;
-            return Ok(Some(BROKEN.to_owned()));
+        let Some(own) = own else { return Known::Told(not_tried(left(&self.runs))) };
+        match own.run.result {
+            ProofResult::Green => Known::Told(WORKS.to_owned()),
+            ProofResult::Broken => Known::Told(BROKEN.to_owned()),
+            ProofResult::Wrong | ProofResult::CouldNotAct | ProofResult::NotStarted => Known::Open(own),
         }
-        ProofResult::Wrong | ProofResult::CouldNotAct | ProofResult::NotStarted => {}
     }
 
-    let works = tests_that_work(ctx, id).await?;
-    let mut ended = pieces(ctx.store.outcome_tasks(ctx.run_id, id).await?);
-    ended.retain(|t| !t.state.is_open());
-    let (recipe, proof) = (&how.recipe.1, &how.proof.1);
-    let heard = brief::Heard { task: &task.id, voice: brief::Voice::Waits, says: reason, own: None };
-    let until = Instant::now() + Look::BUDGET + AROUND;
-    let (commit, worker) = (own.run.commit.clone(), own.run.worker.clone());
-    let folder =
-        repo::preflight_dir(&ctx.settings.project, &task.id, &commit, &repo::fingerprint(&format!("{exec_id} claim")));
-    let exec: Arc<dyn GateExec> = Arc::new(LinkExec::new(ctx, link, caller, &worker, until));
-    let look = Look {
-        ctx: ctx.clone(),
-        exec,
-        asked: brief::for_second_look((&row, proof, recipe), own, &ended, (&works, Some(heard))),
-        files: draft::given(Some(recipe), &works, Some((&row, proof))),
-        outcome: id.clone(),
-        task: task.id.clone(),
-        commit,
-        place: Some((worker, folder)),
-    };
-    tracing::info!(task = %task.id, outcome = %id, "a builder says that the test is wrong, and is answered");
-    let found = Box::pin(look.go()).await.unwrap_or_else(|error| {
-        tracing::warn!(task = %task.id, %error, "nobody could compare a test with a builder's work");
-        Found::Nothing
-    });
-    // The work on it has ended once more by the time anybody looks at the test again.
-    let about = About {
-        proof: how.proof.0,
-        ended: ended.len() + 1,
-        green: own.run.green,
-        started: own.run.result != ProofResult::NotStarted,
-    };
-    // Others may have been answered meanwhile.
-    let before = Doubt::of(ctx, id).await?.with_answer(&task.id);
-    match found {
-        Found::Nothing => {
-            before.keep(ctx, id).await?;
-            Ok(None)
-        }
-        Found::Right(lacks) => {
-            before.after(about, Vec::new()).keep(ctx, id).await?;
-            Ok(Some(right(own, &lacks, left(&runs))))
-        }
-        Found::Wrong(reasons) => {
-            let now = before.after(about, reasons);
-            now.keep(ctx, id).await?;
-            let news = NewEvent {
-                level: Level::Info,
-                kind: "outcome",
-                subject: id.clone(),
-                title: now.news(id),
-                detail: now.wrong.join("\n"),
-                link: "overview",
-            };
-            if let Err(error) = ctx.store.add_event(news).await {
-                tracing::warn!(%error, "could not record an outcome's news");
+    /// Has the auditor compare the test with the work as it was in the run `own`.
+    async fn look(
+        &self,
+        link: &Arc<dyn WorkerLink>,
+        (caller, exec_id): (&Caller, &str),
+        own: &ProofRunRow,
+    ) -> Result<(Found, About), StoreError> {
+        let (ctx, task, id) = (self.ctx, self.task, &self.row.id);
+        let works = tests_that_work(ctx, id).await?;
+        let mut ended = pieces(ctx.store.outcome_tasks(ctx.run_id, id).await?);
+        ended.retain(|t| !t.state.is_open());
+        let (recipe, proof) = (&self.how.recipe.1, &self.how.proof.1);
+        let heard = brief::Heard { task: &task.id, voice: brief::Voice::Waits, says: self.reason, own: None };
+        let until = Instant::now() + Look::BUDGET + AROUND;
+        let (commit, worker) = (own.run.commit.clone(), own.run.worker.clone());
+        let call = repo::fingerprint(&format!("{exec_id} claim"));
+        let folder = repo::preflight_dir(&ctx.settings.project, &task.id, &commit, &call);
+        let exec: Arc<dyn GateExec> = Arc::new(LinkExec::new(ctx, link, caller, &worker, until));
+        let look = Look {
+            ctx: ctx.clone(),
+            exec,
+            asked: brief::for_second_look((&self.row, proof, recipe), own, &ended, (&works, Some(heard))),
+            files: draft::given(Some(recipe), &works, Some((&self.row, proof))),
+            outcome: id.clone(),
+            task: task.id.clone(),
+            commit,
+            place: Some((worker, folder)),
+        };
+        tracing::info!(task = %task.id, outcome = %id, "a builder says that the test is wrong, and is answered");
+        let found = Box::pin(look.go()).await.unwrap_or_else(|error| {
+            tracing::warn!(task = %task.id, %error, "nobody could compare a test with a builder's work");
+            Found::Nothing
+        });
+        // The work on it has ended once more by the time anybody looks at the test again.
+        let about = About {
+            proof: self.how.proof.0,
+            ended: ended.len() + 1,
+            green: own.run.green,
+            started: own.run.result != ProofResult::NotStarted,
+        };
+        Ok((found, about))
+    }
+
+    /// Keeps what was `found`, and gives back what the builder is told of it.
+    async fn settle(&self, (found, about): (Found, About), own: &ProofRunRow) -> Result<Option<String>, StoreError> {
+        let (ctx, id) = (self.ctx, &self.row.id);
+        // Others may have been answered meanwhile.
+        let before = Doubt::of(ctx, id).await?.with_answer(&self.task.id);
+        match found {
+            Found::Nothing => {
+                before.keep(ctx, id).await?;
+                Ok(None)
             }
-            ctx.emit(RunEvent::Run);
-            Ok(Some(wrong(Some(own.run.green + 1))))
+            Found::Right(lacks) => {
+                before.after(about, Vec::new()).keep(ctx, id).await?;
+                Ok(Some(right(own, &lacks, left(&self.runs))))
+            }
+            Found::Wrong(reasons) => {
+                let now = before.after(about, reasons);
+                now.keep(ctx, id).await?;
+                let news = NewEvent {
+                    level: Level::Info,
+                    kind: "outcome",
+                    subject: id.clone(),
+                    title: now.news(id),
+                    detail: now.wrong.join("\n"),
+                    link: "overview",
+                };
+                if let Err(error) = ctx.store.add_event(news).await {
+                    tracing::warn!(%error, "could not record an outcome's news");
+                }
+                ctx.emit(RunEvent::Run);
+                Ok(Some(wrong(Some(own.run.green + 1))))
+            }
         }
     }
 }

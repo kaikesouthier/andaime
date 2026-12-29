@@ -19,23 +19,28 @@
 //!   request to the relay's own address goes to the worker's relay, whatever the profile says.
 //! - **The profile can change** while the container runs: the next connection uses the new one.
 
+mod listen;
 mod proxy;
+mod usage;
 
 pub use proxy::{Resolve, SystemResolver};
 
 use crate::services::Relay;
-use andaime_proto::{EgressProfile, EgressTotals, EgressUse, MAX_BLOCKED_HOSTS};
-use proxy::{Ctx, Policy, Refusal};
+use andaime_proto::{EgressProfile, EgressTotals, EgressUse};
+#[cfg(test)]
+use listen::Accept;
+use listen::{Conn, accept_loop, listen};
+use proxy::Policy;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
+use usage::{CallUse, Totals, Usage};
 
 /// The folder in the worker's data directory that holds one folder per agent on the `proxy`
 /// network, with the socket of its proxy.
@@ -99,52 +104,6 @@ pub enum EgressError {
         #[source]
         source: std::io::Error,
     },
-}
-
-/// Requests in all, since the worker started.
-#[derive(Debug, Default)]
-pub(crate) struct Totals {
-    pub(crate) allowed: AtomicU64,
-    pub(crate) blocked: AtomicU64,
-}
-
-/// One agent's requests: in all, and during the call in progress.
-#[derive(Debug, Default)]
-pub(crate) struct Usage {
-    allowed: AtomicU64,
-    blocked: AtomicU64,
-    /// `Some` while a call is in progress.
-    call: Mutex<Option<CallUse>>,
-}
-
-#[derive(Debug, Default)]
-struct CallUse {
-    allowed: u64,
-    blocked: u64,
-    hosts: Vec<String>,
-}
-
-impl Usage {
-    fn call(&self) -> MutexGuard<'_, Option<CallUse>> {
-        self.call.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn allowed(&self) {
-        self.allowed.fetch_add(1, Ordering::Relaxed);
-        if let Some(call) = self.call().as_mut() {
-            call.allowed = call.allowed.saturating_add(1);
-        }
-    }
-
-    pub(crate) fn blocked(&self, dest: &str) {
-        self.blocked.fetch_add(1, Ordering::Relaxed);
-        if let Some(call) = self.call().as_mut() {
-            call.blocked = call.blocked.saturating_add(1);
-            if call.hosts.len() < MAX_BLOCKED_HOSTS && !call.hosts.iter().any(|h| h == dest) {
-                call.hosts.push(dest.to_owned());
-            }
-        }
-    }
 }
 
 /// One agent's proxy.
@@ -438,166 +397,6 @@ fn local_v6(if_inet6: &str) -> HashSet<IpAddr> {
         .filter_map(|hex| u128::from_str_radix(hex, 16).ok())
         .map(|bits| andaime_proto::canonical_ip(IpAddr::V6(std::net::Ipv6Addr::from(bits))))
         .collect()
-}
-
-/// A listener the proxy accepts clients on.
-pub(crate) trait Accept: Send + 'static {
-    type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
-
-    fn accept(&mut self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
-}
-
-#[cfg(unix)]
-impl Accept for tokio::net::UnixListener {
-    type Stream = tokio::net::UnixStream;
-
-    async fn accept(&mut self) -> std::io::Result<Self::Stream> {
-        tokio::net::UnixListener::accept(self).await.map(|(s, _)| s)
-    }
-}
-
-#[cfg(test)]
-impl Accept for tokio::net::TcpListener {
-    type Stream = tokio::net::TcpStream;
-
-    async fn accept(&mut self) -> std::io::Result<Self::Stream> {
-        tokio::net::TcpListener::accept(self).await.map(|(s, _)| s)
-    }
-}
-
-/// Makes `dir` and listens on its [`SOCKET`], which any user that can reach the folder may use:
-/// the data directory keeps the host's other users out, and a container reaches only its own.
-#[cfg(unix)]
-fn listen(dir: &Path) -> Result<tokio::net::UnixListener, EgressError> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let failed = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| EgressError::Io { path, source }
-    };
-    std::fs::create_dir_all(dir).map_err(failed(dir))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).map_err(failed(dir))?;
-    let socket = dir.join(SOCKET);
-    // One left by a worker before this one.
-    match std::fs::remove_file(&socket) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(&socket)(e)),
-        _ => {}
-    }
-    let listener = tokio::net::UnixListener::bind(&socket).map_err(failed(&socket))?;
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666)).map_err(failed(&socket))?;
-    Ok(listener)
-}
-
-#[cfg(not(unix))]
-fn listen(_dir: &Path) -> Result<NoListener, EgressError> {
-    Err(EgressError::Unsupported)
-}
-
-/// Stands in for a Unix listener where there is none: [`listen`] never returns one.
-#[cfg(not(unix))]
-struct NoListener;
-
-#[cfg(not(unix))]
-impl Accept for NoListener {
-    type Stream = tokio::io::DuplexStream;
-
-    async fn accept(&mut self) -> std::io::Result<Self::Stream> {
-        Err(std::io::ErrorKind::Unsupported.into())
-    }
-}
-
-/// Everything a connection of one agent needs.
-#[derive(Debug)]
-struct Conn {
-    agent: String,
-    policy: Arc<RwLock<Arc<Policy>>>,
-    usage: Arc<Usage>,
-    totals: Arc<Totals>,
-    limits: EgressLimits,
-    resolver: Arc<dyn Resolve>,
-    private_names: bool,
-    own: Arc<HashSet<IpAddr>>,
-    relay: Option<Arc<Relay>>,
-    agent_slots: Arc<Semaphore>,
-    all_slots: Arc<Semaphore>,
-    /// Refusals being answered.
-    refusing: Arc<Semaphore>,
-    cancel: CancellationToken,
-}
-
-impl Conn {
-    fn ctx(&self) -> Ctx {
-        Ctx {
-            agent: self.agent.clone(),
-            policy: Arc::clone(&self.policy.read().unwrap_or_else(PoisonError::into_inner)),
-            usage: Arc::clone(&self.usage),
-            totals: Arc::clone(&self.totals),
-            limits: self.limits,
-            resolver: Arc::clone(&self.resolver),
-            private_names: self.private_names,
-            own: Arc::clone(&self.own),
-            relay: self.relay.clone(),
-        }
-    }
-
-    /// A slot for one more connection, of the agent's and of the worker's.
-    fn slots(&self) -> Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
-        let agent = Arc::clone(&self.agent_slots).try_acquire_owned().ok()?;
-        let all = Arc::clone(&self.all_slots).try_acquire_owned().ok()?;
-        Some((agent, all))
-    }
-}
-
-/// Accepts clients until the agent's proxy stops, each served in its own task.
-async fn accept_loop<L: Accept>(mut listener: L, conn: Conn, tasks: TaskTracker) {
-    /// How long to wait after a failed accept (such as no file descriptors left) before the next.
-    const BACKOFF: Duration = Duration::from_millis(100);
-    let conn = Arc::new(conn);
-    loop {
-        let accepted = tokio::select! {
-            () = conn.cancel.cancelled() => return,
-            accepted = listener.accept() => accepted,
-        };
-        let client = match accepted {
-            Ok(client) => client,
-            Err(e) => {
-                tracing::warn!(agent = %conn.agent, error = %e, "the egress proxy could not accept a client");
-                tokio::select! {
-                    () = conn.cancel.cancelled() => return,
-                    () = tokio::time::sleep(BACKOFF) => continue,
-                }
-            }
-        };
-        let Some(slots) = conn.slots() else {
-            // Answered while few refusals are; past them, closed unanswered.
-            let Ok(refusing) = Arc::clone(&conn.refusing).try_acquire_owned() else { continue };
-            let conn = Arc::clone(&conn);
-            tasks.spawn(async move {
-                let _refusing = refusing;
-                let busy = Refusal {
-                    status: 503,
-                    message: format!(
-                        "Andaime's egress proxy has too many open connections: at most {} per agent, {} in all.",
-                        conn.limits.per_agent, conn.limits.total
-                    ),
-                };
-                let mut client = client;
-                tokio::select! {
-                    () = conn.cancel.cancelled() => {}
-                    () = proxy::reply(&mut client, &busy, &conn.limits) => {}
-                }
-            });
-            continue;
-        };
-        let conn = Arc::clone(&conn);
-        tasks.spawn(async move {
-            let _slots = slots;
-            let ctx = conn.ctx();
-            tokio::select! {
-                () = conn.cancel.cancelled() => {}
-                () = proxy::serve(client, &ctx) => {}
-            }
-        });
-    }
 }
 
 #[cfg(test)]

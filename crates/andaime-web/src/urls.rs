@@ -5,7 +5,7 @@
 //! anything they do not mark global is refused, and so is every form that carries an IPv4
 //! address for a translator or relay to reach (NAT64, local-use NAT64, 6to4, Teredo), which
 //! could lead into the network of whoever translates it. The same rules are in the worker's
-//! egress proxy (`andaime-worker/src/egress/proxy.rs`).
+//! egress proxy (`andaime-worker/src/egress/proxy/addresses.rs`).
 //!
 //! An address named in a URL is checked here. A name is checked when the tools admit the URL
 //! (and each redirect hop): the caller resolves it with [`Resolve`] and requires every resolved

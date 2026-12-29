@@ -229,6 +229,11 @@ impl Supervisor {
         &self.inner.ctx.settings.project
     }
 
+    /// Who of its run waits for an answer now.
+    pub(crate) fn schedulers(&self) -> Vec<andaime_agent::SchedulerSnapshot> {
+        self.inner.ctx.models.schedulers()
+    }
+
     fn live(&self) -> MutexGuard<'_, HashMap<String, Live>> {
         self.inner.live.lock().unwrap_or_else(PoisonError::into_inner)
     }

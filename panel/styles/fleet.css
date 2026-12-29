@@ -1,0 +1,85 @@
+/* ===== Fleet and Providers ===== */
+
+.page-fleet .bar,.page-providers .bar{background:var(--track)}
+.bar>.fill{display:block;width:0;height:100%;background:#00a86b}
+.bar>.fill.is-warn{background:#f97316}
+.bar>.fill.is-ctl{background:#3b82f6}
+.fl-col{flex:2 1 360px;min-width:0;display:flex;flex-direction:column;gap:20px}
+.sec-body{display:flex;flex-direction:column;gap:12px;min-width:0}
+.sk-lines{display:flex;flex-direction:column;gap:10px}
+.sk-lines p{margin:0;font-size:13px}
+.aw-note{margin:0;max-width:72ch;text-wrap:pretty;font-size:13px;color:var(--muted)}
+.page-fleet h3,.page-providers h3{margin:4px 0 0;font-size:14px}
+
+/* The controller strip */
+.panel.cstrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px 20px}
+.cs-item{display:flex;flex-direction:column;gap:4px;min-width:0}
+.cs-k,.cs-note{font-size:12px;color:var(--muted)}
+.cs-item strong{font-size:15px;font-variant-numeric:tabular-nums}
+
+/* The workers table: a grid per row, as the virtual list positions rows itself; the columns are
+   the mockup's at 820 px. */
+.workers-sec{flex:3 1 600px;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;container:wlist/inline-size}
+.workers-h{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;padding:18px 18px 12px}
+.workers-h h2{margin:0;font-size:18px}
+.wtbl{min-width:calc(820px + var(--bar,0px))}
+.wrow{display:grid;grid-template-columns:13% 14.5% 28% 10% 7.5% 12% 15%;box-sizing:border-box;font-size:13px;border-bottom:1px solid var(--line-soft)}
+.wrow .cell{padding:9px 12px;min-width:0;overflow:hidden}
+.whead{padding-right:var(--bar,0px);background:var(--subtle);border-bottom-color:var(--line)}
+.whead .cell{padding:10px 12px;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;text-overflow:ellipsis}
+.wlist{position:relative;overflow-y:auto;overscroll-behavior:contain;max-height:max(310px,calc(100dvh - 300px))}
+.wlist:focus-visible{outline:none}
+.wlist .wrow{cursor:pointer;background:var(--surface)}
+.wlist .wrow:hover{background:var(--subtle)}
+.wlist .wrow[aria-selected=true]{background:var(--sel)}
+.wlist:focus-visible .wrow.is-active{box-shadow:inset 0 0 0 2px var(--accent)}
+.wlist-sk .wrow{height:62px}
+.wid,.wkind,.wst{display:block;height:24px;line-height:24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wid{font-weight:600;color:var(--accent)}
+.wrow.is-revoked .wid{color:var(--faint);text-decoration:line-through}
+.wver{font-size:12px;font-weight:400;color:var(--faint)}
+.wsub{display:block;font-size:12px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wrow .c-caps{display:flex;flex-wrap:wrap;align-content:flex-start;gap:4px;max-height:44px;padding-bottom:0}
+.cap{font-size:11px;line-height:16px;padding:2px 8px;border-radius:999px;background:var(--chip);white-space:nowrap}
+.cap-ok{background:var(--ok-bg);color:var(--ok)}
+.cap-warn{background:var(--warn-bg);color:var(--warn)}
+.wrow .c-calls,.wrow .c-cpu,.wrow .c-ram{font-size:12px;line-height:24px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wst{font-weight:600}
+.ws-online{color:var(--ok)}.ws-draining,.ws-drained{color:var(--warn)}.ws-offline,.ws-revoked{color:var(--bad)}
+.wlist-empty{margin:0;padding:24px 14px;font-size:13px;color:var(--muted)}
+/* Too narrow for the table: each row shows the worker, its calls and its state. */
+@container wlist (width < 560px){
+  .wtbl{min-width:0}
+  .whead{display:none}
+  .wrow{grid-template-columns:minmax(0,1fr) auto auto}
+  .wrow .c-kind,.wrow .c-caps,.wrow .c-cpu,.wrow .c-ram{display:none}
+}
+@container page (width < 600px){.workers-h{padding:16px 16px 10px}}
+
+/* The selected worker */
+.wdetail{flex:2 1 360px;gap:16px}
+.wdetail h2{font-size:20px}
+.wd-kind{font-size:13px;color:var(--muted)}
+.wb-online{background:var(--ok-bg);color:var(--ok)}
+.wb-draining,.wb-drained{background:var(--warn-bg);color:var(--warn)}
+.wb-offline,.wb-revoked{background:var(--bad-bg);color:var(--bad)}
+.wd-slots{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.callbox.wd-doctor{white-space:pre-wrap;overflow-wrap:anywhere}
+.wd-doctor>span{display:block;padding-left:12ch;text-indent:-12ch}
+.wd-problems{margin:0;padding-left:18px;font-size:13px;overflow-wrap:anywhere}
+
+/* Adding a worker, and the tokens */
+.addw{flex:3 1 560px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px}
+.tab{font:inherit;font-size:13px;font-weight:600;border-radius:8px;padding:7px 12px;min-height:40px;cursor:pointer;border:1px solid var(--line-strong);background:var(--surface);color:var(--text)}
+.tab:hover{background:var(--chip)}
+.tab[aria-selected=true]{border-color:var(--ink);background:var(--ink);color:var(--on-ink)}
+.aw-panel{display:flex;flex-direction:column;gap:10px;min-width:0}
+.toks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.tok{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:8px 10px;background:var(--soft);border-radius:8px;font-size:13px}
+.tok-l{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tok.upd{grid-template-columns:minmax(0,7ch) minmax(0,1fr) auto}
+.upd-t{overflow-wrap:anywhere}
+.tok-n,.tok-e{font-size:12px;color:var(--muted);white-space:nowrap}
+.tokens .callbox,.addw .callbox{white-space:pre}
+@container page (width < 480px){.tok{grid-template-columns:minmax(0,1fr) auto}.tok-e{grid-column:1/-1}}

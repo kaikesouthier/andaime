@@ -10,6 +10,7 @@ import * as skerry from './sample/skerry.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const panel = resolve(here, '../../../panel');
+const ALL = JSON.parse(await readFile(join(panel, 'demo/all.json'), 'utf8')).page;
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
 /** One text message as a WebSocket frame. */
@@ -33,16 +34,18 @@ function unframe(buf) {
   }
 }
 
-/** `pictures`: the product's pages as JPEGs, by file name. */
-export async function openStage(pictures) {
+/** `pictures`: the product's pages as JPEGs, by file name. `facts`: what is so from the start. */
+export async function openStage(pictures, facts = {}) {
   const crew = skerry.createCrew();
-  const stage = { crew, facts: {}, typed: undefined, onDecide: null };
+  const stage = { crew, facts: { ...facts }, typed: undefined, onDecide: null };
   const sockets = new Set();
+  // Told once: a piece of news with another time is new, and the panel pops it up.
+  const all = skerry.allWork(Date.now(), ALL);
   const overview = () => skerry.overview(Date.now(), crew, stage.facts);
   const answer = (path) => {
     const now = Date.now();
     if (path === '/api/overview') return overview();
-    if (path === '/api/projects') return skerry.projects;
+    if (path === '/api/projects') return stage.facts.several ? skerry.beside(all) : skerry.projects;
     if (path === '/api/auth/me') return skerry.me(now);
     if (path === '/api/agents') return skerry.agentsPage(crew);
     const said = /^\/api\/agents\/([^/]+)\/messages$/.exec(path)?.[1];
@@ -104,6 +107,7 @@ export async function openStage(pictures) {
   function show(c) {
     const p = c.project === undefined ? {} : { project: c.project };
     c.say({ type: 'overview', ...p, data: overview() });
+    if (c.page === 'all') c.say({ type: 'all', data: all });
     if (c.page === 'agents') {
       c.say({ type: 'agents', ...p, data: skerry.agentsPage(crew) });
       const detail = c.detail && skerry.agentDetail(crew, c.detail);

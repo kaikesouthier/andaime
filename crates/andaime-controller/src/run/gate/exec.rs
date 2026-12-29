@@ -1,14 +1,16 @@
 //! Running the gate's tool calls on the workers: [`GateExec`], its hub implementation, and the
 //! gate's own call plumbing.
 
+mod hub;
+
+pub use hub::HubExec;
+
 use super::Gate;
 use crate::git::GitError;
-use crate::hub::{Hub, HubError, HubEvent, LiveWorker, clears_tasks};
-use crate::run::{RunCtx, RunSettings, reads, repo};
-use crate::sandbox::{SandboxPlan, sandboxes};
+use crate::hub::{HubError, HubEvent};
+use crate::run::{RunCtx, repo};
 use andaime_core::ToolOutput;
-use andaime_proto::Sandbox;
-use andaime_store::{NewExec, StoreError};
+use andaime_store::StoreError;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
@@ -16,8 +18,6 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-/// A sent exec gets this long past its timeout before the gate gives up on it.
-const EXEC_GRACE: Duration = Duration::from_secs(120);
 /// How often is looked whether a worker that went silent is back.
 const AWAY_LOOK: Duration = Duration::from_secs(1);
 
@@ -59,6 +59,19 @@ pub struct ExecCall {
     pub timeout: Duration,
 }
 
+impl ExecCall {
+    /// `command` in the checkout `dir` of `worker`, for at most `secs`.
+    pub(in crate::run) fn shell(worker: &str, id: String, dir: &str, command: &str, secs: u32) -> Self {
+        let (input, timeout) = repo::shell_input(command, secs);
+        Self { worker: worker.to_owned(), id, tool: "shell".into(), input, cwd: Some(dir.to_owned()), timeout }
+    }
+
+    /// What `input` asks `worker` to do with its repositories.
+    pub(in crate::run) fn repo(worker: &str, id: String, input: Value) -> Self {
+        Self { worker: worker.to_owned(), id, tool: "repo".into(), input, cwd: None, timeout: repo::REPO_TIMEOUT }
+    }
+}
+
 /// What the gate knows about a worker: its capabilities, current load and the two guarded repo
 /// actions it understands. `Default` (and [`GateExec::worker_info`] returning `None`) is a
 /// legacy fake or an older worker: no env-tagged exec ids, no verify step, no audit checkout.
@@ -92,6 +105,13 @@ pub struct GateWorker {
     pub short_of_disk: bool,
     /// An update is about to take it out of service: it ends what it has and gets nothing new.
     pub leaves: bool,
+}
+
+impl GateWorker {
+    /// Whether it can make another checkout beside the one it works in, and prove what that holds.
+    pub(in crate::run) fn makes_checkouts(&self) -> bool {
+        self.checkout_commit && self.verify_checkout
+    }
 }
 
 /// What a worker with `cpus` processors has to run, in percent of what it can. 0: nobody knows.
@@ -235,6 +255,18 @@ pub trait GateExec: Send + Sync {
     /// # Errors
     /// The call could not be made, the worker did not answer in time, or `cancel` fired.
     async fn exec(&self, call: ExecCall, cancel: &CancellationToken) -> Result<ToolOutput, GateError>;
+    /// Runs one call in the checkout's sealed sandbox: without a network, services or anything else of the
+    /// machine's. Whoever does not say how refuses: such a call never runs in any other way.
+    ///
+    /// # Errors
+    /// As [`GateExec::exec`], and where the call cannot be sealed.
+    async fn exec_sealed(&self, call: ExecCall, _cancel: &CancellationToken) -> Result<ToolOutput, GateError> {
+        Err(GateError::Worker(format!("`{}` cannot be sealed here, so it was not run", call.tool)))
+    }
+    /// Whether [`GateExec::exec_sealed`] can run a call in the checkout `dir` on `worker` now.
+    fn seals(&self, _worker: &str, _dir: &str) -> bool {
+        false
+    }
     /// Gives up an exec whose result nobody waits for any more (fail-fast cancellation later).
     async fn cancel_exec(&self, _exec_id: &str) {}
 }
@@ -255,81 +287,6 @@ pub(super) async fn goes_on(ctx: &RunCtx, exec: &Arc<dyn GateExec>, worker: &str
     }
 }
 
-/// [`GateExec`] over the worker hub.
-///
-/// With sandboxes on, everything the gate runs in a checkout (checks, done-tests, the audit's
-/// reads) runs in that checkout's sandbox, on every worker that can do so: there it finds the
-/// tools the repository declares, and the code under test finds nothing of the worker's. Older
-/// workers run it as before.
-pub struct HubExec {
-    hub: Arc<Hub>,
-    sandbox: Option<SandboxPlan>,
-    /// The run whose gate it is, and what holds for its calls.
-    run: Option<(i64, Arc<RunSettings>)>,
-}
-
-impl HubExec {
-    /// The gate's calls, all as the worker.
-    #[must_use]
-    pub fn new(hub: Arc<Hub>) -> Self {
-        Self { hub, sandbox: None, run: None }
-    }
-
-    /// The gate's calls of `ctx`'s run, in sandboxes if the run has them.
-    #[must_use]
-    pub fn of_run(ctx: &RunCtx) -> Self {
-        Self {
-            hub: Arc::clone(&ctx.hub),
-            sandbox: ctx.settings.sandbox.clone(),
-            run: Some((ctx.run_id, Arc::clone(&ctx.settings))),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn sandboxing(hub: Arc<Hub>, plan: SandboxPlan) -> Self {
-        Self { hub, sandbox: Some(plan), run: None }
-    }
-
-    /// Whether `w` can host the gate now: connected, not draining, with the repo tool, and, when
-    /// it is to run the checks in sandboxes, with sandboxes that work.
-    fn hosts(&self, w: &LiveWorker) -> bool {
-        let caps = &w.capabilities;
-        !w.draining
-            && caps.tools.iter().any(|t| t == "repo")
-            && (self.sandbox.is_none() || !caps.sandbox.gate || caps.sandbox.ready)
-    }
-
-    /// Whether `worker` can still take the gate's work now.
-    fn can_host(&self, worker: &str) -> bool {
-        self.hub.live_workers().iter().any(|w| w.id == worker && self.hosts(w))
-    }
-
-    /// Whether finished tasks can be cleared away from `w` now.
-    fn tidies(&self, w: &LiveWorker) -> bool {
-        self.hosts(w) || (w.draining && w.capabilities.task_cleanup_draining && !self.hub.cached_quarantined(&w.id))
-    }
-
-    /// The sandbox a call of `tool` in `cwd` carries. The repo tool works on the checkout from
-    /// outside, so it has none.
-    fn sandbox_of(&self, worker: &str, tool: &str, cwd: Option<&str>) -> Result<Option<Sandbox>, GateError> {
-        let (Some(plan), Some(dir)) = (&self.sandbox, cwd) else { return Ok(None) };
-        let live = self.hub.live_workers();
-        let capable = || sandboxes(live.iter().find(|w| w.id == worker).map(|w| &w.capabilities));
-        if tool == "repo" || !capable() {
-            return Ok(None);
-        }
-        plan.gate_sandbox(dir).map_err(|e| GateError::Worker(format!("the checkout {dir} gets no sandbox: {e}")))
-    }
-
-    /// Gives up an exec of a worker that can no longer host the gate, so its round can move to
-    /// another worker at once instead of waiting for the drain or the timeout.
-    async fn leave(&self, exec_id: &str, worker: &str) -> Result<ToolOutput, GateError> {
-        let why = format!("the gate worker {worker} cannot host the gate now");
-        self.hub.abandon_exec(exec_id, &why).await?;
-        Err(GateError::WorkerGone(why))
-    }
-}
-
 /// What an error answer to `clean_gate` settles for good: the worker does not know the action, or
 /// it never cleans that path. `None` for a fault that may be gone the next time.
 pub(super) fn final_clean_answer(answer: &str) -> Option<CleanOutcome> {
@@ -339,237 +296,6 @@ pub(super) fn final_clean_answer(answer: &str) -> Option<CleanOutcome> {
     }
     let refused = lower.contains("is not a gate checkout path") || lower.contains("must be a relative folder");
     refused.then(|| CleanOutcome::Refused(repo::first_line(answer)))
-}
-
-#[async_trait]
-impl GateExec for HubExec {
-    fn workers(&self) -> Vec<String> {
-        self.hub.live_workers().iter().filter(|w| self.hosts(w)).map(|w| w.id.clone()).collect()
-    }
-
-    fn tidied(&self) -> Vec<String> {
-        self.hub.live_workers().iter().filter(|w| self.tidies(w)).map(|w| w.id.clone()).collect()
-    }
-
-    fn keep(&self, worker: &str) -> Option<Arc<()>> {
-        Some(self.hub.keep(worker))
-    }
-
-    fn away(&self, worker: &str) -> bool {
-        self.hub.away(worker)
-    }
-
-    fn worker_info(&self, worker: &str) -> Option<GateWorker> {
-        let w = self.hub.live_workers().into_iter().find(|w| w.id == worker)?;
-        Some(GateWorker {
-            leaves: self.hub.leaves(worker),
-            id: w.id,
-            boot_id: w.capabilities.boot_id,
-            os: w.capabilities.os,
-            arch: w.capabilities.arch,
-            shell_env_digest: w.capabilities.shell_env_digest,
-            image: w.capabilities.sandbox.image,
-            cpus: w.capabilities.cpus,
-            memory_mb: w.capabilities.memory_mb,
-            slots: w.capabilities.slots,
-            running: w.load.running,
-            labels: w.capabilities.labels,
-            checkout_commit: w.capabilities.checkout_commit,
-            verify_checkout: w.capabilities.verify_checkout,
-            gate_cleanup: w.capabilities.gate_cleanup,
-            task_cleanup: w.capabilities.task_cleanup,
-            look: self.sandbox.is_some()
-                && w.capabilities.sandbox.ready
-                && w.capabilities.tools.iter().any(|t| t == "look"),
-            pressure: pressure(w.load.load_avg_1m, w.capabilities.cpus),
-            strained: strained(w.load.load_avg_1m, w.capabilities.cpus)
-                || crowded(w.load.memory_used_mb, w.capabilities.memory_mb),
-            short_of_disk: w.load.short_of_disk(),
-        })
-    }
-
-    fn changes(&self) -> Option<broadcast::Receiver<HubEvent>> {
-        Some(self.hub.subscribe())
-    }
-
-    fn supports_cleanup(&self, worker: &str) -> bool {
-        self.hub.live_workers().iter().any(|w| w.id == worker && w.capabilities.gate_cleanup)
-    }
-
-    async fn clean_dir(
-        &self,
-        worker: &str,
-        dir: &str,
-        min_age_secs: u32,
-        cancel: &CancellationToken,
-    ) -> Result<CleanOutcome, GateError> {
-        match self.worker_info(worker) {
-            Some(info) if info.gate_cleanup => {}
-            Some(_) => return Ok(CleanOutcome::Unsupported),
-            None => {
-                return Err(GateError::WorkerGone(format!("the gate worker {worker} cannot host the gate now")));
-            }
-        }
-        let call = ExecCall {
-            worker: worker.to_owned(),
-            id: format!("gate.clean.{}", repo::new_ulid()),
-            tool: "repo".into(),
-            input: repo::clean_gate_input(dir, min_age_secs),
-            cwd: None,
-            // A busy disk takes minutes for a folder full of packages.
-            timeout: Duration::from_secs(300),
-        };
-        let out = self.exec(call, cancel).await?;
-        if out.is_error {
-            return final_clean_answer(&out.content)
-                .ok_or_else(|| GateError::Worker(format!("repo clean_gate: {}", repo::first_line(&out.content))));
-        }
-        let answer = repo::repo_answer("clean_gate", &out).map_err(GateError::Worker)?;
-        let existed = answer.get("existed").and_then(Value::as_bool).unwrap_or(false);
-        let cleaned = answer.get("cleaned").and_then(Value::as_bool).unwrap_or(false);
-        if cleaned {
-            Ok(CleanOutcome::Cleaned)
-        } else if !existed {
-            Ok(CleanOutcome::Missing)
-        } else {
-            Err(GateError::Worker(format!("repo clean_gate answered {answer}")))
-        }
-    }
-
-    fn sandboxed(&self, worker: &str, dir: &str) -> bool {
-        matches!(self.sandbox_of(worker, "shell", Some(dir)), Ok(Some(_)))
-    }
-
-    async fn abandon_prefix(&self, worker: &str, prefix: &str, reason: &str) -> Result<usize, GateError> {
-        let rows = self.hub.open_gate_execs(worker, prefix).await?;
-        let mut count = 0;
-        for row in rows {
-            self.hub.abandon_exec(&row.id, reason).await?;
-            count += 1;
-        }
-        Ok(count)
-    }
-
-    async fn asked_before(&self, call: &ExecCall) -> Option<serde_json::Value> {
-        self.hub.asked_before(&call.id, (&call.worker, &call.tool, call.cwd.as_deref())).await
-    }
-
-    async fn exec(&self, call: ExecCall, cancel: &CancellationToken) -> Result<ToolOutput, GateError> {
-        // A stopping controller asks for nothing more (and creates no open exec row).
-        if cancel.is_cancelled() {
-            return Err(GateError::Stopped);
-        }
-        if let Some(why) = self.run.as_ref().and_then(|(_, own)| reads::held_back(own, &call.tool, &call.input)) {
-            return Ok(ToolOutput::error(why));
-        }
-        // Subscribed before the call goes out, so a drain or a disconnect in between is heard.
-        let mut hubs = self.hub.subscribe();
-        let worker = call.worker.clone();
-        let expected = (call.tool.clone(), call.input.clone(), call.cwd.clone());
-        let tidying = clears_tasks(&call.tool, &call.input);
-        let can_host = |worker: &str| {
-            if tidying { self.tidied().iter().any(|w| w == worker) } else { self.can_host(worker) }
-        };
-        // What it can do, a sandbox for one, is known again once it is back.
-        if self.away(&worker) {
-            tokio::select! {
-                () = cancel.cancelled() => return Err(GateError::Stopped),
-                _ = self.hosts_yet(&worker) => {}
-            }
-        }
-        let sandbox = self.sandbox_of(&worker, &call.tool, call.cwd.as_deref())?;
-        let new = NewExec {
-            id: Some(call.id),
-            worker_id: worker.clone(),
-            tool: call.tool,
-            input: call.input,
-            cwd: call.cwd,
-            timeout_secs: u32::try_from(call.timeout.as_secs()).unwrap_or(u32::MAX),
-            requested_by: "gate".into(),
-        };
-        let row = self.hub.exec_of(self.run.as_ref().map(|(id, _)| *id), new, sandbox).await?;
-        // Defence in depth for an edited or corrupt store row: the id must name this exact call
-        // on this worker, never another worker's or another payload's result.
-        if row.worker_id != worker || row.tool != expected.0 || row.input != expected.1 || row.cwd != expected.2 {
-            return Err(GateError::Worker(format!(
-                "the exec id {} is already bound to another worker or payload",
-                row.id
-            )));
-        }
-        let missing = || ToolOutput::error("Error: the exec finished without an output.");
-        if !row.is_open() {
-            let out = row.output.unwrap_or_else(missing);
-            if out.is_error && !can_host(&worker) {
-                return Err(GateError::WorkerGone(format!("the gate worker {worker} cannot host the gate now")));
-            }
-            return Ok(out);
-        }
-        if !can_host(&worker) {
-            return self.leave(&row.id, &worker).await;
-        }
-        let wait = call.timeout.saturating_add(EXEC_GRACE);
-        let waiting = self.hub.wait_exec(&row.id, wait);
-        tokio::pin!(waiting);
-        let mut events_open = true;
-        let mut away = false;
-        loop {
-            tokio::select! {
-                biased;
-                // Left open: after the restart the same id is asked for again.
-                () = cancel.cancelled() => return Err(GateError::Stopped),
-                done = &mut waiting => {
-                    if let Some(done) = done? {
-                        let out = done.output.unwrap_or_else(missing);
-                        // A failed call whose worker can no longer host the gate is the worker
-                        // going away, not the task or the command: classify it as WorkerGone. A
-                        // successful result stands even if the worker drains just after.
-                        if out.is_error && !can_host(&worker) {
-                            return Err(GateError::WorkerGone(format!(
-                                "the gate worker {worker} cannot host the gate now"
-                            )));
-                        }
-                        return Ok(out);
-                    }
-                    break;
-                }
-                ev = hubs.recv(), if events_open => {
-                    let watch = match ev {
-                        Ok(HubEvent::Workers) | Err(broadcast::error::RecvError::Lagged(_)) => true,
-                        Ok(_) => false,
-                        Err(broadcast::error::RecvError::Closed) => {
-                            events_open = false;
-                            true
-                        }
-                    };
-                    if watch && !can_host(&worker) {
-                        away = self.away(&worker);
-                        if !away {
-                            return self.leave(&row.id, &worker).await;
-                        }
-                    }
-                }
-                // Nothing is said when it does not come back.
-                () = tokio::time::sleep(AWAY_LOOK), if away => {
-                    away = !can_host(&worker);
-                    if away && !self.away(&worker) {
-                        return self.leave(&row.id, &worker).await;
-                    }
-                }
-            }
-        }
-        // The round is given up, so the call must not run on in (or later reach) the gate
-        // checkout while the next round uses it.
-        let why = format!("the merge gate gave up on it after {} s", wait.as_secs());
-        self.hub.abandon_exec(&row.id, &why).await?;
-        Err(GateError::NoAnswer(wait.as_secs()))
-    }
-
-    async fn cancel_exec(&self, exec_id: &str) {
-        match self.hub.cancel_exec(exec_id).await {
-            Ok(_) => {}
-            Err(e) => tracing::warn!(exec = %exec_id, error = %e, "could not cancel a gate exec"),
-        }
-    }
 }
 
 impl Gate {

@@ -5,8 +5,11 @@
 //! `finish` is what will land.
 
 use super::closing::AgentPlace;
-use super::{FinishError, FinishTool, commit_exec, task_dir, text};
+use super::commit::commit_exec;
+use super::finish::{FinishError, FinishTool};
+use super::text;
 use crate::git::{MAIN, full_sha};
+use crate::run::host::task_dir;
 use crate::run::{Caller, RunCtx, repo};
 use andaime_agent::HostResult;
 use andaime_store::TaskRow;

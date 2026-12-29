@@ -1,0 +1,19 @@
+/* ---- Toasts ---------------------------------------------------------------------------------- */
+
+.toasts{position:fixed;right:20px;bottom:20px;z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(360px,calc(100vw - 40px));pointer-events:none}
+.toast{margin:0;background:var(--ink);color:var(--on-ink);border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 6px 24px rgb(0 0 0 / .18);animation:toast-in .2s ease}
+@keyframes toast-in{from{opacity:0;transform:translateY(6px)}}
+.toast{transition:opacity .2s,transform .2s}.toast.out{opacity:0;transform:translateY(6px)}
+.toast-more{margin:0;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);font-size:12px}
+.toast.pop{display:flex;align-items:flex-start;width:min(360px,calc(100vw - 40px));box-sizing:border-box;padding:0;background:var(--surface);color:var(--text);border:1px solid var(--line);border-left:4px solid var(--pc);pointer-events:auto}
+.pop-good{--pc:var(--ok);--pb:var(--ok-bg)}.pop-info{--pc:var(--info);--pb:var(--info-bg)}
+.toast.pop-bad{--pc:var(--bad);--pb:var(--surface);background:var(--bad-bg);border-color:var(--bad-line);border-left-color:var(--pc)}
+.pop-main{flex:1;min-width:0;display:flex;gap:10px;align-items:flex-start;padding:10px 4px 10px 12px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;text-decoration:none;cursor:pointer}
+.pop-main:hover{color:inherit}.pop-main:hover .pop-t{text-decoration:underline}
+.pop-ic{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--pb);color:var(--pc)}
+.pop-txt{min-width:0;display:flex;flex-direction:column;gap:2px;padding-top:3px}
+.pop-t,.pop-d{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop-t{font-size:13px}.pop-d{font-size:12px;color:var(--muted)}
+.pop-x{flex:none;display:grid;place-items:center;width:32px;height:32px;margin:6px 6px 0 0;padding:0;border:0;border-radius:8px;background:none;color:var(--muted);cursor:pointer}
+.pop-x:hover{background:var(--chip);color:var(--text)}
+@media (width < 600px){.toasts{left:16px;right:16px;bottom:16px;max-width:none;align-items:stretch}}
