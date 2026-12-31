@@ -285,6 +285,19 @@ async fn a_page_is_loaded_through_the_gate_and_read() {
     let m = methods(&log);
     assert!(m.contains(&"Fetch.enable".to_owned()));
     assert_eq!(m.last().map(String::as_str), Some("Browser.close"));
+    // Every kind of request is paused at the request stage; documents also at the response
+    // stage, for the main frame's status and headers.
+    let calls = log.lock().unwrap().clone();
+    let enable = calls.iter().find(|m| m["method"] == "Fetch.enable" && m["sessionId"] == "S").unwrap();
+    let patterns = enable["params"]["patterns"].as_array().unwrap();
+    assert!(
+        patterns.iter().any(|p| p.get("resourceType").is_none() && p["requestStage"] == "Request"),
+        "all resource types at the request stage: {patterns:?}"
+    );
+    assert!(
+        patterns.iter().any(|p| p["resourceType"] == "Document" && p["requestStage"] == "Response"),
+        "documents at the response stage: {patterns:?}"
+    );
     // Nothing that changes the browser's identity is ever sent; the new-document script only
     // gives CDP-injected mouse events screen coordinates (see INIT_JS).
     for forbidden in ["Network.setUserAgentOverride", "Emulation.setUserAgentOverride"] {
@@ -292,6 +305,37 @@ async fn a_page_is_loaded_through_the_gate_and_read() {
     }
     assert!(m.contains(&"Page.addScriptToEvaluateOnNewDocument".to_owned()));
     assert!(m.contains(&"Emulation.setFocusEmulationEnabled".to_owned()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn attached_child_targets_are_intercepted_too_and_then_resumed() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let cdp = Cdp::new(Fake {
+        log: Arc::clone(&log),
+        queue: VecDeque::new(),
+        html: "<p>Hello</p>".into(),
+        document: Value::Null,
+        ax_nodes: Value::Null,
+        box_model: None,
+        token: false,
+        location: "https://example.org/".into(),
+        iframe: true,
+        wall: false,
+    });
+    let mut gate = Gatekeeper { refuse: None, seen: Vec::new() };
+    let out = drive(cdp, &plan(vec![]), &mut gate).await.unwrap();
+    assert!(out.refused.is_none());
+    let calls = log.lock().unwrap().clone();
+    let auto = calls.iter().find(|m| m["method"] == "Target.setAutoAttach").unwrap();
+    assert_eq!(auto["params"]["waitForDebuggerOnStart"], true, "a child target waits until Fetch is on");
+    assert!(
+        calls.iter().any(|m| m["method"] == "Fetch.enable" && m["sessionId"] == "C1"),
+        "the iframe's session has Fetch enabled too: {calls:?}"
+    );
+    let resumed = calls.iter().position(|m| m["method"] == "Runtime.runIfWaitingForDebugger" && m["sessionId"] == "C1");
+    assert!(resumed.is_some(), "and is resumed afterwards: {calls:?}");
+    let enabled = calls.iter().position(|m| m["method"] == "Fetch.enable" && m["sessionId"] == "C1").unwrap();
+    assert!(enabled < resumed.unwrap(), "Fetch is on before the target runs");
 }
 
 #[tokio::test(start_paused = true)]

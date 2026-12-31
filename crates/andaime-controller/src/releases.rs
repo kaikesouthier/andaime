@@ -72,6 +72,18 @@ impl Releases {
         }
         // The copy: what is in `from` may change.
         let manifest = check_release(incoming, key)?.manifest;
+        if let Some(other) = self.read_all(key).into_iter().find(|stored| {
+            stored.version == manifest.version
+                && stored.build == manifest.build
+                && stored.target == manifest.target
+                && stored.sha256 != manifest.sha256
+        }) {
+            return Err(ReleaseError::Refused(format!(
+                "another binary is already stored for version {} build {} of {} ({}); give this one a newer build \
+                 number",
+                manifest.version, manifest.build, manifest.target, other.sha256,
+            )));
+        }
         let folder = self.folder.join(&manifest.sha256);
         remove_folder(&folder)?;
         fs::rename(incoming, &folder).map_err(at(&folder))?;
@@ -221,6 +233,14 @@ pub(crate) mod testing {
         sign_release(&KEYS.1, &binary, &dir.join(format!("signed-{version}-{build}")), build).unwrap()
     }
 
+    /// A signed release of another binary with the same version and build, from another commit.
+    pub(crate) fn release_like(dir: &Path, version: &str, build: u64, commit: &str) -> Release {
+        let binary = dir.join(format!("built-{version}-{build}-{commit}"));
+        let mark = format!("andaime-build-mark-1|{version}|{commit}|{build}|{TARGET}|");
+        std::fs::write(&binary, format!("{mark:192}")).unwrap();
+        sign_release(&KEYS.1, &binary, &dir.join(format!("signed-{version}-{build}-{commit}")), build).unwrap()
+    }
+
     fn binary_of(version: &str, build: u64) -> String {
         format!("{:192}", format!("andaime-build-mark-1|{version}|abc|{build}|{TARGET}|"))
     }
@@ -228,7 +248,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{public_key, release};
+    use super::testing::{public_key, release, release_like};
     use super::*;
 
     #[tokio::test]
@@ -305,5 +325,28 @@ mod tests {
         for not_a_sha in ["", "..", "../../etc", &short] {
             assert!(releases.get(not_a_sha).await.is_err() && releases.binary(not_a_sha).is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn two_binaries_cannot_claim_one_version_and_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let releases = Releases::new(&dir.path().join("data"), &public_key(dir.path()));
+        let first = release_like(dir.path(), "0.2.0", 7, "abc");
+        let stored = releases.add(first.binary.parent().unwrap()).unwrap();
+        let second = release_like(dir.path(), "0.2.0", 7, "def");
+        let error = releases.add(second.binary.parent().unwrap()).unwrap_err().to_string();
+        assert!(error.contains("already stored") && error.contains("newer build"), "{error}");
+        assert_eq!(releases.list().await, vec![stored.clone()]);
+
+        // The same release may be added again: that repairs it.
+        let binary = releases.folder.join(&stored.sha256).join(BINARY_FILE);
+        fs::write(&binary, "cut").unwrap();
+        releases.add(first.binary.parent().unwrap()).unwrap();
+        assert!(stored.check_binary(&binary).is_ok());
+
+        // A newer build of the same code is another release.
+        let newer = release_like(dir.path(), "0.2.0", 8, "def");
+        releases.add(newer.binary.parent().unwrap()).unwrap();
+        assert_eq!(releases.list().await.len(), 2);
     }
 }

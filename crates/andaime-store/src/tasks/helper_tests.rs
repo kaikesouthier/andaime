@@ -356,6 +356,48 @@ async fn finishing_a_parent_with_open_helpers_is_refused_until_they_close() {
 }
 
 #[tokio::test]
+async fn helper_totals_count_every_helper_of_the_run_and_its_deepest() {
+    let (_d, s) = store().await;
+    let run = s.current_run("p").await.unwrap().id;
+    let other = s.current_run("q").await.unwrap().id;
+    let helper = |key: &str, parent: &str, depth: u8| {
+        let mut t = task(key, &[]);
+        t.data.parent = Some(parent.into());
+        t.data.spawn_depth = depth;
+        t
+    };
+    s.add_tasks(run, vec![task("parent", &[]), helper("one", "T-001", 1), helper("two", "T-001", 2)])
+        .await
+        .unwrap()
+        .unwrap();
+    s.add_tasks(other, vec![helper("elsewhere", "T-009", 4)]).await.unwrap().unwrap();
+    assert_eq!(s.helper_totals(run).await.unwrap(), HelperTotals { total: 2, max_depth: 2 });
+    s.set_task_state("T-002", TaskState::Merged, None).await.unwrap();
+    assert_eq!(
+        s.helper_totals(run).await.unwrap(),
+        HelperTotals { total: 2, max_depth: 2 },
+        "closed helpers still count"
+    );
+    assert_eq!(s.helper_totals(run + 100).await.unwrap(), HelperTotals::default());
+    let plan: Vec<String> = s
+        .db
+        .read(|c| {
+            query_all(
+                c,
+                "EXPLAIN QUERY PLAN SELECT COUNT(*), COALESCE(MAX(CAST(json_extract(data, '$.spawn_depth') AS INTEGER)), 0)
+                 FROM tasks WHERE run_id = 1 AND json_valid(data)
+                   AND json_extract(data, '$.parent') IS NOT NULL",
+                [],
+                |r| r.get(3),
+                ("prepare a plan", "read a plan"),
+            )
+        })
+        .await
+        .unwrap();
+    assert!(plan.iter().any(|l| l.contains("tasks_by_run_parent")), "{plan:?}");
+}
+
+#[tokio::test]
 async fn a_task_with_open_children_cannot_be_replaced() {
     let (_d, s) = store().await;
     let run = s.current_run("p").await.unwrap().id;

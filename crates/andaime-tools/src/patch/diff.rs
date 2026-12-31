@@ -16,7 +16,6 @@ pub(super) struct Hunk {
     pub(super) old_start: usize,
     pub(super) old_count: usize,
     pub(super) lines: Vec<(Kind, String)>,
-    old_no_newline: bool,
     pub(super) new_no_newline: bool,
 }
 
@@ -277,7 +276,7 @@ fn parse_hunk(lines: &[&str], at: usize) -> Result<(Hunk, usize), String> {
     let (old_start, old_count) = parse_range(old_part, '-').map_err(|e| format!("line {}: {e}", at + 1))?;
     let (new_start, new_count) = parse_range(new_part, '+').map_err(|e| format!("line {}: {e}", at + 1))?;
     let _ = new_start;
-    let mut hunk = Hunk { old_start, old_count, lines: Vec::new(), old_no_newline: false, new_no_newline: false };
+    let mut hunk = Hunk { old_start, old_count, lines: Vec::new(), new_no_newline: false };
     let mut old_left = old_count;
     let mut new_left = new_count;
     let mut last: Option<Kind> = None;
@@ -342,12 +341,9 @@ fn parse_hunk(lines: &[&str], at: usize) -> Result<(Hunk, usize), String> {
 }
 
 fn mark_no_newline(hunk: &mut Hunk, last: Option<Kind>) {
-    match last {
-        Some(Kind::Remove) => hunk.old_no_newline = true,
-        Some(Kind::Context) => {
-            hunk.old_no_newline = true;
-            hunk.new_no_newline = true;
-        }
-        Some(Kind::Add) | None => hunk.new_no_newline = true,
+    // A marker on a removed line only describes the old file; the new file's final newline is
+    // decided by its own last line (context or added).
+    if !matches!(last, Some(Kind::Remove)) {
+        hunk.new_no_newline = true;
     }
 }

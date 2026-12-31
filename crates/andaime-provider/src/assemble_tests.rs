@@ -285,3 +285,21 @@ fn runaway_tool_calls_hit_the_caps() {
     let e = a.push(&chunk(call(Some(0), None, None, Some(&big)), None), &mut out).unwrap_err();
     assert!(matches!(e, ProviderError::Decode(ref m) if m.contains("before its name")), "{e:?}");
 }
+
+/// Seen live: one model behind a router, which has two ways to it. By the second its thoughts have another name.
+#[test]
+fn thoughts_are_read_by_either_name_and_once() {
+    let thinks = |delta| run(&[chunk(delta, None), chunk(json!({"content": "Done."}), Some("stop"))], true).unwrap();
+    let thought =
+        |t: &str| vec![StreamEvent::ReasoningDelta { text: t.into() }, text("Done."), finish(FinishReason::Stop)];
+    assert_eq!(thinks(json!({"reasoning": "hmm", "reasoning_details": [{"type": "text"}]})), thought("hmm"));
+    assert_eq!(thinks(json!({"reasoning": "hmm", "reasoning_content": ""})), thought("hmm"));
+    assert_eq!(
+        thinks(json!({"reasoning": "hmm", "reasoning_content": "hmm"})),
+        thought("hmm"),
+        "both names, one thought"
+    );
+    let none = vec![text("Done."), finish(FinishReason::Stop)];
+    assert_eq!(thinks(json!({"reasoning": {"effort": "low"}})), none, "no text, no fault");
+    assert_eq!(thinks(json!({"reasoning": null})), none);
+}

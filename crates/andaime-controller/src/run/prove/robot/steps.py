@@ -3,11 +3,13 @@ def run(*steps):
 
     While the test itself is tried, `GO_ON_TO` names the step that has to notice what is wrong. An earlier one that
     notices it too does not end it then: what counts is whether that step would have."""
+    global _since
     go_on_to = int(os.environ.get("GO_ON_TO") or 0)
     first = None  # the earlier step that noticed it, and what it said
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
     for n, step in enumerate(steps, 1):
+        _since = time.time()
         try:
             step()
         except Exception as problem:
@@ -41,6 +43,7 @@ def run(*steps):
             _ends_at(first, f"and step {n} says that all is well")
         if not first:
             print(f"STEP {n} ok", flush=True)
+    _helps(_tell_all_heard)
     sys.exit(0)
 
 

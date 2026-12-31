@@ -1,14 +1,14 @@
 //! One key of such a provider: what it is doing now, how long it rests, and the budget of its account.
 
 use super::budgeted::hold;
-use super::pool::{MAX_KEY_COOLDOWN, PooledProvider};
+use super::pool::PooledProvider;
 use crate::run::budget::Budget;
 use crate::run::unpaid::Purse;
 use andaime_core::ChatRequest;
 use andaime_provider::{Ceiling, EventStream, LimitedProvider, Limiter, Provider, ProviderError, ProviderLoad};
 use async_trait::async_trait;
 use futures::StreamExt;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
@@ -21,15 +21,14 @@ pub(super) struct KeySlot {
     pub(super) id: String,
     pub(super) billing_account: String,
     pub(super) weight: u32,
+    /// Streams this key adds to its provider's scheduler pool (for effective capacity).
+    pub(super) streams: u32,
     /// Single-attempt limiter wrapper: retries, failover and waits are the pool's.
     pub(super) client: Arc<LimitedProvider>,
     pub(super) limiter: Arc<Limiter>,
     pub(super) in_flight: AtomicU32,
-    pub(super) quarantined: AtomicBool,
+    /// Unified per-key health: ready, unpaid (402 with capped probes), refused (401/403), cooling.
     pub(super) purse: Arc<Purse>,
-    /// Set after a long out-of-quota 429: the key is skipped until the wait passes, for every
-    /// session sharing the pool.
-    pub(super) cooldown_until: Mutex<Option<tokio::time::Instant>>,
     /// When a rate limit of this key was last logged, and how many came since.
     pub(super) limited_log: Mutex<(Option<tokio::time::Instant>, u32)>,
 }
@@ -57,28 +56,6 @@ impl KeySlot {
             error = %error,
             "a provider key hit its rate limit"
         );
-    }
-
-    pub(super) fn cooling_for(&self) -> Option<Duration> {
-        let mut until = self.cooldown_until.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let at = (*until)?;
-        let now = tokio::time::Instant::now();
-        if at > now {
-            Some(at.saturating_duration_since(now))
-        } else {
-            *until = None;
-            None
-        }
-    }
-
-    pub(super) fn cool_down(&self, wait: Duration) {
-        if wait.is_zero() {
-            return;
-        }
-        let now = tokio::time::Instant::now();
-        let at = now + wait.min(MAX_KEY_COOLDOWN);
-        let mut until = self.cooldown_until.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        *until = Some(until.map_or(at, |old| old.max(at)));
     }
 }
 
@@ -154,9 +131,17 @@ impl Provider for KeyBudgetedProvider {
         self.inner.load()
     }
 
+    fn sends_reasoning(&self) -> bool {
+        self.inner.sends_reasoning()
+    }
+
+    fn stream_capacity(&self) -> Option<u32> {
+        self.inner.stream_capacity()
+    }
+
     async fn stream(&self, mut req: ChatRequest, cancel: CancellationToken) -> Result<EventStream, ProviderError> {
         req.max_tokens.get_or_insert(self.max_tokens);
-        let ceiling = Ceiling::of(&req);
+        let ceiling = Ceiling::of_for(&req, self.inner.sends_reasoning());
         let reservation = self
             .budget
             .reserve_account(&self.billing_account, &self.provider, ceiling.prompt_tokens(), ceiling.output_tokens())

@@ -111,10 +111,12 @@ struct Function<'a> {
 }
 
 impl<'a> ChatBody<'a> {
-    /// The body for `req`. With `send_reasoning`, assistant reasoning goes back to the model as
-    /// `reasoning_content` (DeepSeek's thinking mode needs it within a tool loop; other
-    /// providers reject the field).
+    /// The body for `req`. With `send_reasoning` and tools offered, every assistant message
+    /// carries `reasoning_content`: its reasoning, or `""` when none was stored (DeepSeek's
+    /// thinking mode needs all assistant turns passed back within a tool loop, including those
+    /// from another provider; other providers reject the field). Without tools it is left out.
     pub(crate) fn new(req: &'a ChatRequest, send_reasoning: bool) -> Self {
+        let send_reasoning = crate::replays_reasoning(send_reasoning, &req.tools);
         let mut messages = Vec::with_capacity(req.messages.len() + 1);
         if !req.system.is_empty() {
             messages.push(Message::System { content: &req.system });
@@ -127,7 +129,7 @@ impl<'a> ChatBody<'a> {
             max_tokens: req.max_tokens,
             max_completion_tokens: None,
             temperature: req.temperature.filter(|t| t.is_finite()),
-            tool_choice: tool_choice(&req.tool_choice, !req.tools.is_empty()),
+            tool_choice: tool_choice(&req.tool_choice, &req.tools),
             stream: true,
             stream_options: StreamOptions { include_usage: true },
         }
@@ -140,17 +142,31 @@ impl<'a> ChatBody<'a> {
         }
         self
     }
+
+    /// The same without `tool_choice`, if `omit`: a thinking mode that refuses a forced choice
+    /// still takes the request with the field left out.
+    pub(crate) fn without_tool_choice(mut self, omit: bool) -> Self {
+        if omit {
+            self.tool_choice = None;
+        }
+        self
+    }
 }
 
 /// The OpenAI `tool_choice`: `"required"` or a named function. `auto` is the server's default
 /// and is not sent; without tools there is nothing to choose, and some servers reject the field.
-fn tool_choice(choice: &ToolChoice, has_tools: bool) -> Option<Value> {
-    if !has_tools {
+/// A name that is the only tool offered is sent as `"required"`: the two mean the same, and
+/// thinking modes that refuse a named choice (DeepSeek's) still take `"required"`.
+fn tool_choice(choice: &ToolChoice, tools: &[ToolSpec]) -> Option<Value> {
+    if tools.is_empty() {
         return None;
     }
     match choice {
         ToolChoice::Auto => None,
         ToolChoice::Required => Some(Value::from("required")),
+        ToolChoice::Tool { name } if matches!(tools, [only] if only.name.as_str() == name) => {
+            Some(Value::from("required"))
+        }
         ToolChoice::Tool { name } => Some(serde_json::json!({"type": "function", "function": {"name": name}})),
     }
 }
@@ -167,7 +183,7 @@ fn message(m: &ChatMessage, send_reasoning: bool) -> Option<Message<'_>> {
             }
             Message::Assistant {
                 content: text,
-                reasoning_content: reasoning.as_deref().filter(|r| send_reasoning && !r.is_empty()),
+                reasoning_content: send_reasoning.then(|| reasoning.as_deref().unwrap_or("")),
                 tool_calls: tool_calls.iter().map(tool_call).collect(),
             }
         }
@@ -251,8 +267,22 @@ pub(crate) struct Delta {
     /// DeepSeek-style reasoning text.
     #[serde(default)]
     pub(crate) reasoning_content: Option<String>,
+    /// The same by the name OpenRouter and those behind it use. Any JSON: elsewhere it is no text.
+    #[serde(default)]
+    reasoning: Option<Value>,
     #[serde(default)]
     pub(crate) tool_calls: Option<Vec<ToolCallDelta>>,
+}
+
+impl Delta {
+    /// What the model thought, by whichever name it came: once, if it came by both.
+    pub(crate) fn take_reasoning(&mut self) -> Option<String> {
+        let other = match self.reasoning.take() {
+            Some(Value::String(text)) => Some(text),
+            _ => None,
+        };
+        self.reasoning_content.take().filter(|t| !t.is_empty()).or(other).filter(|t| !t.is_empty())
+    }
 }
 
 /// A fragment of a tool call. The first fragment of a call normally carries its `id` and

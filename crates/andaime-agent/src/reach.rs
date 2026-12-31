@@ -24,8 +24,6 @@ const JUDGED_FROM: usize = 40_000;
 const COUNTED_FROM: u64 = 1_000;
 /// Text has 3 to 5 bytes per token; ten tokens of a whole prompt never have more than this.
 const MOST_BYTES_PER_TEN_TOKENS: u64 = 55;
-/// No limit is lower: with less an agent has no room to work beside its rules, task and tools.
-const LEAST: usize = 60_000;
 /// The limit of a route that cut a prompt, until a longer one was seen to arrive whole.
 const START: usize = 90_000;
 /// How long a limit stands after the last cut prompt.
@@ -62,6 +60,9 @@ impl State {
 }
 
 impl Reach {
+    /// No limit is lower: with less an agent has no room to work beside its rules, task and tools.
+    pub const LEAST: usize = 60_000;
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -95,7 +96,7 @@ impl Reach {
                 }
                 // A limit that was tried higher goes back to where it was.
                 let before = st.limit.map_or(START, |(limit, _)| limit);
-                (st.whole.max(before).min(sent / 20 * 19).max(LEAST), now)
+                (st.whole.max(before).min(sent / 20 * 19).max(Self::LEAST), now)
             }
         });
         true
@@ -111,10 +112,11 @@ pub(crate) fn is_cut(sent: usize, prompt_tokens: u64) -> bool {
 }
 
 /// Bytes of text in `req`: the system prompt, the messages and the tools. An answer's reasoning
-/// is left out, since most providers are not sent it back.
+/// counts only when the route replays it (`replays_reasoning`: `send_reasoning` with tools
+/// offered), since the wire omits it otherwise.
 #[must_use]
-pub(crate) fn text_bytes(req: &ChatRequest) -> usize {
-    fixed_bytes(req) + bytes_of(&req.messages)
+pub(crate) fn text_bytes(req: &ChatRequest, replays_reasoning: bool) -> usize {
+    fixed_bytes(req) + bytes_of(&req.messages, replays_reasoning)
 }
 
 /// Bytes of text in `req` beside its messages.
@@ -127,11 +129,11 @@ pub(crate) fn fixed_bytes(req: &ChatRequest) -> usize {
 
 /// Bytes of text in `messages`, counted as in [`text_bytes`].
 #[must_use]
-pub(crate) fn bytes_of(messages: &[ChatMessage]) -> usize {
-    messages.iter().map(message_bytes).sum()
+pub(crate) fn bytes_of(messages: &[ChatMessage], replays_reasoning: bool) -> usize {
+    messages.iter().map(|m| message_bytes(m, replays_reasoning)).sum()
 }
 
-pub(crate) fn message_bytes(message: &ChatMessage) -> usize {
+pub(crate) fn message_bytes(message: &ChatMessage, replays_reasoning: bool) -> usize {
     match message {
         ChatMessage::User { content } => content
             .iter()
@@ -140,9 +142,11 @@ pub(crate) fn message_bytes(message: &ChatMessage) -> usize {
                 ContentPart::Image { .. } | ContentPart::Picture(_) => 0,
             })
             .sum(),
-        ChatMessage::Assistant { text, tool_calls, .. } => {
+        ChatMessage::Assistant { reasoning, text, tool_calls } => {
             let calls: usize = tool_calls.iter().map(|c| c.id.len() + c.name.len() + c.arguments.len()).sum();
-            text.as_ref().map_or(0, String::len) + calls
+            let kept = text.as_deref().is_some_and(|t| !t.is_empty()) || !tool_calls.is_empty();
+            let replayed = if replays_reasoning && kept { reasoning.as_deref().unwrap_or("").len() } else { 0 };
+            text.as_ref().map_or(0, String::len) + calls + replayed
         }
         ChatMessage::Tool { call_id, content, .. } => call_id.len() + content.len(),
     }
@@ -161,6 +165,38 @@ pub(crate) fn crowded(own: usize, fixed: usize, limit: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replayed_reasoning_counts_on_the_wire_and_never_without_it() {
+        let assistant = ChatMessage::Assistant {
+            reasoning: Some("r".repeat(1000)),
+            text: Some("answer".into()),
+            tool_calls: Vec::new(),
+        };
+        assert_eq!(message_bytes(&assistant, false), 6);
+        assert_eq!(message_bytes(&assistant, true), 1006);
+        // A turn the wire drops (neither text nor calls) has no bytes, reasoning included.
+        let only_thought =
+            ChatMessage::Assistant { reasoning: Some("r".repeat(1000)), text: None, tool_calls: Vec::new() };
+        assert_eq!(message_bytes(&only_thought, true), 0);
+        // With no stored reasoning the wire sends "", which adds no bytes.
+        let none = ChatMessage::Assistant { reasoning: None, text: Some("answer".into()), tool_calls: Vec::new() };
+        assert_eq!(message_bytes(&none, true), message_bytes(&none, false));
+
+        let messages = vec![ChatMessage::user_text("task"), assistant];
+        let plain = bytes_of(&messages, false);
+        assert_eq!(bytes_of(&messages, true), plain + 1000);
+        let req = ChatRequest {
+            model: "m".into(),
+            system: "s".repeat(10),
+            messages,
+            tools: Vec::new(),
+            max_tokens: None,
+            temperature: None,
+            tool_choice: andaime_core::ToolChoice::Auto,
+        };
+        assert_eq!(text_bytes(&req, true) - text_bytes(&req, false), 1000);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn only_a_long_prompt_with_far_too_few_tokens_counts_as_cut() {
@@ -194,7 +230,7 @@ mod tests {
         assert_eq!(reach.limit(), Some(75_810));
         assert!(!reach.saw(75_000, 24_429));
         assert!(reach.saw(50_000, 6_000));
-        assert_eq!(reach.limit(), Some(LEAST), "an agent needs that much to work at all");
+        assert_eq!(reach.limit(), Some(Reach::LEAST), "an agent needs that much to work at all");
     }
 
     #[test]

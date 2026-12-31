@@ -108,7 +108,7 @@ export interface ProviderView {
   /** "deepseek" */
   readonly id: string;
   readonly account: string;
-  /** The endpoint's host only; empty when unset. */
+  /** The endpoint's host only; empty when unset or supplied by the provider's keys. */
   readonly host: string;
   /** The variable's name, never its value. */
   readonly api_key_env: string | null;
@@ -121,6 +121,35 @@ export interface ProviderView {
   readonly max_tokens: number;
   /** `null` when not ready. */
   readonly breaker: BreakerSnapshot | null;
+  /** `send_reasoning = true` in andaime.toml. */
+  readonly send_reasoning: boolean;
+  /** Effective: reasoning goes back when configured, or to DeepSeek's own API (any enabled key for a pool). */
+  readonly sends_reasoning: boolean;
+  /** Explicit key slots (`[[providers.<id>.keys]]`); absent when the provider has none. */
+  readonly keys?: readonly KeyView[];
+}
+
+/** One explicit key slot: its variable name, endpoint host and health, never a secret. */
+export interface KeyView {
+  readonly id: string;
+  /** The variable's name, never its value. */
+  readonly api_key_env: string | null;
+  /** The key's endpoint host (its override or the provider's); empty when unset. */
+  readonly host: string;
+  readonly rate_scope: 'key' | 'account';
+  readonly billing_account: string;
+  readonly streams: number;
+  readonly weight: number;
+  readonly enabled: boolean;
+  /** The key's client was built (enabled, endpoint and variable set). */
+  readonly ready: boolean;
+  readonly quarantined: boolean;
+  /** Requests currently assigned to this key. */
+  readonly in_use: number;
+  /** The key's limiter now, when it has one. */
+  readonly limiter: LimiterSnapshot | null;
+  /** Effective: reasoning goes back when the provider sends it or this key's host is DeepSeek's own API. */
+  readonly sends_reasoning: boolean;
 }
 
 export interface ModelRef {

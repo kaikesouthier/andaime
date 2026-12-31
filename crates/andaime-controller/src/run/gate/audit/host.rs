@@ -103,8 +103,8 @@ impl Journal for AuditJournal {
         tracing::info!(bad = bad.len(), ?resolution, "bad audit turns");
     }
 
-    async fn usage(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
-        self.models.usage(role, provider, model, usage);
+    async fn usage(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage) {
+        self.models.usage(role, provider, model, key, usage);
     }
 
     async fn activity(&self, activity: Activity<'_>) {

@@ -153,6 +153,19 @@ fn project_roles_are_nested_and_match_the_documented_matrix() {
 }
 
 #[test]
+fn project_role_covers_is_the_grant_superset_order() {
+    for a in ProjectRole::ALL {
+        for b in ProjectRole::ALL {
+            let superset = Permission::ALL
+                .iter()
+                .filter(|p| p.scope() == Scope::Project)
+                .all(|p| !project_role_grants(b, *p) || project_role_grants(a, *p));
+            assert_eq!(a.covers(b), superset, "{a} covers {b} iff its grants are a superset");
+        }
+    }
+}
+
+#[test]
 fn the_route_policy_table_is_consistent() {
     for (i, row) in ROUTE_POLICY.iter().enumerate() {
         assert!(
@@ -167,4 +180,18 @@ fn the_route_policy_table_is_consistent() {
             assert!(global_role_grants(GlobalRole::Admin, permission), "admin reaches {}", row.path);
         }
     }
+}
+
+#[test]
+fn the_router_matches_the_route_policy_table() {
+    use std::collections::BTreeSet;
+
+    let registered: BTreeSet<(&str, &str)> = crate::panel::registered_api_routes().into_iter().collect();
+    let policies: BTreeSet<(&str, &str)> = ROUTE_POLICY.iter().map(|r| (r.method, r.path)).collect();
+    let unpoliced: Vec<_> = registered.difference(&policies).collect();
+    let unregistered: Vec<_> = policies.difference(&registered).collect();
+    assert!(
+        unpoliced.is_empty() && unregistered.is_empty(),
+        "routes without a ROUTE_POLICY row: {unpoliced:?}; ROUTE_POLICY rows without a route: {unregistered:?}"
+    );
 }

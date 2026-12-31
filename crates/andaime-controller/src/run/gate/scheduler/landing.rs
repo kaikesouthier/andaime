@@ -135,6 +135,13 @@ impl GateScheduler {
                     }
                 }
                 LandOutcome::Paused => return Ok(None),
+                LandOutcome::Superseded { .. } => {
+                    // The landing lane may supersede for a bounded fault too (a worker's merge
+                    // candidate vanished): apply the same bound as for an attempt's own outcome.
+                    if let Some(row) = self.gate.ctx.store.gate_attempt(a.id).await? {
+                        self.gate.hold_if_bounded(&r.entry, &r.task, &row.cause, Some(&row), &row.reason).await?;
+                    }
+                }
                 _ => {}
             }
         }

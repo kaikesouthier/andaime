@@ -2,7 +2,7 @@
 
 use crate::worker::shell_ok;
 use crate::world::{WorldOpts, check, expected_env, world};
-use andaime_controller::run::gate::Step;
+use andaime_controller::run::gate::{HOLD_AFTER, Step};
 use andaime_core::ToolOutput;
 use andaime_store::{AttemptState, GateState, TaskState};
 
@@ -133,4 +133,88 @@ async fn task_caused_check_failure_still_sends_back_when_the_baseline_passes() {
         2,
         "the baseline ran on main (and passed) before the task was charged"
     );
+}
+
+/// A red main is waited on, never held or charged to the task. After `HOLD_AFTER` attempts on
+/// the same main ended that way, the owner is told once more that main itself needs repair;
+/// once main's check passes again the task lands uncharged.
+#[tokio::test]
+async fn a_red_main_is_waited_on_and_escalated_after_the_threshold_then_recovers() {
+    let w = world(WorldOpts::gate(vec![check("build", "cargo build", 600)], None, "")).await;
+    w.fake.set_probe(shell_ok("toolchain A", 0));
+    w.fake.set_command("cargo build", shell_ok("error: baseline red\n[exit code: 1]", 1));
+    let mut events = w.ctx.events.subscribe();
+    let mut gate = w.gate();
+    let before = w.main.clone();
+    for n in 1..HOLD_AFTER {
+        let step = gate.step().await.unwrap();
+        assert!(matches!(&step, Step::Wait(why) if why.contains("fails on the base main tree")), "try {n}: {step:?}");
+        let task = w.store.task(&w.task).await.unwrap().unwrap();
+        assert_eq!((task.state, task.data.send_backs), (TaskState::Gate, 0), "try {n}: never held or charged");
+        let rows = w.store.recent_events(100).await.unwrap();
+        assert!(rows.iter().all(|e| e.title != "gate.baseline_red_main_stuck"), "try {n}: not told yet");
+    }
+    assert!(matches!(gate.step().await.unwrap(), Step::Wait(_)), "still waits on main at the threshold, never held");
+    let task = w.store.task(&w.task).await.unwrap().unwrap();
+    assert_eq!(
+        (task.state, task.data.send_backs),
+        (TaskState::Gate, 0),
+        "baseline red main never pauses or charges the task"
+    );
+    assert_eq!(w.main, before, "main did not move");
+    let rows = w.store.recent_events(100).await.unwrap();
+    let stuck: Vec<_> = rows.iter().filter(|e| e.title == "gate.baseline_red_main_stuck").collect();
+    assert_eq!(stuck.len(), 1, "{rows:?}");
+    assert!(stuck[0].detail.contains("fails on the base main tree"), "{}", stuck[0].detail);
+    assert!(rows.iter().all(|e| !e.title.contains("held by the gate")), "never held: {rows:?}");
+    let escalations: Vec<String> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| match e {
+            andaime_controller::run::RunEvent::Escalation { agent, reason } if agent == "gate" => Some(reason),
+            _ => None,
+        })
+        .collect();
+    let stuck_escalations: Vec<_> = escalations
+        .iter()
+        .filter(|reason| reason.contains("still fails the gate's checks by itself after 5 tries"))
+        .collect();
+    assert_eq!(stuck_escalations.len(), 1, "{escalations:?}");
+
+    // Healthy again: the task lands and nothing is charged.
+    w.fake.set_command("cargo build", shell_ok("built\n[exit code: 0]", 0));
+    assert_eq!(gate.step().await.unwrap(), Step::Done);
+    let task = w.store.task(&w.task).await.unwrap().unwrap();
+    assert_eq!((task.state, task.data.send_backs), (TaskState::Merged, 0));
+}
+
+/// A check whose checkout disappeared on the worker is not the task's fault: the entry waits,
+/// uncharged, and after `HOLD_AFTER` such faults in a row is held for the overseer.
+#[tokio::test]
+async fn a_lost_checkout_is_bounded_and_held_without_charging_the_task() {
+    let w = world(WorldOpts::gate(vec![check("build", "cargo build", 600)], None, "")).await;
+    w.fake.set_probe(shell_ok("toolchain A", 0));
+    w.fake.set_attempt_command(
+        "cargo build",
+        ToolOutput::error("Error: the working directory gate-attempts/demo/x does not exist."),
+    );
+    let mut gate = w.gate();
+    let before = w.main.clone();
+    for _ in 1..HOLD_AFTER {
+        let step = gate.step().await.unwrap();
+        assert!(matches!(&step, Step::Wait(why) if why.contains("working directory")), "{step:?}");
+        let task = w.store.task(&w.task).await.unwrap().unwrap();
+        assert_eq!((task.state, task.data.send_backs), (TaskState::Gate, 0), "not held or charged before the bound");
+    }
+    assert_eq!(gate.step().await.unwrap(), Step::Done, "held at the last try");
+    assert_eq!(w.main, before, "main never moved");
+    let task = w.store.task(&w.task).await.unwrap().unwrap();
+    assert_eq!((task.state, task.data.send_backs), (TaskState::Paused, 0), "held, never sent back");
+    let entry = w.store.gate_rows(w.ctx.run_id, 10).await.unwrap().remove(0);
+    assert!(entry.reason.contains("could not check T-001 5 times in a row"), "{}", entry.reason);
+    assert!(entry.reason.contains("working directory"), "{}", entry.reason);
+    let attempts = w.store.gate_attempts(entry.id).await.unwrap();
+    assert_eq!(attempts.len(), usize::try_from(HOLD_AFTER).unwrap(), "one attempt per try");
+    let last = attempts.iter().max_by_key(|a| a.attempt_no).unwrap();
+    assert_eq!((last.cause.as_str(), last.failures), ("worker_lost_checkout", HOLD_AFTER));
+    let events = w.store.recent_events(50).await.unwrap();
+    assert!(events.iter().any(|e| e.title.contains("held by the gate")), "{events:?}");
 }

@@ -9,7 +9,7 @@
 use super::gate::{ExecCall, GateError, GateExec};
 use super::host::task_dir;
 use super::{RunCtx, repo};
-use andaime_store::now_ms;
+use andaime_store::{AgentRow, now_ms};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -58,6 +58,8 @@ struct Done {
     kept: Vec<String>,
     /// Nothing is left that could go now.
     all: bool,
+    /// The worker's disk was still short after the round: it is asked again next minute.
+    short: bool,
 }
 
 impl Tidier {
@@ -94,7 +96,10 @@ impl Tidier {
             for dir in done.stripped.into_iter().chain(done.kept) {
                 self.stays.insert((worker.clone(), dir), now + AGAIN);
             }
-            if done.all {
+            if done.short {
+                tracing::warn!(worker, "the worker's disk is still short after clearing finished tasks");
+                // No rest: the next minute's round tries again while the worker's own hygiene runs.
+            } else if done.all {
                 self.rests.insert(worker, now + REST);
             }
         }
@@ -104,10 +109,18 @@ impl Tidier {
         let short = self.exec.worker_info(worker).is_some_and(|w| w.short_of_disk);
         let grace = if short { SHORT_GRACE_SECS } else { GRACE_SECS };
         let kept = self.ask(worker, "list", repo::task_checkouts_input(grace)).await?;
-        let over = self.ctx.store.tasks_over(self.ctx.run_id, at - i64::from(grace) * 1000).await?;
+        let project = &self.ctx.settings.project;
+        let over = self.ctx.store.project_tasks_over(project, at - i64::from(grace) * 1000).await?;
+        let known = self.ctx.store.project_task_ids(project).await?;
+        let agents = self.ctx.store.agents(self.ctx.run_id).await?;
+        let on: HashMap<&str, &AgentRow> = agents.iter().map(|a| (a.id.as_str(), a)).collect();
         let mut dirs = self.finished(worker, &kept, &over);
+        self.stale_agent_checkouts(worker, &kept, &known, &over, &on, &mut dirs);
+        self.unknown_checkouts(&kept, &known, &mut dirs);
+        let mut seen = HashSet::new();
+        dirs.retain(|dir| seen.insert(dir.clone()));
         if dirs.is_empty() {
-            return Ok(Done { all: true, ..Done::default() });
+            return Ok(Done { all: true, short, ..Done::default() });
         }
         let left = dirs.len() > AT_ONCE;
         dirs.truncate(AT_ONCE);
@@ -125,7 +138,56 @@ impl Tidier {
             })
             .collect();
         let all = !left && removed + stripped.len() + kept.len() >= dirs.len();
-        Ok(Done { removed, stripped, kept, all })
+        let short = answer.get("short_of_disk").and_then(Value::as_bool).unwrap_or(short);
+        Ok(Done { removed, stripped, kept, all, short })
+    }
+
+    /// Checkouts of tasks this project's store still knows, but whose agent is no longer on
+    /// `worker` (moved, evacuated, retired or gone): the copy there can never be used again. The
+    /// worker's guarded cleanup still refuses to delete uncommitted or unpushed work.
+    fn stale_agent_checkouts(
+        &self,
+        worker: &str,
+        answer: &Value,
+        known: &HashSet<String>,
+        over: &HashSet<String>,
+        on: &HashMap<&str, &AgentRow>,
+        dirs: &mut Vec<String>,
+    ) {
+        let Some(agents) = answer.get("agents").and_then(Value::as_object) else { return };
+        for (agent, tasks) in agents {
+            if self.ctx.names.plain(agent).is_none() {
+                continue;
+            }
+            let Some(row) = on.get(agent.as_str()) else { continue };
+            if !row.is_retired() && row.worker_id.as_deref() == Some(worker) {
+                continue;
+            }
+            let tasks = tasks.as_array().into_iter().flatten().filter_map(Value::as_str);
+            for task in tasks {
+                if known.contains(task) && !over.contains(task) {
+                    dirs.push(task_dir(agent, task));
+                }
+            }
+        }
+    }
+
+    /// Checkout folders of tasks this project's store does not know at all (from before a store
+    /// reset or a lost project): only those the worker reported as old enough go, and its guarded
+    /// cleanup still keeps any uncommitted or unpushed work.
+    fn unknown_checkouts(&self, answer: &Value, known: &HashSet<String>, dirs: &mut Vec<String>) {
+        let Some(older) = answer.get("older").and_then(Value::as_object) else { return };
+        for (agent, tasks) in older {
+            if self.ctx.names.plain(agent).is_none() {
+                continue;
+            }
+            let tasks = tasks.as_array().into_iter().flatten().filter_map(Value::as_str);
+            for task in tasks {
+                if !known.contains(task) {
+                    dirs.push(task_dir(agent, task));
+                }
+            }
+        }
     }
 
     /// Of the checkouts in a worker's answer, those of this project's agents whose task is over.
@@ -161,7 +223,7 @@ mod tests {
     use crate::run::gate::GateWorker;
     use crate::run::plan::testkit::Kit;
     use andaime_core::ToolOutput;
-    use andaime_store::TaskState;
+    use andaime_store::{AgentState, TaskState};
     use serde_json::json;
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
@@ -169,9 +231,11 @@ mod tests {
     /// Past the grace of a task that ended just now.
     const LATER: i64 = 2 * 3_600_000;
 
-    /// A worker that has the checkouts in `agents`.
+    /// A worker that has the checkouts in `agents`, old folders in `older`, and whether it is short.
     struct Worker {
         agents: Value,
+        older: Value,
+        short: bool,
         info: GateWorker,
         /// What it was told to clear away, by call.
         told: Mutex<Vec<Vec<String>>>,
@@ -189,14 +253,20 @@ mod tests {
 
         async fn exec(&self, call: ExecCall, _cancel: &CancellationToken) -> Result<ToolOutput, GateError> {
             if call.input["action"] == "task_checkouts" {
-                return Ok(ToolOutput::ok(json!({"agents": self.agents}).to_string()));
+                let mut answer = json!({"agents": self.agents});
+                if !self.older.is_null() {
+                    answer["older"] = self.older.clone();
+                }
+                return Ok(ToolOutput::ok(answer.to_string()));
             }
             assert_eq!(call.input["action"], "tidy_checkouts");
             let dirs: Vec<String> = serde_json::from_value(call.input["dirs"].clone()).unwrap();
             self.told.lock().unwrap().push(dirs.clone());
             // The first of them holds work that is nowhere else.
             let (first, rest) = dirs.split_first().unwrap();
-            Ok(ToolOutput::ok(json!({"removed": rest, "stripped": [first], "kept": []}).to_string()))
+            Ok(ToolOutput::ok(
+                json!({"removed": rest, "stripped": [first], "kept": [], "short_of_disk": self.short}).to_string(),
+            ))
         }
     }
 
@@ -214,7 +284,8 @@ mod tests {
         let mut all = ids.clone();
         all.push("T-9999".into());
         let agents = json!({"builder-01": all, "other_builder-01": ids});
-        let worker = Arc::new(Worker { agents, info, told: Mutex::default() });
+        let short = info.short_of_disk;
+        let worker = Arc::new(Worker { agents, older: Value::Null, short, info, told: Mutex::default() });
         let tidier = Tidier::new(kit.ctx.clone(), Arc::clone(&worker) as Arc<dyn GateExec>);
         (kit, worker, tidier)
     }
@@ -264,5 +335,62 @@ mod tests {
         tidier.rests.clear();
         tidier.go(LATER + now_ms()).await;
         assert_eq!(*worker.told.lock().unwrap(), [told[1..].to_vec()], "the fake still names the removed ones");
+    }
+
+    #[tokio::test]
+    async fn checkouts_of_agents_moved_away_or_retired_go_but_one_paused_here_stays() {
+        let kit = Kit::new().await;
+        let store = &kit.ctx.store;
+        let moved = kit.add_task("moved").await;
+        let paused = kit.add_task("paused").await;
+        kit.add_agent("builder-01").await;
+        kit.add_agent("builder-02").await;
+        store.set_agent_work("builder-01", Some(&moved), Some("w-2")).await.unwrap();
+        store.set_agent_work("builder-02", Some(&paused), Some("w-1")).await.unwrap();
+        store.set_agent_hold("builder-02", AgentState::Paused, "owner").await.unwrap();
+        let agents = json!({"builder-01": [moved], "builder-02": [paused]});
+        let worker =
+            Arc::new(Worker { agents, older: Value::Null, short: false, info: able(), told: Mutex::default() });
+        let mut tidier = Tidier::new(kit.ctx.clone(), Arc::clone(&worker) as Arc<dyn GateExec>);
+        tidier.go(now_ms() + 1000).await;
+        let told = worker.told.lock().unwrap().clone();
+        assert_eq!(told, vec![vec!["agents/builder-01/T-001".to_owned()]], "only the copy on the old worker goes");
+        assert!(told.iter().flatten().all(|d| !d.contains("builder-02")), "a paused task on this worker stays");
+    }
+
+    #[tokio::test]
+    async fn old_folders_of_tasks_the_store_does_not_know_go_while_known_open_ones_stay() {
+        let kit = Kit::new().await;
+        let open = kit.add_task("open").await;
+        let agents = json!({"builder-01": [open]});
+        let older = json!({"builder-01": [open, "T-7777"]});
+        let worker = Arc::new(Worker { agents, older, short: false, info: able(), told: Mutex::default() });
+        let mut tidier = Tidier::new(kit.ctx.clone(), Arc::clone(&worker) as Arc<dyn GateExec>);
+        tidier.go(now_ms() + 1000).await;
+        assert_eq!(
+            *worker.told.lock().unwrap(),
+            [vec!["agents/builder-01/T-7777".to_owned()]],
+            "an old unknown task folder goes; a known open task's checkout stays"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_short_worker_is_asked_again_next_round_even_when_this_round_had_nothing_to_remove() {
+        let (_kit, worker, mut tidier) = with_worker(GateWorker { short_of_disk: true, ..able() }).await;
+        tidier.go(LATER + now_ms()).await;
+        assert!(!worker.told.lock().unwrap().is_empty());
+        assert!(!tidier.rests.contains_key("w-1"), "a short worker is asked again next minute");
+        // Nothing to remove, but the worker is still short: no ten-minute rest either.
+        let kit = Kit::new().await;
+        let quiet = Arc::new(Worker {
+            agents: json!({"builder-01": ["T-9999"]}),
+            older: Value::Null,
+            short: true,
+            info: GateWorker { short_of_disk: true, ..able() },
+            told: Mutex::default(),
+        });
+        let mut tidier = Tidier::new(kit.ctx.clone(), Arc::clone(&quiet) as Arc<dyn GateExec>);
+        tidier.go(now_ms() + 1000).await;
+        assert!(!tidier.rests.contains_key("w-1"), "still short: no ten-minute rest");
     }
 }

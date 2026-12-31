@@ -51,6 +51,15 @@ fn settings_are_checked() {
 }
 
 #[test]
+fn debug_redacts_the_enrollment_token() {
+    let with_token = WorkerConfig { token: Some("secret-token".into()), ..config() };
+    let shown = format!("{with_token:?}");
+    assert!(!shown.contains("secret-token"), "{shown}");
+    assert!(shown.contains("<redacted>"), "{shown}");
+    assert!(format!("{:?}", config()).contains("token: None"));
+}
+
+#[test]
 fn jitter_stays_in_range() {
     for _ in 0..100 {
         assert!(jitter(Duration::from_millis(10)) <= Duration::from_millis(10));

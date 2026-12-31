@@ -39,10 +39,10 @@ fn talk(turns: &[[ChatMessage; 2]]) -> Vec<ChatMessage> {
 
 /// `messages` shortened by `over` bytes in one step, as when only the newest made them too long.
 fn by(over: usize, messages: &[ChatMessage]) -> Vec<ChatMessage> {
-    let all = bytes_of(messages);
-    let mut request = Shortened::new(messages, all);
+    let all = bytes_of(messages, false);
+    let mut request = Shortened::new(messages, all, false);
     request.shorten(messages.len(), all - over, all - over);
-    assert_eq!(request.size, bytes_of(&request.out));
+    assert_eq!(request.size, bytes_of(&request.out, false));
     request.out
 }
 
@@ -63,11 +63,11 @@ fn the_oldest_results_go_first_and_only_as_many_as_needed() {
         turn("3", "shell", json!({"command": "c"}), "x".repeat(20_000)),
         turn("4", "shell", json!({"command": "d"}), "x".repeat(20_000)),
     ]);
-    let bytes = bytes_of(&messages);
-    assert!(bytes < 61_000, "reasoning is not counted: {bytes}");
-    assert_eq!(fit(messages.clone(), 0, bytes).unwrap(), messages, "nothing to do");
+    let bytes = bytes_of(&messages, false);
+    assert!(bytes < 61_000, "reasoning is not replayed by default: {bytes}");
+    assert_eq!(fit(messages.clone(), 0, bytes, false).unwrap(), messages, "nothing to do");
 
-    let fitted = fit(messages.clone(), 5_000, bytes).unwrap();
+    let fitted = fit(messages.clone(), 5_000, bytes, false).unwrap();
     let shown = contents(&fitted);
     assert!(shown[0].contains("20000 characters left out."), "{}", shown[0]);
     assert_eq!((shown[1].len(), shown[2].len(), shown[3].len()), (100, 20_000, 20_000));
@@ -75,12 +75,41 @@ fn the_oldest_results_go_first_and_only_as_many_as_needed() {
     assert_eq!(fitted.len(), messages.len(), "every call keeps its result");
 
     // The newest result gives up its middle only once every older one is gone.
-    let fitted = fit(messages, 0, 15_000).unwrap();
+    let fitted = fit(messages, 0, 15_000, false).unwrap();
     let shown = contents(&fitted);
     assert!(shown[2].contains("20000 characters left out."));
     assert!(shown[3].starts_with("xxx") && shown[3].ends_with("xxx"));
     assert!(shown[3].contains("characters are left out here"), "{}", shown[3].len());
-    assert!((14_000..=15_000).contains(&bytes_of(&fitted)), "{}", bytes_of(&fitted));
+    assert!((14_000..=15_000).contains(&bytes_of(&fitted, false)), "{}", bytes_of(&fitted, false));
+}
+
+#[test]
+fn replayed_reasoning_counts_and_is_never_cut() {
+    let messages = talk(&[
+        turn("1", "shell", json!({"command": "a"}), "x".repeat(5_000)),
+        turn("2", "shell", json!({"command": "b"}), "x".repeat(5_000)),
+    ]);
+    // `answer` gives each assistant 4,000 bytes of reasoning.
+    let plain = bytes_of(&messages, false);
+    let replay = bytes_of(&messages, true);
+    assert_eq!(replay, plain + 2 * 4_000);
+    assert_eq!(fit(messages.clone(), 0, replay, true).unwrap(), messages, "all of it fits as sent");
+
+    let limit = replay - 100;
+    let fitted = fit(messages.clone(), 0, limit, true).unwrap();
+    assert!(bytes_of(&fitted, true) <= limit, "{}", bytes_of(&fitted, true));
+    assert!(bytes_of(&fitted, false) < plain, "other text is shortened instead");
+    for (before, after) in messages.iter().zip(&fitted) {
+        if let ChatMessage::Assistant { reasoning: before, .. } = before {
+            let ChatMessage::Assistant { reasoning: after, .. } = after else { panic!("still an assistant") };
+            assert_eq!(after, before, "replayed reasoning stays byte for byte");
+        }
+    }
+
+    // Reasoning that cannot fit is never cut: the request does not fit on a replay route, while
+    // the same conversation on a non-replay route still fits by shortening its results.
+    assert!(fit(messages.clone(), 0, 1_000, true).is_none());
+    assert!(fit(messages, 0, 1_000, false).is_some());
 }
 
 #[test]
@@ -145,14 +174,14 @@ fn what_is_on_the_disk_goes_next_then_old_output_then_the_files_it_read() {
     assert_eq!(shown(&by(25_000, &messages)), [true, true, true, false]);
 
     // As short as it gets: a text that no file has keeps its ends, and every call its result.
-    let least = shortest(&messages);
+    let least = shortest(&messages, false);
     assert_eq!(least.len(), messages.len());
     let changes = &arguments(&least[7])[0]["changes"];
     assert_eq!((&changes[0]["path"], &changes[1]["to"]), (&json!("src/b.rs"), &json!("src/d.rs")));
     assert!(has_note(&changes[0]["old_string"]) && has_note(&changes[0]["new_string"]));
     let failed = arguments(&least[9])[0]["content"].as_str().unwrap().to_owned();
     assert!(failed.starts_with("fff") && failed.ends_with("fff") && failed.len() <= SMALL, "{failed}");
-    assert!(bytes_of(&least) < 2_000, "{}", bytes_of(&least));
+    assert!(bytes_of(&least, false) < 2_000, "{}", bytes_of(&least, false));
 }
 
 /// A file of 60 functions, about 6,000 bytes, as `read` shows it.
@@ -174,10 +203,10 @@ fn a_file_that_goes_leaves_what_it_defines_and_then_a_line() {
     }
     assert_eq!((shown[2], shown[3]), (contents(&messages)[2], contents(&messages)[3]));
     // The outlines go too when even they are too much, the oldest first.
-    let fitted = by(bytes_of(&messages) - 8_500, &messages);
+    let fitted = by(bytes_of(&messages, false) - 8_500, &messages);
     let shown = contents(&fitted);
     assert!(shown[0].contains("left out. Call again") && shown[2].starts_with(outline::START), "{shown:?}");
-    let least = shortest(&messages);
+    let least = shortest(&messages, false);
     assert!(contents(&least)[..3].iter().all(|shown| shown.contains("left out. Call again")));
 }
 
@@ -186,13 +215,13 @@ fn an_agent_that_reads_the_same_in_circles_is_told_so() {
     let files = ["a.py", "b.py", "c.py", "d.py"];
     let mut turns: Vec<_> = (0..12).map(|n| source(&format!("c{n}"), files[n % 4])).collect();
     let advised = |turns: &[[ChatMessage; 2]], limit: usize| -> Vec<usize> {
-        let fitted = fit(talk(turns), 0, limit).unwrap();
-        assert!(bytes_of(&fitted) <= limit);
+        let fitted = fit(talk(turns), 0, limit, false).unwrap();
+        assert!(bytes_of(&fitted, false) <= limit);
         let circles = |shown: &&str| shown.contains("and it has not changed");
         contents(&fitted).iter().enumerate().filter(|(_, shown)| circles(shown)).map(|(at, _)| at).collect()
     };
     assert!(!in_circles(&talk(&turns[..11])) && in_circles(&talk(&turns)), "the third time for each of four files");
-    let sent = fit(talk(&turns), 0, 20_000).unwrap();
+    let sent = fit(talk(&turns), 0, 20_000, false).unwrap();
     assert!(contents(&sent)[11].contains("You have read this 3 times"), "{}", contents(&sent)[11]);
     assert!(advised(&turns, 200_000).is_empty(), "all of it fits");
     // An edit makes it worth another look.
@@ -206,8 +235,8 @@ fn an_agent_that_reads_the_same_in_circles_is_told_so() {
 fn a_long_text_of_the_newest_answer_goes_before_what_no_model_has_seen() {
     let page = json!({"path": "src/page.tsx", "content": "p".repeat(40_000)});
     let mut messages = talk(&[turn("1", "write", page.clone(), "Created src/page.tsx.")]);
-    assert_eq!(arguments(&fit(messages.clone(), 0, 41_000).unwrap()[1])[0], page);
-    let fitted = fit(messages.clone(), 0, 30_000).unwrap();
+    assert_eq!(arguments(&fit(messages.clone(), 0, 41_000, false).unwrap()[1])[0], page);
+    let fitted = fit(messages.clone(), 0, 30_000, false).unwrap();
     assert!(has_note(&arguments(&fitted[1])[0]), "it is on the disk");
 
     messages.pop();
@@ -215,7 +244,7 @@ fn a_long_text_of_the_newest_answer_goes_before_what_no_model_has_seen() {
     if let ChatMessage::Assistant { text, .. } = &mut messages[1] {
         *text = Some("t".repeat(20_000));
     }
-    let fitted = fit(messages, 0, 30_000).unwrap();
+    let fitted = fit(messages, 0, 30_000, false).unwrap();
     let ChatMessage::Assistant { text: Some(text), .. } = &fitted[1] else { panic!() };
     assert!(text.contains("characters are left out here") && text.len() <= SMALL);
     assert_eq!(contents(&fitted), ["Error: the disk is full"]);
@@ -241,8 +270,8 @@ fn a_growing_conversation_keeps_its_start_the_same_over_several_turns() {
     let mut before = Vec::new();
     let mut anew = 0;
     for n in 1..=turns.len() {
-        let sent = fit(talk(&turns[..n]), fixed, limit).unwrap();
-        assert!(fixed + bytes_of(&sent) <= limit);
+        let sent = fit(talk(&turns[..n]), fixed, limit, false).unwrap();
+        assert!(fixed + bytes_of(&sent, false) <= limit);
         assert_eq!(contents(&sent).last(), contents(&talk(&turns[..n])).last(), "the newest stays whole");
         anew += usize::from(!sent.starts_with(&before));
         before = sent;
@@ -260,22 +289,22 @@ fn of_several_new_results_the_longest_give_up_the_most() {
         ChatMessage::tool_text("2", "x".repeat(90_000)),
         ChatMessage::tool_text("3", "x".repeat(40_000)),
     ];
-    let fitted = fit(messages, 0, 65_000).unwrap();
+    let fitted = fit(messages, 0, 65_000, false).unwrap();
     let lengths: Vec<usize> = contents(&fitted).iter().map(|c| c.len()).collect();
     assert_eq!(lengths[0], 5_000);
     assert!(lengths[1].abs_diff(lengths[2]) < 20, "{lengths:?}");
-    assert!((64_000..=65_000).contains(&bytes_of(&fitted)), "{lengths:?}");
+    assert!((64_000..=65_000).contains(&bytes_of(&fitted, false)), "{lengths:?}");
 }
 
 #[test]
 fn a_request_whose_task_is_too_long_does_not_fit() {
     let mut messages = talk(&[read("1", "a", 1, 80), read("2", "b", 1, 80)]);
     messages[0] = ChatMessage::user_text("t".repeat(50_000));
-    assert_eq!(fit(messages.clone(), 0, 50_000), None);
-    assert_eq!(fit(messages.clone(), 50_000, 100_000), None);
-    assert!(fit(messages.clone(), 0, 51_500).is_some());
-    assert!((50_500..51_500).contains(&bytes_of(&shortest(&messages))));
-    assert_eq!(fit(vec![messages[0].clone()], 0, 40_000), None);
+    assert_eq!(fit(messages.clone(), 0, 50_000, false), None);
+    assert_eq!(fit(messages.clone(), 50_000, 100_000, false), None);
+    assert!(fit(messages.clone(), 0, 51_500, false).is_some());
+    assert!((50_500..51_500).contains(&bytes_of(&shortest(&messages, false), false)));
+    assert_eq!(fit(vec![messages[0].clone()], 0, 40_000, false), None);
 }
 
 #[test]

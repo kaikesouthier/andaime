@@ -157,7 +157,8 @@ impl Hub {
             let stay = at_work.iter().filter(|w| *w != worker && !away.contains(&w.as_str())).count();
             away_of_them == 0 || stay > away_of_them || !at_work.iter().any(|w| w == worker)
         };
-        let at_work: Vec<String> = self.live_workers().into_iter().filter(|w| !w.draining).map(|w| w.id).collect();
+        let at_work: Vec<String> =
+            self.live_workers().into_iter().filter(|w| !w.draining && !w.short_of_disk()).map(|w| w.id).collect();
         enough_stay(&at_work, away.len())
             && self
                 .supervisors()
@@ -174,7 +175,7 @@ impl Hub {
             offered: None,
             cancelled: None,
             said: None,
-            busy: None,
+            leaving: None,
         };
         let mut live = self.updates.live();
         let live = live.entry(step.worker.clone()).or_insert_with(begin);

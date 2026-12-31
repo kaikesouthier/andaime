@@ -31,7 +31,7 @@ impl<'a> Listener<'a> {
     /// Does what `msg` asks for. Returns whether the session goes on.
     pub(super) async fn hear(&mut self, msg: WorkerMsg) -> bool {
         let (hub, worker_id, conn_id) = (self.hub, self.s.worker_id.as_str(), self.conn_id);
-        hub.touch(worker_id, conn_id, None);
+        let _ = hub.touch(worker_id, conn_id, None);
         match msg {
             WorkerMsg::Heartbeat { load } => self.heartbeat(load).await,
             WorkerMsg::Capabilities { capabilities } => {
@@ -57,12 +57,17 @@ impl<'a> Listener<'a> {
     }
 
     async fn heartbeat(&self, load: Load) {
-        self.hub.touch(&self.s.worker_id, self.conn_id, Some(load));
+        let recovered = self.hub.touch(&self.s.worker_id, self.conn_id, Some(load));
         let load = encode_state("load", &load);
         if let Err(e) = self.hub.store.worker_heartbeat(&self.s.worker_id, &load).await {
             tracing::warn!(error = %e, "could not record a heartbeat");
         }
         self.hub.emit(HubEvent::Workers);
+        if recovered {
+            // The disk has room again: let held agents go on or move here.
+            let (hub, worker) = (std::sync::Arc::clone(self.hub), self.s.worker_id.clone());
+            tokio::spawn(async move { hub.resume_evacuated(&worker).await });
+        }
     }
 
     fn exec_output(&self, exec_id: String, chunk: String) {

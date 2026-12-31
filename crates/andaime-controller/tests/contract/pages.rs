@@ -3,13 +3,13 @@
 use crate::fleet::token;
 use crate::golden::NOW;
 use andaime_agent::BreakerSnapshot;
-use andaime_controller::config::{ModelRef, WebProxySummary};
+use andaime_controller::config::{ModelRef, RateScope, WebProxySummary};
 use andaime_controller::pages::history::RatePoint;
 use andaime_controller::pages::improve::{ImprovePage, PlaybookInfo, PlaybookText, PlaybookVersion};
 use andaime_controller::pages::network::{BlockedRequest, NetworkCluster, NetworkPage, NetworkProfile, ProfileKind};
 use andaime_controller::pages::providers::{
-    Account, BreakerView, LadderView, Oversight, PoolView, ProviderView, ProvidersPage, RoleState, RoleView, Rules,
-    SpendView, WaitingCounts, WatchToday,
+    Account, BreakerView, KeyView, LadderView, Oversight, PoolView, ProviderView, ProvidersPage, RoleState, RoleView,
+    Rules, SpendView, WaitingCounts, WatchToday,
 };
 use andaime_controller::pages::settings::{RoleModels, RunView, SearchView, SettingsPage};
 use andaime_controller::pages::skills::{
@@ -38,30 +38,31 @@ pub(super) fn providers() -> ProvidersPage {
         balance_floor: Some(15.0),
         state: SpendState::Warn,
     };
+    let limiter = LimiterSnapshot {
+        provider: "deepseek".into(),
+        in_use: 2,
+        in_use_control: 1,
+        max_concurrency: 4,
+        reserve_for_control: 1,
+        queued_control: 0,
+        queued_bulk: 1,
+        rps: 4.0,
+        max_rps: 8.0,
+        tpm_available: 50_000.0,
+        max_tpm: 500_000,
+        paused_ms: 0,
+        requests: 120,
+        rate_limited: 2,
+        tokens_used: 90_000,
+        bound: Some(Bound::Concurrency),
+        last_cut: Some(RateCut { from_rps: 8.0, to_rps: 4.0, secs_ago: 30.0 }),
+    };
     ProvidersPage {
         accounts: vec![Account {
             id: "deepseek".into(),
             providers: vec!["deepseek".into()],
             burst: 2,
-            limiter: Some(LimiterSnapshot {
-                provider: "deepseek".into(),
-                in_use: 2,
-                in_use_control: 1,
-                max_concurrency: 4,
-                reserve_for_control: 1,
-                queued_control: 0,
-                queued_bulk: 1,
-                rps: 4.0,
-                max_rps: 8.0,
-                tpm_available: 50_000.0,
-                max_tpm: 500_000,
-                paused_ms: 0,
-                requests: 120,
-                rate_limited: 2,
-                tokens_used: 90_000,
-                bound: Some(Bound::Concurrency),
-                last_cut: Some(RateCut { from_rps: 8.0, to_rps: 4.0, secs_ago: 30.0 }),
-            }),
+            limiter: Some(limiter.clone()),
             pool: Some(PoolView {
                 in_use: 1,
                 total: 4,
@@ -83,7 +84,40 @@ pub(super) fn providers() -> ProvidersPage {
             context_window: 128_000,
             max_tokens: 4_096,
             breaker: Some(BreakerSnapshot { provider: "deepseek".into(), open: false, turns: 100, bad: 3 }),
-            keys: Vec::new(),
+            send_reasoning: false,
+            sends_reasoning: true,
+            keys: vec![
+                KeyView {
+                    id: "k1".into(),
+                    api_key_env: Some("DEEPSEEK_API_KEY".into()),
+                    host: "api.deepseek.com".into(),
+                    rate_scope: RateScope::Key,
+                    billing_account: "deepseek".into(),
+                    streams: 2,
+                    weight: 1,
+                    enabled: true,
+                    ready: true,
+                    quarantined: false,
+                    in_use: 2,
+                    limiter: Some(LimiterSnapshot { provider: "deepseek/k1".into(), ..limiter }),
+                    sends_reasoning: true,
+                },
+                KeyView {
+                    id: "k2".into(),
+                    api_key_env: Some("DEEPSEEK_API_KEY_2".into()),
+                    host: "api.deepseek.com".into(),
+                    rate_scope: RateScope::Key,
+                    billing_account: "deepseek".into(),
+                    streams: 2,
+                    weight: 2,
+                    enabled: false,
+                    ready: false,
+                    quarantined: false,
+                    in_use: 0,
+                    limiter: None,
+                    sends_reasoning: true,
+                },
+            ],
         }],
         roles: vec![
             RoleView {

@@ -259,7 +259,8 @@ impl Store {
             .await
     }
 
-    /// The run's open cards, oldest first.
+    /// The run's open cards, oldest first. Empty once the run is done, paused or replaced, or its
+    /// project is archived or paused: an inactive run offers no card on the desk.
     ///
     /// # Errors
     /// The read failed or a row is corrupt.
@@ -268,10 +269,67 @@ impl Store {
             .read(move |c| {
                 query_all(
                     c,
+                    &format!(
+                        "SELECT {CARD_COLS} FROM desk_cards
+                         WHERE run_id = ?1 AND state = 'open'
+                           AND EXISTS (SELECT 1 FROM runs r WHERE r.id = desk_cards.run_id
+                                       AND r.done_at IS NULL AND r.ended_at IS NULL AND r.paused = 0
+                                       AND NOT EXISTS (SELECT 1 FROM projects p
+                                                       WHERE p.id = r.project AND p.state <> 'active'))
+                         ORDER BY id"
+                    ),
+                    [run_id],
+                    card_row,
+                    ("prepare open cards", "list open cards"),
+                )
+            })
+            .await
+    }
+
+    /// The run's open cards whatever state the run is in, oldest first. The controller keeps only
+    /// the owner's look at an outcome after a done run; every other card is stale then and is
+    /// closed.
+    ///
+    /// # Errors
+    /// The read failed or a row is corrupt.
+    pub async fn open_cards_any(&self, run_id: i64) -> Result<Vec<CardRow>, StoreError> {
+        self.db
+            .read(move |c| {
+                query_all(
+                    c,
                     &format!("SELECT {CARD_COLS} FROM desk_cards WHERE run_id = ?1 AND state = 'open' ORDER BY id"),
                     [run_id],
                     card_row,
                     ("prepare open cards", "list open cards"),
+                )
+            })
+            .await
+    }
+
+    /// The open cards of runs that are not active (done, paused or replaced) or of projects that
+    /// are archived or paused, oldest first: what the desk's housekeeping reads to close stale
+    /// cards.
+    ///
+    /// # Errors
+    /// The read failed or a row is corrupt.
+    pub async fn open_cards_of_inactive_runs(&self) -> Result<Vec<CardRow>, StoreError> {
+        self.db
+            .read(move |c| {
+                query_all(
+                    c,
+                    &format!(
+                        "SELECT {CARD_COLS} FROM desk_cards
+                         WHERE state = 'open' AND (
+                             EXISTS (SELECT 1 FROM runs r WHERE r.id = desk_cards.run_id
+                                     AND (r.done_at IS NOT NULL OR r.ended_at IS NOT NULL OR r.paused <> 0))
+                             OR EXISTS (SELECT 1 FROM runs r JOIN projects p ON p.id = r.project
+                                        WHERE r.id = desk_cards.run_id AND p.state <> 'active')
+                         )
+                         ORDER BY id"
+                    ),
+                    [],
+                    card_row,
+                    ("prepare inactive cards", "list inactive cards"),
                 )
             })
             .await
@@ -450,6 +508,25 @@ impl Store {
                 )
                 .ctx("close a card")
                 .map(|n| n > 0)
+            })
+            .await
+    }
+
+    /// Takes every open card of `run_id` off the desk, saying why, and keeps them in history.
+    /// Returns how many were closed.
+    ///
+    /// # Errors
+    /// The write failed.
+    pub async fn close_cards(&self, run_id: i64, why: &str) -> Result<usize, StoreError> {
+        let why = why.to_owned();
+        self.db
+            .write(move |c| {
+                c.execute(
+                    "UPDATE desk_cards SET state = 'closed', closed_why = ?2, updated_at = ?3
+                     WHERE run_id = ?1 AND state = 'open'",
+                    params![run_id, why, now_ms()],
+                )
+                .ctx("close the run's cards")
             })
             .await
     }

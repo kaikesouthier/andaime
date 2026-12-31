@@ -2,9 +2,9 @@
 
 use crate::models::{Answer, call, models};
 use crate::world::world;
-use andaime_controller::run::gate::{AUDIT_TRIES, Gate, GateExec, Step};
+use andaime_controller::run::gate::{AUDIT_TRIES, Gate, GateExec, HOLD_AFTER, Step};
 use andaime_controller::run::{Models, RunCtx};
-use andaime_store::TaskState;
+use andaime_store::{GateState, TaskState};
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -88,7 +88,8 @@ async fn an_audit_model_over_its_budget_makes_the_gate_wait() {
 }
 
 /// The budget runs out while an attempt is checked: the attempt ends and gives its worker back,
-/// without a failure on its count, and the next one merges once there is a model again.
+/// counting toward the non-task bound (never a send-back), and the next one merges once there is
+/// a model again.
 #[tokio::test]
 async fn an_audit_model_that_goes_away_during_an_attempt_ends_it() {
     let w = world(Some(vec![call("c1", "verdict", &json!({"decision": "approve"}))]), 3, 50).await;
@@ -102,11 +103,45 @@ async fn an_audit_model_that_goes_away_during_an_attempt_ends_it() {
     assert!(w.ctx.store.active_gate_attempt_for(w.gate_id).await.unwrap().is_none(), "the worker is free");
     let attempts = w.ctx.store.gate_attempts(w.gate_id).await.unwrap();
     let ended = attempts.last().unwrap();
-    assert_eq!((ended.cause.as_str(), ended.failures), ("audit_unavailable", 0));
+    assert_eq!((ended.cause.as_str(), ended.failures), ("audit_unavailable", 1));
     w.models.left.store(u32::MAX, Ordering::SeqCst);
     assert_eq!(gate.step().await.unwrap(), Step::Done);
     let task = w.task("T-001").await;
     assert_eq!((task.state, task.data.send_backs), (TaskState::Merged, 0));
+}
+
+/// An audit model that keeps going away between the look before the attempt and the audit itself
+/// is a bounded non-task fault: the entry waits, nothing is charged, and at `HOLD_AFTER` in a row
+/// it is held for the overseer.
+#[tokio::test]
+async fn an_audit_model_that_keeps_going_away_is_bounded_and_held_without_charging_the_task() {
+    let script = vec![call("c1", "verdict", &json!({"decision": "approve"}))];
+    let mut w = world(Some(script), 3, 50).await;
+    w.models.fail_every_second.store(true, Ordering::SeqCst);
+    let before = w.main();
+    let mut gate = w.gate();
+    for _ in 1..HOLD_AFTER {
+        let step = gate.step().await.unwrap();
+        assert!(matches!(&step, Step::Wait(why) if why.contains("budget")), "{step:?}");
+        let t = w.task("T-001").await;
+        assert_eq!((t.state, t.data.send_backs), (TaskState::Gate, 0), "not held or charged before the bound");
+    }
+    assert_eq!(gate.step().await.unwrap(), Step::Done, "held at the last try");
+    assert_eq!(w.main(), before, "nothing merges unaudited");
+    let t = w.task("T-001").await;
+    assert_eq!((t.state, t.data.send_backs), (TaskState::Paused, 0), "held, never sent back");
+    let entry = w.entry().await;
+    assert_eq!(entry.state, GateState::SentBack, "the held entry is closed");
+    assert!(entry.reason.contains("could not check T-001 5 times in a row"), "{}", entry.reason);
+    let attempts = w.ctx.store.gate_attempts(entry.id).await.unwrap();
+    assert_eq!(attempts.len(), usize::try_from(HOLD_AFTER).unwrap(), "one attempt per try");
+    let last = attempts.iter().max_by_key(|a| a.attempt_no).unwrap();
+    assert_eq!((last.cause.as_str(), last.failures), ("audit_unavailable", HOLD_AFTER));
+    let escalations = w.escalations();
+    assert_eq!(escalations.len(), 1, "{escalations:?}");
+    assert!(escalations[0].1.contains("could not check T-001 5 times in a row"), "{escalations:?}");
+    let events = w.ctx.store.recent_events(50).await.unwrap();
+    assert!(events.iter().any(|e| e.title.contains("held by the gate")), "{events:?}");
 }
 
 /// The audit keeps no journal and is done from its start after a restart, with exec ids of its

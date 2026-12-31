@@ -100,7 +100,8 @@ fn the_reviewer_reads_the_names_what_changes_and_every_file() {
         not_here: Vec::new(),
         installs: false,
     };
-    let told = for_reviewer(&row(), &draft, (None, &[]), ("- [ok] the good pretend product: every step works\n", &[]));
+    let told =
+        for_reviewer(&row(), &draft, (None, &[]), ("- [ok] the good pretend product: every step works\n", &[], ""));
     for part in [
         "1. They pay. Names: Page /credit",
         "\"PAY\": \"x\"",
@@ -116,7 +117,10 @@ fn the_reviewer_reads_the_names_what_changes_and_every_file() {
     assert!(!told.contains("\"files\"") && !told.contains("\"build\""), "only what changes: {told}");
     assert!(!told.contains("a whole machine"), "{told}");
     let machines = ["BOX_URL".to_owned()];
-    let told = for_reviewer(&row(), &draft, (None, &machines), ("- [ok] all\n", &[]));
+    let told = for_reviewer(&row(), &draft, (None, &machines), ("- [ok] all\n", &[], "all of it"));
+    assert!(!told.contains("sent back before") && !told.contains("all of it"), "{told}");
+    let again = for_reviewer(&row(), &draft, (None, &[]), ("", &["/credit is not there"], "Nobody built it yet.\nSo?"));
+    assert!(again.contains("- /credit is not there\n\nIts writer says now:\n\n> Nobody built it yet.\n> So?\n\nWhere"));
     assert!(told.contains("- **It only plays a whole machine**: `$BOX_URL` gives every test real ones"), "{told}");
     assert!(told.contains("never that such a step gives up (`Later`)"), "{told}");
 }

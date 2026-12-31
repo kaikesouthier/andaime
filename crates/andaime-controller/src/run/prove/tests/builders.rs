@@ -2,12 +2,12 @@
 
 use super::{Loop, Piece, asked_for};
 use crate::run::host::WorkerLink;
-use crate::run::prove::next::TRIES;
+use crate::run::prove::next::{TRIES, lost};
 use crate::run::prove::tool::{PROVE, ProveTool, RUNS};
 use crate::run::prove::*;
 use crate::run::{Caller, ControllerTool};
 use andaime_agent::Role;
-use andaime_store::{TaskData, TaskState};
+use andaime_store::{BatchOptions, NewTask, TaskData, TaskState, now_ms};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -277,6 +277,41 @@ async fn what_others_wait_for_is_never_left_to_one_who_gets_nowhere() {
     assert_eq!(store.task(&slow.id).await.unwrap().unwrap().state, TaskState::Replaced);
     let next = l.look().await;
     assert_eq!(next.iter().map(|p| p.task.title.as_str()).collect::<Vec<_>>(), ["A step 2: the account is made"]);
+}
+
+/// Seen live: a piece was split, and one part was handed back for it waited for another. That landed, and the part stood
+/// still for hours after it with the outcome, which nobody else was given.
+#[tokio::test]
+async fn a_part_of_a_piece_that_nobody_gets_on_with_does_not_hold_its_outcome() {
+    let mut l = Loop::new(&["A", "B"]).await;
+    let (store, run) = (l.kit.ctx.store.clone(), l.kit.ctx.run_id);
+    let whole = l.look().await.remove(0).task;
+    let part = |key: &str, waits_for: &[&str]| NewTask {
+        key: key.into(),
+        cluster: whole.cluster.clone(),
+        title: format!("The {key} of the door"),
+        kind: "build".into(),
+        priority: "normal".into(),
+        deps: waits_for.iter().map(|d| (*d).to_owned()).collect(),
+        data: TaskData { files: vec!["src/**".into()], created_by: "overseer-01".into(), ..TaskData::default() },
+    };
+    let split = BatchOptions { replaces: Some(whole.id.clone()), ..BatchOptions::default() };
+    store.add_tasks_with(run, vec![part("frame", &[]), part("handle", &["frame"])], split).await.unwrap().unwrap();
+    let parts = store.outcome_tasks(run, "A").await.unwrap();
+    let of = |title: &str| parts.iter().find(|t| t.title.starts_with(title)).unwrap().id.clone();
+    let (frame, handle) = (of("The frame"), of("The handle"));
+    store.set_task_state(&frame, TaskState::Paused, None).await.unwrap();
+    assert!(l.look().await.is_empty(), "the overseer decides about it");
+    let mut stuck = store.task(&frame).await.unwrap().unwrap();
+    stuck.data.recovery_escalated = true;
+    assert!(!lost(&stuck, now_ms()) && lost(&stuck, now_ms() + 45 * 60_000));
+
+    l.prover.patience.paused = 0;
+    assert!(l.look().await.is_empty());
+    let now = async |id: &str| store.task(id).await.unwrap().unwrap().state;
+    assert_eq!((now(&frame).await, now(&handle).await), (TaskState::Replaced, TaskState::Ready));
+    l.merge(&handle).await;
+    assert_eq!(asked_for(&l.look().await), ["A"], "its next piece");
 }
 
 /// The outcomes that `calls` tried, in their order.

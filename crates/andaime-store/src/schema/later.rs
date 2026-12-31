@@ -399,6 +399,29 @@ CREATE TABLE deleted_projects (
 );
 ";
 
+/// Tokens per key and billing account of a provider: which key spent what `usage_daily` counts.
+/// A provider without explicit keys has an empty key and account; a budget reads those through
+/// the provider's account as before.
+pub(super) const V25: &str = r"
+CREATE TABLE usage_by_key (
+    day      TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    key      TEXT NOT NULL,
+    account  TEXT NOT NULL,
+    model    TEXT NOT NULL,
+    role     TEXT NOT NULL,
+    project  TEXT NOT NULL DEFAULT '',
+    requests INTEGER NOT NULL DEFAULT 0,
+    input    INTEGER NOT NULL DEFAULT 0,
+    output   INTEGER NOT NULL DEFAULT 0,
+    cached   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, provider, key, account, model, role, project)
+) WITHOUT ROWID;
+CREATE INDEX usage_by_key_by_account ON usage_by_key (day, account, provider, key);
+INSERT INTO usage_by_key (day, provider, key, account, model, role, project, requests, input, output, cached)
+    SELECT day, provider, '', '', model, 'unattributed', '', requests, input, output, cached FROM usage_daily;
+";
+
 #[cfg(test)]
 #[path = "later_tests.rs"]
 mod tests;

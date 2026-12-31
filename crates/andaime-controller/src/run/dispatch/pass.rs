@@ -42,11 +42,14 @@ impl Dispatcher {
         }
         heard.catch_up();
         let workers = self.workers();
+        let live = self.ctx.hub.live_workers();
+        let short: HashSet<String> = live.iter().filter(|w| w.short_of_disk()).map(|w| w.id.clone()).collect();
         let all = self.placed_agents(heard).await?;
         // Only open tasks can be handed out or hold a lease: a run's closed ones are nearly all of it.
         let tasks = self.ctx.store.open_tasks(self.ctx.run_id).await?;
         let agents = self.able(all, &workers);
-        let online = workers.into_iter().map(|(w, _)| w).collect();
+        // No new task, session or checkout starts on a worker whose disk is full.
+        let online = workers.into_iter().map(|(w, _)| w).filter(|w| !short.contains(w)).collect();
         let mut given = Vec::new();
         for pick in self.picks(&tasks, agents, &online).await? {
             let Some(task) = tasks.iter().find(|t| t.id == pick.task) else { continue };
@@ -97,18 +100,20 @@ impl Dispatcher {
 
     /// Those of `all` that count in this pass, the ones on the least busy workers first.
     fn able(&self, all: Vec<AgentRow>, workers: &[(String, SandboxCaps)]) -> Vec<AgentRow> {
-        // An idle agent gets work only where it can run: on a worker that runs its sandbox.
-        // Held agents stay in the list: `assign` reads from it whose running task holds no lease.
+        let live = self.ctx.hub.live_workers();
+        let short: HashSet<String> = live.iter().filter(|w| w.short_of_disk()).map(|w| w.id.clone()).collect();
+        // An idle agent gets work only where it can run: on a worker that runs its sandbox, with
+        // room on its disk. Held agents stay in the list: `assign` reads from it whose running
+        // task holds no lease.
         let mut agents: Vec<AgentRow> = all
             .into_iter()
             .filter(|a| {
                 a.task_id.is_some()
                     || matches!(a.state, AgentState::Paused | AgentState::Stopped)
-                    || self.supervisor.may_work(a, workers)
+                    || (self.supervisor.may_work(a, workers)
+                        && !a.worker_id.as_deref().is_some_and(|w| short.contains(w)))
             })
             .collect();
-        let live = self.ctx.hub.live_workers();
-        let short = live.iter().filter(|w| w.load.short_of_disk()).map(|w| w.id.clone()).collect();
         let slots = live.into_iter().map(|w| (w.id, w.capabilities.slots)).collect();
         least_busy_first(&mut agents, &slots, &short);
         agents

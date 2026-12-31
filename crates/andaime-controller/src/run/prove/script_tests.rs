@@ -30,6 +30,15 @@ fn every_step_true_is_green_and_the_first_other_one_ends_the_run() {
     assert_eq!((keys.green, keys.detail.as_str()), (1, "no key"));
     let end = "--- what the test asked last, and what came back ---\nGET /keys -> 200: {\"ssh_keys\": []}\n";
     assert!(keys.log.contains("listening") && keys.log.ends_with(end), "{}", keys.log);
+    let asked =
+        "HEARD shop: GET /pack -> 200: {\"java\": 17}\nWENT POST /install -> 200\nSTEP 1 wrong no file\nHEARD late\n";
+    let end = "\n--- what the product asked outside services during this step, and what they answered ---\nshop: GET /pack -> \
+               200: {\"java\": 17}\n--- what the test asked last, and what came back ---\nPOST /install -> 200\n";
+    assert!(read(asked, "1").log.ends_with(end), "{}", read(asked, "1").log);
+    let all = read("STEP 1 ok\nSTEP 2 ok\nSTEP 3 ok\nHEARD shop: GET /dir -> 404\nHEARD bank: nothing\n", "0");
+    assert!(all.asked_of("shop").contains("asked it, and this came back:\n- GET /dir -> 404\nIf that is no answer"));
+    assert!(all.asked_of("bank").contains("did not ask it anything either") && all.asked_of("sho").is_empty());
+    assert!(!all.log.contains("GET /dir") && read(asked, "1").heard.is_empty(), "{}", all.log);
     let stuck = read("STEP 1 stuck no button Create account", "1");
     assert_eq!((stuck.result, stuck.green), (ProofResult::CouldNotAct, 0));
     let refused = read("STEP 1 ok\nSTEP 2 refused The field takes only digits.", "1");
@@ -93,8 +102,10 @@ fn a_product_that_does_not_build_or_start_is_red_and_a_silent_worker_is_not() {
     assert_eq!(read_build(&ToolOutput::ok("@@m build 0\nfine"), "m", 9).unwrap(), None);
     let broken = read_build(&ToolOutput::ok("@@m build 2\ntype error"), "m", 9).unwrap().unwrap();
     assert_eq!((broken.result, broken.log.as_str()), (ProofResult::NotStarted, "type error"));
-    let slow = ToolOutput::error("").with_metadata(serde_json::json!({"timed_out": true}));
-    assert!(read_build(&slow, "m", 9).unwrap().unwrap().detail.contains("not done after 9 s"));
+    let slow = ToolOutput::error("compiling the product\n").with_metadata(serde_json::json!({"timed_out": true}));
+    let timed = read_build(&slow, "m", 9).unwrap().unwrap();
+    assert_eq!((timed.result, timed.log.as_str()), (ProofResult::TimedOut, "compiling the product"));
+    assert!(timed.detail.contains("not done after 9 s"));
     assert!(read_build(&ToolOutput::error("no space left"), "m", 9).is_err());
 }
 
@@ -142,6 +153,51 @@ async fn who_answers_in_place_of_a_stand_in_that_is_off_is_noticed() {
             assert_eq!((seen.result, seen.instead), (ProofResult::Green, instead), "{start}: {}", out.content);
         }
     }
+}
+
+/// Seen live: a game panel looked for `dependency_type: "loader"`, which the shop beside it never says. Its
+/// builder guessed for two hours: nobody had told them what the shop answers.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn what_a_stand_in_was_asked_is_told_when_a_step_fails() {
+    let ready =
+        |port: &str| format!("python3 -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:{port}/up')\"");
+    let shop = "import http.server as h\nclass S(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  s.send_response(200); \
+                s.end_headers(); s.wfile.write(b'{\"java\": 17}')\nh.HTTPServer(('127.0.0.1', 47311), S).serve_forever()\n";
+    let panel = "import http.server as h, os, urllib.request as u\nclass S(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  if \
+                 s.path != '/up': u.urlopen('http://127.0.0.1:47311/pack').read()\n  s.send_response(200); \
+                 s.end_headers(); s.wfile.write(os.environ.get('HEARD', 'none').encode())\nh.HTTPServer(('127.0.0.1', \
+                 47312), S).serve_forever()\n";
+    let test = "import robot\ndef step():\n said = robot.ask('GET', robot.SITE + '/install')\n raise robot.Wrong(f'no file, \
+                {said}')\nrobot.run(step)\n";
+    let file = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+    let recipe = Recipe {
+        stand_ins: vec![Service {
+            name: "shop".into(),
+            start: "exec python3 \"$PROOF/shop.py\"".into(),
+            ready: ready("47311"),
+        }],
+        start: vec![Service {
+            name: "panel".into(),
+            start: "exec python3 \"$PROOF/panel.py\"".into(),
+            ready: ready("47312"),
+        }],
+        env: [file("SITE_URL", "http://127.0.0.1:47312")].into(),
+        files: [file("shop.py", shop), file("panel.py", panel)].into(),
+        start_secs: 20,
+        ..Recipe::default()
+    };
+    let proof = Proof {
+        run: "python3 \"$PROOF/a.py\"".into(),
+        files: [file("a.py", test)].into(),
+        secs: 30,
+        ..Proof::default()
+    };
+    let out = ran(&prove(&recipe, &proof, &Carry { shared: true, own: true, ..Carry::default() }, "m", "s")).await;
+    let seen = read_proof(&out, "m", 1).unwrap();
+    assert_eq!((seen.result, seen.detail.as_str()), (ProofResult::Wrong, "no file, (200, 'none')"), "{}", out.content);
+    let told = "what they answered ---\nshop: GET /pack -> 200: {\"java\": 17}\n--- what the test asked last";
+    assert!(seen.log.contains(told), "{}", seen.log);
 }
 
 /// The real thing: a small product that keeps its data in a file, and one that forgets it.

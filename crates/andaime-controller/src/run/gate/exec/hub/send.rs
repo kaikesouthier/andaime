@@ -1,7 +1,7 @@
 //! One call on a worker, from the question whether it may run to its answer.
 
 use super::HubExec;
-use crate::hub::{HubEvent, clears_tasks};
+use crate::hub::{HubEvent, clears_space};
 use crate::run::gate::exec::{AWAY_LOOK, ExecCall, GateError, GateExec as _};
 use crate::run::gate::sealed::SEALED_ID;
 use crate::run::reads;
@@ -32,7 +32,7 @@ impl HubExec {
         }
         // Subscribed before the call goes out, so a drain or a disconnect in between is heard.
         let hubs = self.hub.subscribe();
-        let tidying = clears_tasks(&call.tool, &call.input);
+        let tidying = clears_space(&call.tool, &call.input);
         let host = Host { exec: self, worker: call.worker.clone(), tidying };
         // What it can do, a sandbox for one, is known again once it is back.
         if self.away(&host.worker) {

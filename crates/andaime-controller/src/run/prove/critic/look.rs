@@ -10,6 +10,7 @@ use super::{BUDGET, EXAMPLES, PAGE_BUDGET, Said, works};
 use crate::run::gate::audit::{Audit, Question, judge};
 use crate::run::gate::{GateError, GateExec};
 use crate::run::{RunCtx, shown, skills};
+use andaime_agent::Role;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
@@ -67,6 +68,7 @@ impl Look {
                 must_see: looks,
                 web: false,
                 standards: ctx.settings.standards.clone(),
+                role: Role::Critic,
                 budget: if looks { PAGE_BUDGET } else { BUDGET },
                 asker: None,
             };

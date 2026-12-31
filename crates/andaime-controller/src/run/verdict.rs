@@ -4,11 +4,12 @@
 
 use super::pages::named;
 use super::{Caller, ControllerTool, RunCtx};
-use andaime_agent::HostResult;
+use andaime_agent::{HostResult, Role};
 use andaime_core::ToolSpec;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// The most reasons kept, or remarks, and the most characters of each.
@@ -36,9 +37,22 @@ pub struct VerdictTool {
     must_see: bool,
     /// It takes remarks beside the decision.
     remarks_too: bool,
+    about: Option<About>,
+    /// The role that gives the verdict; `None` is the merge gate's auditor.
+    role: Option<Role>,
     looks: Mutex<Looks>,
     unseen: Mutex<Option<String>>,
     remarks: Mutex<Vec<String>>,
+}
+
+/// What a `send_back` has to be about.
+#[derive(Debug)]
+struct About {
+    /// One of the reasons has one of these words.
+    words: Vec<String>,
+    /// What is answered, once, when none has.
+    otherwise: String,
+    told: AtomicBool,
 }
 
 /// What came of the session's `look` calls.
@@ -91,6 +105,20 @@ impl VerdictTool {
     #[must_use]
     pub fn of_looks(pages: Vec<String>) -> Self {
         Self { pages, must_see: true, ..Self::default() }
+    }
+
+    /// Whoever sends it back names one of `words`, or hears `otherwise` once: a judge who finds a fault, but in
+    /// something else than what was judged, answers the wrong way round.
+    #[must_use]
+    pub fn about(self, words: Vec<String>, otherwise: String) -> Self {
+        Self { about: Some(About { words, otherwise, told: AtomicBool::new(false) }), ..self }
+    }
+
+    /// Whose verdict this is: the gate's auditor when unset, else the critic, test reviewer or doubt
+    /// judge, whose tool description and answer say so.
+    #[must_use]
+    pub fn with_role(self, role: Role) -> Self {
+        Self { role: Some(role), ..self }
     }
 
     /// Whether the verdict is one on what was seen, or needs no pictures.
@@ -183,12 +211,19 @@ impl VerdictTool {
                         "Error: a send_back needs reasons: say what is wrong and what the builder should change.",
                     );
                 }
+                if let Some(about) = &self.about
+                    && !about.words.iter().any(|word| reasons.iter().any(|reason| reason.contains(word.as_str())))
+                    && !about.told.swap(true, Ordering::Relaxed)
+                {
+                    return HostResult::error(format!("Error: {}", about.otherwise));
+                }
                 Verdict::SendBack { reasons }
             }
         };
-        let content = match &verdict {
-            Verdict::Approve => "Approved. The change goes on to merge.".to_owned(),
-            Verdict::SendBack { reasons } => format!("Sent back with {} reason(s).", reasons.len()),
+        let content = match (&verdict, self.role) {
+            (Verdict::Approve, Some(Role::Critic | Role::TestReviewer | Role::Doubt)) => "Approved.".to_owned(),
+            (Verdict::Approve, _) => "Approved. The change goes on to merge.".to_owned(),
+            (Verdict::SendBack { reasons }, _) => format!("Sent back with {} reason(s).", reasons.len()),
         };
         *self.remarks.lock().unwrap_or_else(PoisonError::into_inner) = kept(&input.remarks);
         *self.given.lock().unwrap_or_else(PoisonError::into_inner) = Some(verdict);
@@ -229,11 +264,29 @@ impl ControllerTool for VerdictTool {
             });
             properties.insert("remarks".into(), remarks);
         }
+        let description = match self.role {
+            Some(Role::Critic) => {
+                "Your decision on this question, once: approve it, or send it back with clear, actionable reasons. \
+                 This ends your review."
+                    .to_owned()
+            }
+            Some(Role::TestReviewer) => {
+                "Your decision on this test, once: approve it, or send it back with clear, actionable reasons. This \
+                 ends your review."
+                    .to_owned()
+            }
+            Some(Role::Doubt) => {
+                "Your decision on who is wrong, once: `approve` if the test stands, or `send_back` if the test is \
+                 wrong, with clear reasons. This ends your review."
+                    .to_owned()
+            }
+            _ => "Your decision on the change, once: approve it, or send it back to its builder with clear, \
+                  actionable reasons. This ends your review."
+                .to_owned(),
+        };
         ToolSpec {
             name: "verdict".into(),
-            description: "Your decision on the change, once: approve it, or send it back to its builder with clear, \
-                          actionable reasons. This ends your review."
-                .into(),
+            description,
             parameters: json!({
                 "type": "object",
                 "properties": properties,
@@ -307,6 +360,19 @@ mod tests {
     /// What is worth saying and no reason to send the work back has a place of its own, and only
     /// where somebody reads it.
     #[test]
+    fn who_sends_back_something_else_than_what_was_judged_is_asked_once() {
+        let judge = || VerdictTool::new().about(vec!["the-test/".into()], "is it the test?".into());
+        let back = |reason: &str| json!({"decision": "send_back", "reasons": ["It is slow.", reason]});
+        let t = judge();
+        let asked = t.give(&back("src/web.py runs no game."));
+        assert!(asked.is_error && !asked.end && asked.content == "Error: is it the test?", "{asked:?}");
+        assert_eq!(t.verdict(), None);
+        assert!(t.give(&back("src/web.py runs no game.")).end, "it is asked once");
+        assert!(judge().give(&back("the-test/a.py asks for a word nobody promised.")).end);
+        assert!(judge().give(&json!({"decision": "approve"})).end);
+    }
+
+    #[test]
     fn a_remark_goes_with_either_decision_and_sends_nothing_back() {
         let offers = |t: &VerdictTool| t.spec().parameters["properties"].get("remarks").is_some();
         let t = VerdictTool::of_change(Vec::new());
@@ -326,5 +392,20 @@ mod tests {
         }
         assert_eq!(t.verdict(), None);
         assert_eq!(t.spec().name, "verdict");
+    }
+
+    #[test]
+    fn a_judge_that_is_not_the_gate_hears_whose_verdict_this_is() {
+        let gate = VerdictTool::of_change(Vec::new());
+        assert!(gate.spec().description.contains("on the change"), "{}", gate.spec().description);
+        for role in [Role::Critic, Role::TestReviewer, Role::Doubt] {
+            let tool = VerdictTool::of_pages(Vec::new()).with_role(role);
+            let spec = tool.spec();
+            assert!(!spec.description.contains("on the change"), "{role:?}: {}", spec.description);
+            let approved = tool.give(&json!({"decision": "approve"}));
+            assert_eq!(approved.content, "Approved.", "{role:?}");
+        }
+        let gate = VerdictTool::of_pages(Vec::new());
+        assert_eq!(gate.give(&json!({"decision": "approve"})).content, "Approved. The change goes on to merge.");
     }
 }

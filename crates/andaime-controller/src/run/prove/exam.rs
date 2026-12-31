@@ -7,13 +7,14 @@
 //! on main, where it must say something, whatever that is.
 
 mod others;
+mod twins;
 
 pub(super) use self::others::{Elsewhere, Other, Past, Place};
 
 use self::others::Recipes;
 use super::round::Site;
 use super::script::Seen;
-use super::{Fault, Pretend, Proof, Recipe};
+use super::{Fault, Pretend, Proof, Recipe, recipe::MAX_BUILD_SECS};
 use crate::run::gate::GateError;
 use andaime_store::{OutcomeRow, ProofResult};
 use std::collections::BTreeMap;
@@ -63,6 +64,11 @@ pub(super) fn how(seen: &Seen) -> String {
         ProofResult::Wrong => format!("step {at} says wrong: {}", seen.detail),
         ProofResult::CouldNotAct => format!("step {at} says stuck: {}", seen.detail),
         ProofResult::Broken => format!("the test itself failed. {}", seen.detail),
+        ProofResult::TimedOut => format!(
+            "the build did not end in time: {}. Raise `build_secs` in the recipe (at most {MAX_BUILD_SECS} s), or \
+             make the build faster.",
+            seen.detail
+        ),
     }
 }
 
@@ -123,6 +129,7 @@ pub(super) async fn examine(site: &Site<'_>, paper: &Paper<'_>, pretend: &Preten
             return Ok(exam);
         }
     }
+    let mut noticed_so = Vec::new();
     for fault in pretend.faults.iter().filter(|f| wanted(&f.name)) {
         let seen = run(&recipe.pretending(pretend, Some(fault))).await?;
         let mut said = how(&seen);
@@ -131,10 +138,14 @@ pub(super) async fn examine(site: &Site<'_>, paper: &Paper<'_>, pretend: &Preten
             let _ = write!(said, " (step {} must say wrong or stuck; an earlier one may say wrong too)", fault.step);
         }
         exam.note(right, &format!("the fault `{}` ({})", fault.name, fault.says), &said);
-        if !right && seen.result == ProofResult::NotStarted {
+        if !right && matches!(seen.result, ProofResult::NotStarted | ProofResult::TimedOut) {
             exam.report.push_str(&tail(&seen.log));
         }
+        if right {
+            noticed_so.push((fault, seen.detail));
+        }
     }
+    exam.report.push_str(&twins::told(&noticed_so));
     if paper.only.is_none() {
         for stand_in in recipe.stand_ins.iter().filter(|s| proof.through.contains(&s.name)) {
             let seen = run(&good.without(&stand_in.name)).await?;
@@ -147,12 +158,18 @@ pub(super) async fn examine(site: &Site<'_>, paper: &Paper<'_>, pretend: &Preten
         return Ok(exam);
     }
     let unbuilt = site.build(recipe).await?;
+    // A build that did not end in time says nothing of the proof: the writer must give the build more time.
+    if let Some(seen) = unbuilt.as_ref().filter(|seen| seen.result == ProofResult::TimedOut) {
+        exam.note(false, "the product as it is on main today", &how(seen));
+        exam.printed(seen);
+        return Ok(exam);
+    }
     // Main can be broken by itself: then the outcomes that work say nothing about this recipe.
     let mut others = paper.others;
     if unbuilt.is_some()
         && !others.is_empty()
         && let Some(before) = paper.before
-        && let Some(seen) = site.build(before).await?
+        && let Some(seen) = site.build(before).await?.filter(|seen| seen.result != ProofResult::TimedOut)
     {
         exam.note(
             true,
@@ -177,9 +194,9 @@ pub(super) async fn examine(site: &Site<'_>, paper: &Paper<'_>, pretend: &Preten
         Some(unbuilt) => unbuilt,
         None => run(recipe).await?,
     };
-    let broken = seen.result == ProofResult::Broken;
-    exam.note(!broken, "the product as it is on main today", &how(&seen));
-    if broken {
+    let bad = matches!(seen.result, ProofResult::Broken | ProofResult::TimedOut);
+    exam.note(!bad, "the product as it is on main today", &how(&seen));
+    if bad {
         exam.printed(&seen);
     }
     if seen.result == ProofResult::Green {
@@ -196,3 +213,6 @@ pub(super) async fn examine(site: &Site<'_>, paper: &Paper<'_>, pretend: &Preten
 #[cfg(target_os = "linux")]
 #[path = "exam_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+mod timeout_tests;

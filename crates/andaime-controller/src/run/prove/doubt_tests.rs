@@ -64,6 +64,11 @@ async fn a_builder_who_says_that_the_test_is_wrong_is_heard_before_the_next_is_s
         assert!(l.look().await.is_empty(), "nobody builds");
     }
     let read = l.kit.script.next_request().await;
+    let seen = l.kit.script.seen();
+    let asked = seen.last().expect("the doubt judge asked its model");
+    assert_eq!(asked.system, andaime_agent::system_prompt(andaime_agent::Role::Doubt, None));
+    assert!(asked.system.contains("# Role: judge of a wrong test"));
+    assert!(!asked.system.contains("You review one task's change before it merges"));
     for part in [
         &format!("## What the builder of {first} says"),
         "    | The test is wrong: it looks for a list named `plans`. /api answers {\\\"items\\\": []}",
@@ -83,6 +88,24 @@ async fn a_builder_who_says_that_the_test_is_wrong_is_heard_before_the_next_is_s
     l.look().await;
     assert_eq!(asked_for(&l.look().await), ["A"], "it was heard");
     assert_eq!(l.kit.script.requests(), 1);
+}
+
+/// Seen live: an auditor listed three faults of the product and answered that the test is wrong. A right test was handed
+/// on to be mended, and nobody built what was missing.
+#[tokio::test]
+async fn an_auditor_who_calls_the_test_wrong_and_means_the_product_is_asked_which() {
+    let mut l = Loop::new(&["A"]).await;
+    let first = l.look().await.remove(0).task.id;
+    l.hands_back(&first, "The test is wrong: the game runs").await;
+    let faults = json!(["src/door.rs starts a script of its own instead of the game"]);
+    l.auditor_says(json!({"decision": "send_back", "reasons": faults}));
+    l.auditor_says(json!({"decision": "approve", "remarks": faults}));
+    for _ in 0..3 {
+        l.look().await;
+    }
+    assert_eq!(l.kit.script.requests(), 2);
+    assert!(l.doubt("A").await.wrong.is_empty());
+    assert!(l.writers().await.is_empty(), "nobody mends a right test");
 }
 
 /// Seen live: a look found that no step asks for the certificate on a page. The owner said that the page shows it, and
@@ -138,7 +161,7 @@ async fn who_builds_before_what_a_goal_needs_is_heard_about_its_test() {
     }
     let read = l.kit.script.next_request().await;
     assert!(read.contains("no two pages of its site have the same title"), "{read}");
-    assert_eq!(l.doubt("B").await.wrong, ["its site has no two pages with the same title"]);
+    assert_eq!(l.doubt("B").await.wrong, ["its site has no two pages with the same title (test/a.py)"]);
     assert_eq!(l.writers().await.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["B"], "its test is mended");
 }
 

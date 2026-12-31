@@ -70,6 +70,28 @@ fn the_helper_starts_a_real_browser_with_the_webdriver_flag_off() {
 }
 
 #[tokio::test]
+async fn a_pages_requests_are_held_to_the_url_rules_without_the_page_turn() {
+    let web = Web::new(crate::web::WebSettings::default());
+    let mut gate = WebGate { web: &web };
+    for (raw, needle) in [
+        ("http://127.0.0.1:7300/", "local or private address"),
+        ("http://169.254.169.254/latest/meta-data/", "local or private address"),
+        ("http://localhost/", "local or private address"),
+        ("http://10.1.2.3/", "local or private address"),
+        ("file:///etc/passwd", "only http and https"),
+        ("http://user:pw@example.org/", "user name or password"),
+    ] {
+        let err = gate.admit_resource(&Url::parse(raw).unwrap()).await.unwrap_err();
+        assert!(err.contains(needle), "{raw}: {err}");
+    }
+    assert!(gate.admit_resource(&Url::parse("https://93.184.216.34/").unwrap()).await.is_ok());
+    // Tests may allow private addresses, as for the pages themselves.
+    let open = Web::new(crate::web::WebSettings { allow_private: true, ..crate::web::WebSettings::default() });
+    let mut gate = WebGate { web: &open };
+    assert!(gate.admit_resource(&Url::parse("http://127.0.0.1:7300/").unwrap()).await.is_ok());
+}
+
+#[tokio::test]
 async fn an_unsolved_captcha_block_does_not_forbid_solving_and_a_solved_one_is_not_a_block() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = crate::testutil::ctx_in(dir.path(), &[]);

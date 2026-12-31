@@ -7,20 +7,26 @@ use super::Permission;
 pub struct RoutePolicy {
     pub method: &'static str,
     pub path: &'static str,
-    /// `None` for public endpoints (`/api/login`, `/api/health`) and self-service endpoints that
-    /// need only an authenticated principal (`/api/auth/me`, `/api/auth/password`, logout).
+    /// `None` for public endpoints (`/api/login`, `/api/health`), self-service endpoints that
+    /// need only an authenticated principal (`/api/auth/me`, `/api/auth/password`, `/api/projects`,
+    /// logout, invitation acceptance) and `/api/live`, whose socket is authenticated and
+    /// origin-checked at the upgrade and authorized per frame and operation (a WebSocket upgrade
+    /// cannot add `X-Andaime-Request`).
     pub permission: Option<Permission>,
 }
 
 /// The HTTP API routes and the permission each requires. The extractors in the handlers enforce
-/// the same permissions; this table is the single readable matrix (and the audit test checks it
-/// stays complete).
+/// the same permissions; this table is the single readable matrix, and the test
+/// `the_router_matches_the_route_policy_table` compares it with the routes the panel registers so
+/// a route cannot be added without a row here.
 pub const ROUTE_POLICY: &[RoutePolicy] = &[
     RoutePolicy { method: "GET", path: "/api/health", permission: None },
     RoutePolicy { method: "POST", path: "/api/login", permission: None },
     RoutePolicy { method: "POST", path: "/api/logout", permission: None },
     RoutePolicy { method: "GET", path: "/api/overview", permission: Some(Permission::ProjectRead) },
-    RoutePolicy { method: "GET", path: "/api/live", permission: Some(Permission::ProjectRead) },
+    // Authenticated and origin-checked at the upgrade; each frame and operation is authorized
+    // against the live principal (no single route-wide permission).
+    RoutePolicy { method: "GET", path: "/api/live", permission: None },
     RoutePolicy { method: "GET", path: "/api/workers", permission: Some(Permission::SystemFleetRead) },
     RoutePolicy { method: "POST", path: "/api/workers/{id}/exec", permission: Some(Permission::SystemFleetManage) },
     RoutePolicy { method: "POST", path: "/api/workers/{id}/drain", permission: Some(Permission::SystemFleetManage) },
@@ -77,10 +83,14 @@ pub const ROUTE_POLICY: &[RoutePolicy] = &[
     RoutePolicy { method: "GET", path: "/api/brief", permission: Some(Permission::ProjectRead) },
     RoutePolicy { method: "POST", path: "/api/brief", permission: Some(Permission::ProjectConfigure) },
     RoutePolicy { method: "POST", path: "/api/brief/agree", permission: Some(Permission::ProjectConfigure) },
+    RoutePolicy { method: "GET", path: "/api/wave", permission: Some(Permission::ProjectRead) },
+    RoutePolicy { method: "POST", path: "/api/wave", permission: Some(Permission::ProjectConfigure) },
     RoutePolicy { method: "GET", path: "/api/outcomes", permission: Some(Permission::RunRead) },
     RoutePolicy { method: "POST", path: "/api/outcomes/{id}", permission: Some(Permission::ProjectConfigure) },
     RoutePolicy { method: "POST", path: "/api/outcomes/{id}/state", permission: Some(Permission::ProjectConfigure) },
     RoutePolicy { method: "POST", path: "/api/outcomes/{id}/answer", permission: Some(Permission::DeskAnswer) },
+    RoutePolicy { method: "GET", path: "/api/progress", permission: Some(Permission::ProjectRead) },
+    RoutePolicy { method: "GET", path: "/api/findings", permission: Some(Permission::ProjectRead) },
     RoutePolicy { method: "GET", path: "/api/specialists", permission: Some(Permission::RunRead) },
     RoutePolicy { method: "POST", path: "/api/recipe", permission: Some(Permission::ProjectConfigure) },
     RoutePolicy { method: "POST", path: "/api/run/prove", permission: Some(Permission::ProjectConfigure) },
@@ -295,6 +305,12 @@ pub const ROUTE_POLICY: &[RoutePolicy] = &[
         path: "/api/projects/{project}/reading/release",
         permission: Some(Permission::ProjectConfigure),
     },
+    RoutePolicy { method: "GET", path: "/api/projects/{project}/wave", permission: Some(Permission::ProjectRead) },
+    RoutePolicy {
+        method: "POST",
+        path: "/api/projects/{project}/wave",
+        permission: Some(Permission::ProjectConfigure),
+    },
     RoutePolicy { method: "GET", path: "/api/projects/{project}/outcomes", permission: Some(Permission::RunRead) },
     RoutePolicy {
         method: "POST",
@@ -311,6 +327,8 @@ pub const ROUTE_POLICY: &[RoutePolicy] = &[
         path: "/api/projects/{project}/outcomes/{id}/answer",
         permission: Some(Permission::DeskAnswer),
     },
+    RoutePolicy { method: "GET", path: "/api/projects/{project}/progress", permission: Some(Permission::ProjectRead) },
+    RoutePolicy { method: "GET", path: "/api/projects/{project}/findings", permission: Some(Permission::ProjectRead) },
     RoutePolicy { method: "GET", path: "/api/projects/{project}/specialists", permission: Some(Permission::RunRead) },
     RoutePolicy {
         method: "POST",

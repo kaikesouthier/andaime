@@ -113,7 +113,8 @@ fn fields() -> String {
   `measure` (faster, smaller, cheaper than something) or `approval` (only a person can say it: how it looks and feels).
 - `steps`: {FEWEST_STEPS} to {MOST_STEPS}, each one thing that is true or not, in the order they are done, each at most 200
   characters. `behind`: seen in stored data or at an outside service, which no page can fake. `after_restart`: looked at
-  after the product was restarted. Use it wherever something is kept.
+  after the product was restarted. Use it wherever something is kept. A step may be days or months later: the tests can
+  move the clock.
 - `needs`: the outcomes that must work first. `"BUY:3"` where the first 3 steps of BUY are enough. What only a later
   step needs stands with that step: `{{"says": "…", "needs": ["BUY:1"]}}`. Whatever waits is built later, so name no
   more than is true. `rank`: the order they are built in, 1 first, each number once.

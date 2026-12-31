@@ -4,7 +4,7 @@ use super::builders::tried;
 use super::{Loop, asked_for, data};
 use crate::run::prove::round::order;
 use crate::run::prove::*;
-use andaime_store::{ProofResult, TaskState};
+use andaime_store::{OutcomeState, ProofResult, TaskData, TaskRow, TaskState};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -199,4 +199,29 @@ async fn what_needs_only_the_first_steps_of_another_starts_when_these_work() {
 #[test]
 fn the_first_outcome_is_built_alone() {
     assert_eq!([0, 1, 2, 3, 20].map(next::at_once), [1, 24, 24, 24, 24]);
+}
+
+/// Seen live: the pieces of the last six goals waited in one line with four times as many others.
+#[tokio::test]
+async fn a_piece_of_an_outcome_that_does_not_work_goes_before_what_else_is_urgent() {
+    let mut l = Loop::new(&["A", "B"]).await;
+    let piece = l.look().await.remove(0).task;
+    let ctx = l.kit.ctx.clone();
+    assert!(piece.data.outcome.as_deref() == Some("A") && is_missing(&ctx, &piece).await.unwrap());
+    let other = |outcome: Option<&str>, in_advance| {
+        let data = TaskData { outcome: outcome.map(str::to_owned), in_advance, ..piece.data.clone() };
+        TaskRow { data, ..piece.clone() }
+    };
+    assert!(!is_missing(&ctx, &other(None, false)).await.unwrap(), "it is urgent for another reason");
+    assert!(!is_missing(&ctx, &other(Some("A"), true)).await.unwrap(), "its outcome waits for others");
+
+    // The test of it is one too, until the outcome works.
+    let test = TaskRow { kind: "research".into(), ..piece.clone() };
+    assert!(is_missing(&ctx, &test).await.unwrap());
+    l.bench.of.lock().unwrap().push(("A", 3));
+    l.merge(&piece.id).await;
+    l.look().await;
+    assert!(!is_missing(&ctx, &test).await.unwrap(), "what is improved now can wait");
+    ctx.store.set_outcome_state("demo", "B", OutcomeState::Waits, "").await.unwrap();
+    assert!(!is_missing(&ctx, &other(Some("B"), false)).await.unwrap(), "nobody works on it now");
 }

@@ -41,8 +41,8 @@ pub(crate) struct SchedulerSlots {
     /// A stream it holds already, for its first attempt.
     held: Mutex<Option<Stream>>,
     left: Mutex<Option<Left>>,
-    /// It has a stream: told anew for each attempt.
-    given: Notify,
+    /// It goes out: told anew for each attempt.
+    out: Notify,
 }
 
 /// The route a request left its line for, and the stream it has there, if one was free.
@@ -56,7 +56,7 @@ impl SchedulerSlots {
         gate: Option<Arc<dyn Gate>>,
     ) -> Self {
         let (held, left) = (Mutex::new(None), Mutex::new(None));
-        Self { scheduler, ticket, stop, gate, others: Vec::new(), own: None, held, left, given: Notify::new() }
+        Self { scheduler, ticket, stop, gate, others: Vec::new(), own: None, held, left, out: Notify::new() }
     }
 
     /// With a stream of its route that it holds already, and `others` to go to when it has to wait.
@@ -77,9 +77,10 @@ impl SchedulerSlots {
         self.left.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
-    /// Until the request has a stream: it no longer waits in line.
-    pub(crate) async fn given(&self) {
-        self.given.notified().await;
+    /// Until the request goes out: it no longer waits in line, neither for a stream nor, with one, for its turn at
+    /// the account.
+    pub(crate) async fn gone(&self) {
+        self.out.notified().await;
     }
 
     /// A stream of the route; none when the request leaves the line for another one.
@@ -163,10 +164,7 @@ impl SlotSource for SchedulerSlots {
                 Some(gate) => gate.is_closed().await.then_some(gate),
                 None => None,
             };
-            let Some(gate) = closed else {
-                self.given.notify_one();
-                return Some(Box::new(stream));
-            };
+            let Some(gate) = closed else { return Some(Box::new(stream)) };
             // The run was paused while this turn waited: the stream is for the next in line.
             drop(stream);
             if !gate.wait(&self.stop, cancel).await {
@@ -178,6 +176,10 @@ impl SlotSource for SchedulerSlots {
                 return None;
             }
         }
+    }
+
+    fn goes_out(&self) {
+        self.out.notify_one();
     }
 
     /// A stop ends the wait for a start too: nothing is out yet.

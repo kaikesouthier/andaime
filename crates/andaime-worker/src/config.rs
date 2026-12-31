@@ -1,13 +1,14 @@
 //! How the worker runs, as its settings say, and where its controller is.
 
 use crate::WorkerError;
+use std::fmt;
 use std::path::PathBuf;
 
 /// The controller's worker port when the address names none.
 pub const DEFAULT_PORT: u16 = 7301;
 
 /// How the worker runs.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct WorkerConfig {
     /// The controller's worker port, `host[:port]`; a `wss://` prefix is accepted.
     pub controller: String,
@@ -24,6 +25,21 @@ pub struct WorkerConfig {
     /// Where the relay for services with a hidden key listens, on this machine only; 0 takes any
     /// free port. See [`services`](crate::services).
     pub services_port: u16,
+}
+
+impl fmt::Debug for WorkerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorkerConfig")
+            .field("controller", &self.controller)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("data_dir", &self.data_dir)
+            .field("workspace", &self.workspace)
+            .field("name", &self.name)
+            .field("labels", &self.labels)
+            .field("slots", &self.slots)
+            .field("services_port", &self.services_port)
+            .finish()
+    }
 }
 
 impl WorkerConfig {

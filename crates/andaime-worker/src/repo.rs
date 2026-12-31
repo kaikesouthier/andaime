@@ -77,6 +77,7 @@ mod git;
 mod git_dir;
 #[path = "repo_hold.rs"]
 mod hold;
+mod hygiene;
 #[path = "repo_json.rs"]
 mod json;
 #[path = "repo_left_out.rs"]
@@ -92,6 +93,7 @@ mod tidy;
 
 pub(crate) use git_dir::git_dir_of;
 pub use git_dir::{agent_git_dirs, set_half_made_aside};
+pub(crate) use hygiene::Swept;
 
 use andaime_core::{ToolOutput, ToolSpec};
 use andaime_pki::WorkerFiles;

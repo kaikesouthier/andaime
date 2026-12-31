@@ -164,6 +164,10 @@ impl ParallelFake {
         self.error_on_removed.store(on, Ordering::SeqCst);
     }
 
+    pub(super) fn set_gone_calls(&self, calls: usize) {
+        self.gone_calls.store(calls, Ordering::SeqCst);
+    }
+
     pub(super) fn set_repo_hold(&self, branch: &str, permits: usize) -> Hold {
         let hold = Hold {
             command: branch.into(),

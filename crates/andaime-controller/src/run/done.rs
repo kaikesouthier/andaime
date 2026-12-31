@@ -51,6 +51,9 @@ pub async fn is_done(ctx: &RunCtx) -> bool {
 pub async fn declare(ctx: &RunCtx, finish: Finish) -> Result<RunEnd, StoreError> {
     let end = ctx.store.finish_run(ctx.run_id, finish.commit.as_deref(), &finish.summary).await?;
     if let RunEnd::Done(run) = &end {
+        if let Err(e) = super::desk::close_cards_after_done(&ctx.store, run.id).await {
+            tracing::warn!(error = %e, "could not close the desk cards of the done run");
+        }
         let commit = finish.commit.as_deref().map_or("none", short);
         tracing::info!(
             run = run.id,

@@ -62,7 +62,8 @@ impl Runner {
                 let ids = repo::batch_exec_id(self.batch, &format!("kept.{}", repo::new_ulid()));
                 let commit = self.commit.clone();
                 let (own, main_dir, alone_dir) = (dir(), dir(), dir());
-                let at = At { worker, dir: own, main_dir, alone_dir, ids, commit, recipe: version, tests };
+                let beside = Vec::new();
+                let at = At { worker, dir: own, main_dir, alone_dir, ids, commit, recipe: version, tests, beside };
                 Book::change(&self.ctx, |book| book.open.insert(self.batch, at.clone())).await?;
                 return Ok((at, room));
             }
@@ -86,6 +87,7 @@ impl Runner {
     }
 
     async fn leave(&self, at: &At) -> Result<(), GateError> {
+        self.leave_beside(&at.beside).await?;
         self.exec.abandon_prefix(&at.worker, &format!("{}.", at.ids), "the trial of its batch is over").await?;
         enqueue_dir_clean(&self.ctx, &at.worker, &at.dir).await?;
         enqueue_dir_clean(&self.ctx, &at.worker, &at.main_dir).await?;

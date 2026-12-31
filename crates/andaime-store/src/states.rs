@@ -167,6 +167,22 @@ impl GlobalRole {
 
 impl ProjectRole {
     pub const ALL: [Self; 5] = [Self::Owner, Self::Operator, Self::Developer, Self::Viewer, Self::Auditor];
+
+    /// Whether this role grants at least everything `other` grants in a project, so moving a
+    /// member to it never lowers what they may do. Owner covers every role; Viewer, Developer and
+    /// Operator form a chain; Auditor covers only itself and Viewer, since it grants the project's
+    /// audit log (which neither Developer nor Operator does) and Developer also lacks the usage
+    /// read that Operator has.
+    #[must_use]
+    pub fn covers(self, other: Self) -> bool {
+        match self {
+            Self::Owner => true,
+            Self::Operator => !matches!(other, Self::Owner | Self::Auditor),
+            Self::Developer => matches!(other, Self::Developer | Self::Viewer),
+            Self::Auditor => matches!(other, Self::Auditor | Self::Viewer),
+            Self::Viewer => matches!(other, Self::Viewer),
+        }
+    }
 }
 
 #[allow(clippy::derivable_impls)]

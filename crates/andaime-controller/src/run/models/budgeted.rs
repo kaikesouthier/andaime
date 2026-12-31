@@ -42,9 +42,17 @@ impl Provider for BudgetedProvider {
         self.inner.pace(model)
     }
 
+    fn sends_reasoning(&self) -> bool {
+        self.inner.sends_reasoning()
+    }
+
+    fn stream_capacity(&self) -> Option<u32> {
+        self.inner.stream_capacity()
+    }
+
     async fn stream(&self, mut req: ChatRequest, cancel: CancellationToken) -> Result<EventStream, ProviderError> {
         req.max_tokens.get_or_insert(self.max_tokens);
-        let ceiling = Ceiling::of(&req);
+        let ceiling = Ceiling::of_for(&req, self.inner.sends_reasoning());
         let reservation = self
             .budget
             .reserve(self.inner.id(), ceiling.prompt_tokens(), ceiling.output_tokens())

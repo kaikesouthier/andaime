@@ -269,7 +269,7 @@ impl Models for ShortWatchdog {
         Ok(Routes { main: route, fallback: None, rescue: None, pool: Vec::new() })
     }
 
-    fn usage(&self, _: UsageRole, _: &str, _: &str, _: &Usage) {}
+    fn usage(&self, _: UsageRole, _: &str, _: &str, _: Option<&str>, _: &Usage) {}
 
     fn spend(&self) -> Vec<Spend> {
         Vec::new()

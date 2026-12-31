@@ -240,6 +240,40 @@ impl Config {
     }
 }
 
+/// Refuses `project.ai_only` when it leaves none of the worker routes a project names for itself
+/// (`project.roles.worker`, as [`Config::works_with`] sets it). [`Tie::hold`] would otherwise give its
+/// agents another role's model while the project still reports its own. A project that never named
+/// its own worker model keeps that fallback.
+pub(super) fn validate_own_worker_tie(p: &ProjectConfig) -> Result<(), ConfigError> {
+    if p.project.ai_only.is_empty() {
+        return Ok(());
+    }
+    let Some(own) = p.roles.as_ref().and_then(|r| r.worker.as_ref()) else {
+        return Ok(());
+    };
+    let tie = Tie::to(&p.project.ai_only);
+    let main = own.main();
+    let routes: Vec<&ModelRef> =
+        std::iter::once(&main).chain(&own.pool).chain(own.fallback.iter()).chain(own.rescue.iter()).collect();
+    if routes.iter().any(|route| tie.allows(&route.provider, &route.model)) {
+        return Ok(());
+    }
+    let mut models: Vec<&str> = Vec::new();
+    for route in routes {
+        if !models.contains(&route.model.as_str()) {
+            models.push(&route.model);
+        }
+    }
+    Err(invalid(
+        "project.ai_only",
+        format!(
+            "must allow the agents' model(s) `{}` that this project names for its workers: add one to \
+             project.ai_only, or clear the project's worker model",
+            models.join("`, `")
+        ),
+    ))
+}
+
 #[cfg(test)]
 #[path = "roles_tests.rs"]
 mod tests;

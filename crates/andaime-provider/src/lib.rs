@@ -61,7 +61,8 @@ pub use ceiling::{
 pub use error::ProviderError;
 pub use limited::{
     IMAGE_TOKENS, LimitedProvider, MAX_RETRY_PAUSE, Slot, UsageSink, booked_role, booked_to, estimate_output_tokens,
-    estimate_prompt_tokens, estimate_text_tokens, estimate_tokens, retry_delay,
+    estimate_prompt_tokens, estimate_prompt_tokens_for, estimate_text_tokens, estimate_tokens, estimate_tokens_for,
+    retry_delay,
 };
 pub use limiter::{Bound, Lane, LimitTelemetry, Limiter, LimiterSnapshot, Limits, LimitsError, Permit, RateCut};
 pub use openai::{OpenAiClient, OpenAiConfig};
@@ -69,7 +70,7 @@ pub use redact::Secret;
 pub use share::{Share, Turns, at_rank, current_share, on_share, with_rank, with_share};
 pub use trace::{Caller, RequestTrace, caller, on_behalf_of};
 
-use andaime_core::{ChatRequest, StreamEvent};
+use andaime_core::{ChatRequest, StreamEvent, ToolSpec};
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
@@ -81,6 +82,14 @@ use tokio_util::sync::CancellationToken;
 /// The events of one completion, in order. It ends after exactly one
 /// [`StreamEvent::Finish`], or after one error.
 pub type EventStream = BoxStream<'static, Result<StreamEvent, ProviderError>>;
+
+/// Whether a request's stored assistant reasoning goes on the wire to a provider whose
+/// `send_reasoning` setting is `send_reasoning`: only when tools are offered, as the client
+/// builds its body (`wire.rs`). Sizing, compaction and billing use this same rule.
+#[must_use]
+pub fn replays_reasoning(send_reasoning: bool, tools: &[ToolSpec]) -> bool {
+    send_reasoning && !tools.is_empty()
+}
 
 /// How busy and healthy a provider is right now, for pool routing: requests in flight or waiting
 /// for the limiter, and how soon it lets another one start.
@@ -115,6 +124,9 @@ pub trait SlotGuard: Send + Sync {}
 pub trait SlotSource: Send + Sync {
     /// Waits for a slot; `None` when `cancel` fires first.
     async fn acquire(&self, cancel: &CancellationToken) -> Option<Box<dyn SlotGuard>>;
+
+    /// The request that has a slot of this source goes out now: it was its turn at the account too.
+    fn goes_out(&self) {}
 
     /// Resolves once the request should not start any more although nobody cancelled it (its
     /// session was asked to stop): it ends an attempt that has its slot and still waits for its
@@ -234,6 +246,22 @@ pub trait Provider: Send + Sync {
     /// request went out: a moving average, for routing. `None` when nothing was measured in the
     /// last ten minutes (the default).
     fn pace(&self, _model: &str) -> Option<Duration> {
+        None
+    }
+
+    /// Whether this provider's client sends stored assistant reasoning back as
+    /// `reasoning_content` when a request offers tools (its `send_reasoning` setting, as the wire
+    /// does). Sizing and billing count reasoning only for a request to a provider that does.
+    fn sends_reasoning(&self) -> bool {
+        false
+    }
+
+    /// How many streams this provider can serve right now, when it knows: a key pool sums its
+    /// healthy keys' streams capped per limiter, and a single-account client reports its
+    /// limiter's effective concurrency (its role scheduler caps it further). `None` for a
+    /// provider that does not report its own capacity (test doubles), so callers fall back to
+    /// their scheduler pool size.
+    fn stream_capacity(&self) -> Option<u32> {
         None
     }
 

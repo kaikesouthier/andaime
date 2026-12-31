@@ -94,7 +94,7 @@ impl Judged<'_> {
             Some(("Open fleet", "/fleet")),
             Some(Remediation::owner(
                 "fleet_add_gate_worker",
-                "Open Fleet and enroll or undrain a gate-capable worker.",
+                "Open Fleet and enroll or undrain a gate-capable worker, or free room on the disk of a worker that is full.",
             )),
         ))
     }

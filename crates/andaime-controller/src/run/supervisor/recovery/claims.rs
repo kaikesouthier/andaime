@@ -103,7 +103,7 @@ impl Supervisor {
     /// every startup regardless of the run's paused flag; repeating it changes nothing.
     pub(super) async fn sync_and_validate_claims(&self) -> Result<(), SupervisorError> {
         let ctx = &self.inner.ctx;
-        let tasks = ctx.store.tasks(ctx.run_id).await?;
+        let tasks = ctx.store.open_tasks(ctx.run_id).await?;
         let agents = ctx.store.agents(ctx.run_id).await?;
         let claims = Claims::new(&tasks, &agents, ctx.settings.lease_policy);
         let wanted = claims.wanted();

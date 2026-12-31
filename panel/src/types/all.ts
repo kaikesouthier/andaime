@@ -9,7 +9,7 @@ import type { DeskCard } from './desk.ts';
 /** How a project stands and what it is at. */
 export interface AllHead {
   readonly name: string;
-  /** A `ProjectStatus`; also "starting" and "stopping", and whatever a newer controller says. */
+  /** A `ProjectStatus`, and whatever a newer controller says. */
   readonly status: string;
   /** Why it could not start. */
   readonly error: string | null;

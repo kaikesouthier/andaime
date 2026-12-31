@@ -104,6 +104,34 @@ fn project_detection_chooses_unittest_unless_pytest_is_really_available() {
 }
 
 #[test]
+fn python_tests_outside_a_root_tests_directory_are_discovered_from_the_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("test_sum.py"), "import unittest\n").unwrap();
+    let guard = PathGuard::default();
+    let cwd = guard.resolve(root, ".").unwrap();
+    let only_unittest = env_with(&[("python3", "")], &[("python3", "unittest")]);
+    assert_eq!(detect_command(&guard, &cwd, &only_unittest).unwrap(), "python3 -m unittest discover -v");
+    // A nested tests directory is not a root-level discovery directory either.
+    std::fs::create_dir_all(root.join("src/tests")).unwrap();
+    std::fs::write(root.join("src/tests/test_more.py"), "import unittest\n").unwrap();
+    assert_eq!(detect_command(&guard, &cwd, &only_unittest).unwrap(), "python3 -m unittest discover -v");
+}
+
+#[test]
+fn a_stray_python_file_does_not_override_a_package_json_test_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::write(root.join("scripts/helper.py"), "print('hi')\n").unwrap();
+    std::fs::write(root.join("package.json"), r#"{"scripts":{"test":"node --test"}}"#).unwrap();
+    let guard = PathGuard::default();
+    let cwd = guard.resolve(root, ".").unwrap();
+    let env = env_with(&[("python3", ""), ("npm", ""), ("node", "")], &[("python3", "unittest")]);
+    assert_eq!(detect_command(&guard, &cwd, &env).unwrap(), "npm test --silent");
+}
+
+#[test]
 fn project_detection_handles_other_runtimes_and_explains_when_nothing_matches() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -136,6 +164,75 @@ fn project_detection_handles_other_runtimes_and_explains_when_nothing_matches() 
     std::fs::remove_file(root.join("go.mod")).unwrap();
     let make = env_with(&[("make", "")], &[]);
     assert_eq!(detect_command(&guard, &cwd, &make).unwrap(), "make test");
+}
+
+#[test]
+fn a_root_test_directory_is_used_for_unittest_discovery_and_tests_takes_precedence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("test")).unwrap();
+    std::fs::write(root.join("test/test_sum.py"), "import unittest\n").unwrap();
+    let guard = PathGuard::default();
+    let cwd = guard.resolve(root, ".").unwrap();
+    let only_unittest = env_with(&[("python3", "")], &[("python3", "unittest")]);
+    assert_eq!(detect_command(&guard, &cwd, &only_unittest).unwrap(), "python3 -m unittest discover -s test -v");
+    std::fs::create_dir(root.join("tests")).unwrap();
+    std::fs::write(root.join("tests/test_more.py"), "import unittest\n").unwrap();
+    assert_eq!(detect_command(&guard, &cwd, &only_unittest).unwrap(), "python3 -m unittest discover -s tests -v");
+}
+
+#[test]
+fn package_json_without_a_test_script_does_not_select_npm_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let guard = PathGuard::default();
+    let cwd = guard.resolve(root, ".").unwrap();
+    let node = env_with(&[("npm", ""), ("node", "")], &[]);
+
+    // Valid JSON that mentions "test" outside /scripts/test is not a test script.
+    std::fs::write(root.join("package.json"), r#"{"name":"test"}"#).unwrap();
+    std::fs::write(root.join("sum.test.js"), "test('x', () => {});\n").unwrap();
+    assert_eq!(detect_command(&guard, &cwd, &node).unwrap(), "node --test");
+
+    // A blank test script is no script either.
+    std::fs::write(root.join("package.json"), r#"{"keywords":["test"],"scripts":{"test":"  "}}"#).unwrap();
+    assert_eq!(detect_command(&guard, &cwd, &node).unwrap(), "node --test");
+
+    // No test files: report the missing script rather than running npm test.
+    std::fs::remove_file(root.join("sum.test.js")).unwrap();
+    let err = detect_command(&guard, &cwd, &node).unwrap_err();
+    assert!(err.contains("package.json has no \"test\" script"), "{err}");
+
+    // Node tests without node installed: report node, not a missing script.
+    std::fs::write(root.join("sum.test.js"), "test('x', () => {});\n").unwrap();
+    let npm_only = env_with(&[("npm", "")], &[]);
+    let err = detect_command(&guard, &cwd, &npm_only).unwrap_err();
+    assert!(err.contains("node is not installed"), "{err}");
+    assert!(!err.contains("has no \"test\" script"), "{err}");
+}
+
+#[test]
+fn package_json_valid_test_script_selects_npm_and_malformed_files_fall_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let guard = PathGuard::default();
+    let cwd = guard.resolve(root, ".").unwrap();
+    let node = env_with(&[("npm", ""), ("node", "")], &[]);
+
+    std::fs::write(root.join("package.json"), r#"{"scripts":{"test":"node --test"}}"#).unwrap();
+    assert_eq!(detect_command(&guard, &cwd, &node).unwrap(), "npm test --silent");
+    let node_only = env_with(&[("node", "")], &[]);
+    let err = detect_command(&guard, &cwd, &node_only).unwrap_err();
+    assert!(err.contains("package.json has a test script but npm is not installed"), "{err}");
+
+    // Commented or trailing-comma package.json falls back to the substring check.
+    std::fs::write(root.join("package.json"), "// comment\n{\"scripts\":{\"test\":\"node --test\"},}\n").unwrap();
+    assert_eq!(detect_command(&guard, &cwd, &node).unwrap(), "npm test --silent");
+
+    // Malformed JSON that never names a test script is not treated as having one.
+    std::fs::write(root.join("package.json"), "{\"name\":\"demo\",}\n").unwrap();
+    std::fs::write(root.join("sum.test.js"), "test('x', () => {});\n").unwrap();
+    assert_eq!(detect_command(&guard, &cwd, &node).unwrap(), "node --test");
 }
 
 #[test]

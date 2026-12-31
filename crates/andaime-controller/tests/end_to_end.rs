@@ -213,7 +213,13 @@ async fn the_panel_signs_in_with_a_cookie_and_needs_the_request_header() {
     assert!(limited.headers().contains_key("retry-after"));
     assert_eq!(login(&ctl.owner_token).send().await.unwrap().status(), 200);
 
-    let out = http.post(format!("{base}/api/logout")).header("cookie", &cookie).send().await.unwrap();
+    let out = http
+        .post(format!("{base}/api/logout"))
+        .header("cookie", &cookie)
+        .header("x-andaime-request", "1")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(out.status(), 200);
     assert_eq!(http.get(format!("{base}/api/overview")).header("cookie", &cookie).send().await.unwrap().status(), 401);
 

@@ -74,6 +74,9 @@ pub(crate) async fn set_run_paused(st: &PanelState, project: &str, paused: bool)
             link: "",
         })
         .await?;
+    if paused && let Err(e) = crate::run::desk::close_cards_for_pause(&st.store, &run).await {
+        tracing::warn!(error = %e, project, "could not close the desk cards of the paused run");
+    }
     Ok(())
 }
 

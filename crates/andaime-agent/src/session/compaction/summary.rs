@@ -163,7 +163,8 @@ impl Session {
             other => (None, reply::classify(other).err()),
         };
         if let Some(u) = billed {
-            self.journal.usage(UsageRole::Summary, route.provider.id(), &route.model, &u).await;
+            let key = self.caller.key(route.provider.id());
+            self.journal.usage(UsageRole::Summary, route.provider.id(), &route.model, key.as_deref(), &u).await;
         }
         if ctl.abort.is_cancelled() {
             return Tried::Ended(Summary::Aborted);

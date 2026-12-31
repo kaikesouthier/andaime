@@ -374,24 +374,32 @@ account = "bulk"
 # defaults each key inherits; keys with their own limits override field by field. Secrets stay in
 # the environment (names only, never here). A key whose variable is unset or whose client cannot
 # be built is skipped with a warning; the provider is left out only if no key is usable.
+# Each enabled key's `streams` must be at most its effective `limits.max_concurrency`; streams
+# above concurrency are refused rather than silently capped. Two enabled keys of one provider may
+# not use the same credential (same endpoint host and api_key_env); keys whose endpoint comes only
+# from `base_url_env` are not checked at parse time.
 # `rate_scope = "key"` (default) gives every key its own limiter and pause, which doubles capacity
 # only if the provider limits per credential; `rate_scope = "account"` shares one limiter per
-# billing account (failover without extra rate). `billing_account` overrides the provider's
-# `account` per key for separate daily budgets. The scheduler pool is one per provider with the
-# sum of its enabled keys' streams. Put the second key in the environment, e.g.
-# BULK_API_KEY_2=... in the controller's env file or environment.
+# billing account (failover without extra rate), and keys billing one account must then agree on
+# both `limits` and `streams`. `billing_account` overrides the provider's `account` per key for
+# separate daily budgets; disabled keys add no billing accounts. The scheduler pool is one per
+# provider with the sum of its enabled keys' streams (here two keys of 64 streams make 128). Put the
+# second key in the environment, e.g. BULK_API_KEY_2=... in the controller's env file or
+# environment.
 # rate_scope = "key"
 # [[providers.bulk.keys]]
 # id = "k1"
 # api_key_env = "BULK_API_KEY"
-# streams = 24
+# streams = 64
 # weight = 1
 # [[providers.bulk.keys]]
 # id = "k2"
 # api_key_env = "BULK_API_KEY_2"
-# streams = 24
-# limits = { max_rps = 2, max_concurrency = 48 }
+# streams = 64
+# limits = { max_rps = 2, max_concurrency = 64 }
 # # Optional endpoint override: base_url = "https://other.example/v1", or base_url_env = "...".
+# # Every enabled key must agree on reasoning pass-back: DeepSeek's own endpoint (deepseek.com)
+# # sends it back automatically, others do not. Set send_reasoning = true to send it to all keys.
 # # billing_account = "bulk-b"   # separate budget; needs its own [budget.bulk-b]
 # # enabled = true
 
@@ -417,6 +425,7 @@ api_key_env = "DEEPSEEK_API_KEY"
 model = "deepseek-v4-pro"
 fast_model = "deepseek-flash"  # watchdogs
 lane = "control"
+send_reasoning = true          # its thinking mode needs reasoning_content passed back with tools
 
 [providers.deepseek.limits]
 max_rps = 2

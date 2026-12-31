@@ -259,6 +259,48 @@ async fn doctor_is_stored_reported_and_verified_undrain_refuses_an_unhealthy_wor
     hub.store.close().await;
 }
 
+#[tokio::test]
+async fn clearing_a_quarantine_expires_old_faults_so_one_new_fault_does_not_quarantine_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, id) = hub_with_worker(dir.path()).await;
+    hub.record_worker_fault(&id, "git_unreadable", true, "builder-01", "broken reflog").await;
+    hub.record_worker_fault(&id, "checkout_corrupt", true, "builder-02", "no usable git directory").await;
+    assert!(hub.worker_quarantined(&id).await);
+    // The owner undrains: the quarantine and the faults it was based on are cleared.
+    hub.drain(&id, false).await.unwrap();
+    assert!(!hub.worker_quarantined(&id).await);
+    assert!(hub.worker_faults(&id).await.unwrap().is_empty(), "old faults expired with the quarantine");
+    hub.record_worker_fault(&id, "git_unreadable", true, "builder-01", "another reflog").await;
+    assert!(!hub.worker_quarantined(&id).await, "one fresh fault is not two");
+    hub.record_worker_fault(&id, "checkout_corrupt", true, "builder-02", "another corrupt checkout").await;
+    assert!(hub.worker_quarantined(&id).await, "two fresh faults quarantine again");
+    hub.store.close().await;
+}
+
+#[tokio::test]
+async fn repeated_full_disk_reports_are_one_episode_and_hold_the_worker_out_of_new_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, id) = hub_with_worker(dir.path()).await;
+    let _rx = hub.attach_with_load(&id, caps(true, true), Hub::disk(120 * 1024));
+    assert!(!hub.live_workers().iter().any(|w| w.short_of_disk()));
+    // Many queued calls on one full worker fail with fs_full: one episode, not two faults.
+    for n in 0..4 {
+        hub.record_worker_fault(&id, "fs_full", true, &format!("builder-{n:02}"), "No space left on device").await;
+    }
+    assert!(!hub.worker_quarantined(&id).await, "a disk-full burst does not quarantine the worker");
+    assert_eq!(hub.worker_faults(&id).await.unwrap().len(), 4, "all kept for diagnosis");
+    assert!(hub.worker_operations(&id).await.unwrap().is_empty(), "no drain or repair is queued");
+    let live = hub.live_workers();
+    assert!(live.iter().find(|w| w.id == id).is_some_and(|w| w.short_of_disk()), "it takes no new work at once");
+    // The next heartbeat reporting room clears the early hold.
+    hub.beat(&id, Hub::disk(120 * 1024));
+    assert!(
+        !hub.live_workers().iter().find(|w| w.id == id).is_some_and(|w| w.short_of_disk()),
+        "a healthy heartbeat lets the worker take work again"
+    );
+    hub.store.close().await;
+}
+
 async fn next_exec(rx: &mut mpsc::Receiver<ControllerMsg>) -> String {
     loop {
         match rx.recv().await {

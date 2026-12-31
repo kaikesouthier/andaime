@@ -7,7 +7,7 @@ use andaime_provider::{EventStream, Provider, ProviderError};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -50,6 +50,10 @@ pub(super) struct TestModels {
     routes: Option<Routes>,
     /// How often the audit model is still given before its budget for the day is spent.
     pub(super) left: AtomicU32,
+    /// Every second `routes` call answers over budget, so the look before an attempt finds a
+    /// model and the audit itself finds none.
+    pub(super) fail_every_second: AtomicBool,
+    route_calls: AtomicU32,
 }
 
 /// Takes one of what is `left`; false when there is none.
@@ -61,13 +65,17 @@ fn take_one(left: &AtomicU32) -> bool {
 impl Models for TestModels {
     fn routes(&self, role: ModelRole) -> Result<Routes, Unavailable> {
         assert!(matches!(role, ModelRole::Master | ModelRole::Audit), "{role:?}");
+        let call = self.route_calls.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        if self.fail_every_second.load(Ordering::SeqCst) && call % 2 == 0 {
+            return Err(Unavailable::OverBudget { provider: "control".into() });
+        }
         if !take_one(&self.left) {
             return Err(Unavailable::OverBudget { provider: "control".into() });
         }
         self.routes.clone().ok_or(Unavailable::NotConfigured(role))
     }
 
-    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {}
+    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {}
 
     fn spend(&self) -> Vec<Spend> {
         Vec::new()
@@ -92,5 +100,10 @@ pub(super) fn models(script: Option<Vec<Answer>>, asked: Arc<Mutex<Vec<String>>>
             pool: Vec::new(),
         }
     });
-    Arc::new(TestModels { routes, left: AtomicU32::new(u32::MAX) })
+    Arc::new(TestModels {
+        routes,
+        left: AtomicU32::new(u32::MAX),
+        fail_every_second: AtomicBool::new(false),
+        route_calls: AtomicU32::new(0),
+    })
 }

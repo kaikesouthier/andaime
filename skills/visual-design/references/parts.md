@@ -23,6 +23,7 @@ Use the project's own part if there is one. Go to the section you need.
 - A card is for one of several equal things that is opened or chosen as a whole. A paragraph, a form or a list of settings needs a heading and space, no box. No card inside a card.
 - With a fixed number the columns must divide it: four are 4, 2, 1 columns and never 3 + 1; six are 3, 2, 1; five are better a list, or two wide and three narrow. With changing data a last row that is not full is normal and stays at the left.
 - By width: `grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr))`. Without `min(100%, …)` it sticks out on small phones. `auto-fit` in its place blows up one or two cards over the whole width.
+- All cards of a group have one size, in every row: `grid-auto-rows: 1fr`. A card with more in it than the others (sold out, with a form) makes them all higher: show one button there that opens the form.
 - Equal heights come from the grid. Buttons on one line: the card is a flex column and the button has `margin-top: auto`. To align titles and texts across cards of different length, use `grid-template-rows: subgrid` (all browsers since September 2023).
 
 ## Header, side menu, footer

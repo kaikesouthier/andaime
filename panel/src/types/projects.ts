@@ -3,7 +3,7 @@
 import type { ProjectRole } from './people.ts';
 
 /** IDs of the projects the signed-in user can see, as `/api/projects` lists them. */
-export type ProjectStatus = 'running' | 'paused' | 'created' | 'done' | 'archived' | 'error';
+export type ProjectStatus = 'running' | 'starting' | 'paused' | 'stopping' | 'created' | 'done' | 'archived' | 'error';
 
 export interface ProjectSummary {
   readonly id: string;

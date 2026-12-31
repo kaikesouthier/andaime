@@ -19,7 +19,9 @@ impl Hub {
     }
 
     /// The runs place their agents one after another: all of them hear of a worker at once, and
-    /// each would otherwise move its idle agents to the same empty one.
+    /// each would otherwise move its idle agents to the same empty one. A run scaling its pool
+    /// holds it from the worker-room snapshot through creating the extras, so no other run takes
+    /// that room in between.
     pub(crate) async fn placing(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.placing.lock().await
     }
@@ -48,11 +50,14 @@ impl Hub {
     }
 
     /// Lets the agents of every run go on that were held because no other worker could take them
-    /// from `worker`.
-    pub(super) async fn resume_evacuated(&self, worker: &str) {
+    /// from `worker`, or because a worker's disk was full or quarantined, now that a worker is up.
+    pub(crate) async fn resume_evacuated(&self, worker: &str) {
         for supervisor in self.supervisors() {
             if let Err(e) = supervisor.resume_evacuation_paused(worker).await {
                 tracing::warn!(%worker, run = supervisor.run_id(), error = %e, "could not resume evacuation-paused agents");
+            }
+            if let Err(e) = supervisor.resume_waiting_for_worker(worker).await {
+                tracing::warn!(%worker, run = supervisor.run_id(), error = %e, "could not resume waiting agents");
             }
         }
     }
@@ -60,7 +65,7 @@ impl Hub {
     /// Moves the agents off a worker the owner just drained, in the background: their next calls
     /// would wait there until it takes work again. With no other worker to go to they do wait.
     pub(crate) fn free_drained(self: &std::sync::Arc<Self>, worker: &str) {
-        if !self.live_workers().iter().any(|w| w.id != worker && !w.draining) {
+        if !self.live_workers().iter().any(|w| w.id != worker && !w.draining && !w.short_of_disk()) {
             return;
         }
         let (hub, worker) = (std::sync::Arc::clone(self), worker.to_owned());

@@ -8,25 +8,26 @@ use std::collections::HashSet;
 /// Most rows of the gate read for the packet's flow summary.
 const PACKET_GATE_ROWS: u32 = 200;
 
-/// Flow summary: what is runnable, what the gate holds and how full it is. The planner sees
-/// the same truth as the feeder and dispatcher instead of an empty-looking task list.
-pub(super) async fn now(ctx: &RunCtx, tasks: &[TaskRow], agents: &[AgentRow], working: &HashSet<String>) -> String {
+/// The flow summary's snapshot: what is runnable, what the gate holds and how full it is, with
+/// the gate capped by the workers that can host it now.
+pub(super) async fn snapshot(
+    ctx: &RunCtx,
+    tasks: &[TaskRow],
+    agents: &[AgentRow],
+    working: &HashSet<String>,
+) -> FlowSnapshot {
     let s = &ctx.settings;
-    let limits = FlowLimits::for_settings(s);
+    let limits = FlowLimits::for_run(ctx);
     let gate_rows = ctx.store.gate_rows(ctx.run_id, PACKET_GATE_ROWS).await.unwrap_or_default();
     let configured = configured_clusters(s);
     let busy = HashSet::new();
-    let flow = FlowSnapshot::snapshot(
-        tasks,
-        agents,
-        working,
-        &busy,
-        s.lease_policy,
-        &limits,
-        &gate_rows,
-        &configured,
-        now_ms(),
-    );
+    FlowSnapshot::snapshot(tasks, agents, working, &busy, s.lease_policy, &limits, &gate_rows, &configured, now_ms())
+}
+
+/// Flow summary: what is runnable, what the gate holds and how full it is. The planner sees
+/// the same truth as the feeder and dispatcher instead of an empty-looking task list.
+pub(super) async fn now(ctx: &RunCtx, tasks: &[TaskRow], agents: &[AgentRow], working: &HashSet<String>) -> String {
+    let flow = snapshot(ctx, tasks, agents, working).await;
     let clusters: String = flow.clusters.values().map(cluster_line).collect();
     format!("\n## Flow now\n\n{}{clusters}", gate_line(&flow.gate))
 }

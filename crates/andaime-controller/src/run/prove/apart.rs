@@ -1,5 +1,5 @@
-//! Outcomes tried on main beside the rounds: those whose tests make machines of their own, and those that somebody
-//! waits for.
+//! Outcomes tried on main beside the rounds: those whose tests make machines of their own, those that somebody waits
+//! for, and those that would keep the round too long.
 //!
 //! "Installs with one command on a fresh server" is true only on a fresh server. A test of that takes a
 //! place at a service that gives machines ([`Services`](crate::services::Services)), and then minutes. In a
@@ -9,16 +9,23 @@
 //!
 //! A round tries all outcomes one after another, which took 11 to 30 minutes in every project looked at. An outcome
 //! on which work landed meanwhile, or whose test is new, waited for the end of it and then for its turn in the next,
-//! and nobody could go on with it. So it is tried here at once too, and the round leaves it out.
+//! and nobody could go on with it. So it is tried here at once too, and the round leaves it out. The same goes for one
+//! that failed on main while a batch was tried ([`kept`]).
+//!
+//! While nobody waits, those that take long are tried here for the round, on workers with room. Measured over a day: a
+//! round with 22 outcomes took 48 minutes on one worker, so it broke off after 25, and an outcome was looked at every 67
+//! minutes, one in ten only after two hours. The workers had two thirds of their processors free meanwhile.
 //!
 //! What is under way is in the store before anything is asked for, so after a restart the same calls are asked
 //! for again and the worker's journal answers those that ran.
 
+mod now;
+
+use self::now::Now;
 use super::next::Case;
 use super::round::{NOTHING_THERE, Prover, Round, Site, idle_first};
 use super::script::Seen;
 use super::{Recipe, look};
-use crate::git::MAIN;
 use crate::run::done::is_done;
 use crate::run::gate::settle::enqueue_dir_clean;
 use crate::run::gate::{GateError, GateExec};
@@ -36,8 +43,10 @@ const LOOK: Duration = Duration::from_secs(15);
 const AT_ONCE: usize = 2;
 /// So many of the others.
 const WAITED_FOR: usize = 3;
-/// Main moves often; an outcome is tried again at most this often, unless work on it landed.
-const EVERY_MS: i64 = 60 * 60_000;
+/// So many of those are for the round: one place is always left for what somebody waits for.
+const FOR_THE_ROUND: usize = 2;
+/// A worker with more to do than this, in percent of its processors, does not help a round.
+const BUSY: u32 = 75;
 /// After one that could not be tried: this long for each failure in a row, up to an hour.
 const PAUSE: Duration = Duration::from_secs(5 * 60);
 
@@ -55,19 +64,6 @@ type Failed = HashMap<String, (u32, Instant)>;
 
 fn key(run_id: i64) -> String {
     format!("prove.apart.{run_id}")
-}
-
-/// Whether `case` is to be tried on `main` now. `landed`: work on it landed since it was tried.
-fn due(case: &Case, recipe: u32, main: &str, landed: bool, now: i64) -> bool {
-    match case.said(recipe) {
-        None => true,
-        Some(last) => last.run.commit != main && (landed || now.saturating_sub(last.at) >= EVERY_MS),
-    }
-}
-
-/// Whether somebody waits to hear how `case` does on `main`: work on it `landed`, or its test is new.
-fn waited_for(case: &Case, main: &str, landed: bool) -> bool {
-    case.last.as_ref().is_none_or(|l| l.run.proof != case.version || (landed && l.run.commit != main))
 }
 
 pub(super) struct Apart {
@@ -132,6 +128,12 @@ impl Apart {
         self.ctx().store.set_meta(&key(self.ctx().run_id), &text).await
     }
 
+    /// Whether `worker` has too much to do to help a round.
+    fn busy(&self, worker: &str) -> bool {
+        let info = self.prover.exec.worker_info(worker).unwrap_or_default();
+        info.strained || info.short_of_disk || info.pressure > BUSY
+    }
+
     /// Those to begin now, noted as under way.
     pub(super) async fn due(&self, failed: &Failed) -> Result<Vec<(Case, Round, Recipe)>, GateError> {
         let ctx = self.ctx();
@@ -141,19 +143,11 @@ impl Apart {
         let reaches =
             |case: &Case, worker: &String| !makes(case) || from.as_ref().is_none_or(|from| from.contains(worker));
         let mut cases = self.prover.cases().await?;
-        let Some((version, recipe)) = super::recipe(ctx).await? else { return Ok(Vec::new()) };
-        // Taken before main is read: what lands after this is not in what is tried.
-        let since = now_ms();
-        let Some(main) = ctx.repos.rev(&ctx.settings.project, MAIN).await? else { return Ok(Vec::new()) };
-        let landed = self.prover.landed(&cases).await?;
-        let now = super::round::memory(&ctx.store, ctx.run_id).await?.round.and_then(|round| round.now);
-        // First what somebody waits for, then what was not looked at for the longest.
-        cases.sort_by_key(|c| (!landed.contains(&c.row.id), c.last.as_ref().map_or(0, |l| l.at), c.row.rank));
+        let Some(now) = Now::of(ctx, &self.prover, &cases).await? else { return Ok(Vec::new()) };
+        cases.sort_by_key(|c| now.turn(c));
 
         let mut memory = self.memory.lock().await;
-        let in_round = |c: &Case| now.as_ref().is_some_and(|(id, _)| *id == c.row.id);
-        let waited_for = |c: &Case| waited_for(c, &main, landed.contains(&c.row.id)) && !in_round(c);
-        cases.retain(|c| makes(c) || memory.contains_key(&c.row.id) || waited_for(c));
+        cases.retain(|c| makes(c) || memory.contains_key(&c.row.id) || now.waited_for(c) || now.helps(c));
         // One that has no test any more does not go on after a restart.
         let over = |(id, round): &(&String, &Round)| round.now.is_none() && !cases.iter().any(|c| c.row.id == **id);
         let over: Vec<String> = memory.iter().filter(over).map(|(id, _)| id.clone()).collect();
@@ -173,7 +167,7 @@ impl Apart {
                 // It runs, for this controller asked for it.
                 Some(round) if round.now.is_some() => continue,
                 Some(round)
-                    if round.recipe == version
+                    if round.recipe == now.version
                         && reaches(&case, &round.worker)
                         && self.prover.exec.workers().contains(&round.worker) =>
                 {
@@ -184,18 +178,25 @@ impl Apart {
                         memory.remove(id);
                         self.leave(&old).await?;
                     }
-                    let machine = makes(&case);
+                    let (machine, waits) = (makes(&case), now.waited_for(&case));
                     let going = memory.keys().filter(|id| ones.contains(*id) == machine).count();
-                    let go = match machine {
-                        true => going < AT_ONCE && due(&case, version, &main, landed.contains(id), since),
-                        false => going < WAITED_FOR && waited_for(&case),
+                    let go = match (machine, waits) {
+                        (true, _) => going < AT_ONCE && now.due(&case),
+                        (false, true) => going < WAITED_FOR,
+                        (false, false) => going < FOR_THE_ROUND && now.helps(&case),
                     };
                     if !go {
                         continue;
                     }
-                    let used = |w: &String| memory.values().any(|r| r.worker == *w);
+                    let used = |w: &String| memory.values().chain(&now.round).any(|r| r.worker == *w);
                     let mut workers = idle_first(ctx, self.prover.exec.as_ref());
                     workers.retain(|w| reaches(&case, w));
+                    if !machine && !waits {
+                        workers.retain(|w| !used(w) && !self.busy(w));
+                        if workers.is_empty() {
+                            continue; // the round comes to it
+                        }
+                    }
                     workers.sort_by_key(used);
                     let Some(worker) = workers.into_iter().next() else {
                         nowhere = true;
@@ -203,19 +204,19 @@ impl Apart {
                     };
                     let ulid = repo::new_ulid();
                     Round {
-                        commit: main.clone(),
+                        commit: now.main.clone(),
                         worker,
                         dir: repo::settle_dir(&ctx.settings.project, ctx.run_id, 0, &ulid),
                         ids: format!("prove.{}.{ulid}", ctx.run_id),
-                        recipe: version,
-                        since,
+                        recipe: now.version,
+                        since: now.at,
                         now: None,
                     }
                 }
             };
             let round = Round { now: Some((id.clone(), now_ms())), ..round };
             memory.insert(id.clone(), round.clone());
-            begin.push((case, round, recipe.clone()));
+            begin.push((case, round, now.recipe.clone()));
         }
         if !begin.is_empty() {
             self.keep(&memory).await?;
@@ -229,14 +230,19 @@ impl Apart {
     pub(super) async fn one(&self, case: &Case, round: &Round, recipe: &Recipe) -> Result<(), GateError> {
         let (ctx, exec) = (self.ctx(), self.prover.exec.as_ref());
         let _kept = exec.keep(&round.worker);
-        let began = Instant::now();
+        let mut began = Instant::now();
         let site = Site { exec, cancel: &ctx.shutdown, worker: &round.worker, dir: &round.dir, ids: &round.ids };
         tracing::info!(outcome = %case.row.id, worker = %round.worker, "an outcome is tried on main beside the rounds");
         let seen = if look::bare(ctx).await {
             Seen::none(ProofResult::NotStarted, NOTHING_THERE.to_owned(), String::new())
         } else {
             site.checkout(&ctx.settings.project, &round.commit).await?;
-            match site.build(recipe).await? {
+            let unbuilt = site.build(recipe).await?;
+            began = Instant::now(); // as in a round, which builds once for all
+            match unbuilt {
+                Some(unbuilt) if unbuilt.result == ProofResult::TimedOut => {
+                    return Err(GateError::Worker(format!("the product was not built in time: {}", unbuilt.detail)));
+                }
                 Some(unbuilt) => unbuilt,
                 None => site.tried(recipe, round.recipe, case).await?,
             }

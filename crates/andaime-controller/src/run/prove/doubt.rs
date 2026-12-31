@@ -31,7 +31,7 @@ mod record;
 
 pub(super) use look::{Found, Look};
 pub(in crate::run) use open::{is_wrong, owner_decided, waiting_mend, wrong_tests};
-pub(super) use record::{About, Doubt, MENDS};
+pub(super) use record::{About, Doubt, MENDS, says_it_is_right};
 
 use super::brief::Voice;
 use super::cause::{Answer, Mend, Search};
@@ -39,7 +39,7 @@ use super::next::{Case, TRIES};
 use super::round::Prover;
 use super::write::{tests_that_work, wanted};
 use super::{Proof, brief, draft, kept};
-use andaime_store::{Level, OutcomeRow, ProofResult, ProofRunRow, StoreError, TaskRow, TaskState, now_ms};
+use andaime_store::{Level, OutcomeRow, ProofResult, ProofRunRow, StoreError, TaskRow, now_ms};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -290,9 +290,7 @@ impl Prover {
         let Some(good) = self.ctx.store.last_good_run(&row.project, &row.id, row.steps()).await? else {
             return Ok(None);
         };
-        let mut tasks = self.ctx.store.tasks(self.ctx.run_id).await?;
-        tasks.retain(|t| t.state == TaskState::Merged && t.updated_at >= good.run.began);
-        tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+        let tasks = self.ctx.store.merged_tasks_since(self.ctx.run_id, good.run.began).await?;
         Ok(tasks.into_iter().find_map(|task| {
             let (_, why) = kept::claims(&task).into_iter().find(|(outcome, _)| *outcome == row.id)?;
             Some((task, why))

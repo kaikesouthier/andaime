@@ -16,7 +16,7 @@ pub(super) fn workers(ctx: &RunCtx, own: &str, others: &[Other]) -> Vec<String> 
     if others.is_empty() {
         return Vec::new();
     }
-    let hub = HubExec::new(Arc::clone(&ctx.hub));
+    let hub = HubExec::of_run(ctx);
     let can = |worker: &String| {
         let info = hub.worker_info(worker).unwrap_or_default();
         let reaches = where_to_try(ctx, &hub, others.iter().map(|other| &other.proof), worker) == *worker;

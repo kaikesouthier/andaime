@@ -204,9 +204,9 @@ async fn the_pages_show_the_run_in_the_contracts_shapes() {
     let now = andaime_store::now_ms();
     for day in [utc_day(now), utc_day(now + 86_400_000)] {
         let turn = Usage { input_tokens: 900, output_tokens: 40, cache_read_tokens: 300, ..Usage::default() };
-        rig.store.add_usage(&day, "driftwood", "qwen", "worker", None, &turn).await.unwrap();
-        rig.store.add_usage(&day, "driftwood", "qwen", "summary", None, &turn).await.unwrap();
-        rig.store.add_usage(&day, "deepseek", "deepseek-flash", "plan", None, &turn).await.unwrap();
+        rig.store.add_usage(&day, "driftwood", "qwen", "worker", None, None, None, &turn).await.unwrap();
+        rig.store.add_usage(&day, "driftwood", "qwen", "summary", None, None, None, &turn).await.unwrap();
+        rig.store.add_usage(&day, "deepseek", "deepseek-flash", "plan", None, None, None, &turn).await.unwrap();
     }
     let status = rig.ok("/api/status").await;
     let roles: Vec<&str> =

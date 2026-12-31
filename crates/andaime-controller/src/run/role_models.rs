@@ -1,9 +1,11 @@
 //! The models a run uses: which role runs on which, what they may cost, and what they can take now.
 
-use andaime_agent::{Routes, SchedulerSnapshot};
+use crate::overview::in_line;
+use andaime_agent::{ModelRoute, Routes, SchedulerSnapshot};
 use andaime_core::{Usage, UsageRole};
 use andaime_provider::{LimitTelemetry, LimiterSnapshot};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// Which model a session needs, by what it is for. `[roles]` in the configuration says which
@@ -153,8 +155,9 @@ pub trait Models: Send + Sync {
     /// # Errors
     /// The role has no model now.
     fn routes(&self, role: ModelRole) -> Result<Routes, Unavailable>;
-    /// Counts what a request for `role` used against the day's budget and in the usage tables.
-    fn usage(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage);
+    /// Counts what a request for `role` used against the day's budget and in the usage tables,
+    /// under the selected `key` of `provider` when one served it (none for a legacy provider).
+    fn usage(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage);
     /// Every paid provider's day.
     fn spend(&self) -> Vec<Spend>;
     /// The provider and model `role` is configured on, whether that provider is budgeted and
@@ -184,6 +187,10 @@ pub trait Models: Send + Sync {
     fn accounts(&self) -> Vec<super::models::Account> {
         Vec::new()
     }
+    /// The agents that wait in line for an answer, and for how long, in milliseconds.
+    fn in_line(&self) -> BTreeMap<String, u64> {
+        in_line(&self.schedulers(), &[])
+    }
     /// Whether the masters run on the worker model now because every control route is capped:
     /// their turns (and the overseer's) then queue behind the workers'. By default, whether any
     /// paid provider is capped.
@@ -200,21 +207,40 @@ pub trait Models: Send + Sync {
         let Ok(routes) = self.routes(role) else {
             return Capacity { available: false, spend, budgeted, ..Capacity::default() };
         };
-        let mut pools: Vec<&andaime_agent::Scheduler> = vec![routes.main.scheduler.as_ref()];
-        for route in &routes.pool {
-            if !pools.iter().any(|p| std::ptr::eq(*p, route.scheduler.as_ref())) {
-                pools.push(route.scheduler.as_ref());
+        let all: Vec<&ModelRoute> = std::iter::once(&routes.main).chain(&routes.pool).collect();
+        let mut pools: Vec<(&andaime_agent::Scheduler, Vec<&ModelRoute>)> = Vec::new();
+        for route in all {
+            if let Some((_, group)) = pools.iter_mut().find(|(pool, _)| std::ptr::eq(*pool, route.scheduler.as_ref())) {
+                group.push(route);
+            } else {
+                pools.push((route.scheduler.as_ref(), vec![route]));
             }
         }
         let mut cap = Capacity { available: true, spend, budgeted, ..Capacity::default() };
-        for pool in pools {
+        for (pool, routes) in pools {
             let snap = pool.snapshot();
-            cap.streams = cap.streams.saturating_add(snap.total);
-            cap.in_use = cap.in_use.saturating_add(snap.in_use);
-            cap.waiting = cap.waiting.saturating_add(u32::try_from(snap.waiting.len()).unwrap_or(u32::MAX));
-            for w in &snap.waiting {
-                cap.longest_wait_ms = cap.longest_wait_ms.max(w.waited_ms);
+            let mut known: Option<u32> = None;
+            let mut queued = 0u32;
+            let mut start_wait = 0u64;
+            for route in routes {
+                if let Some(capacity) = route.provider.stream_capacity() {
+                    known = Some(known.map_or(capacity, |seen| seen.max(capacity)));
+                }
+                let load = route.provider.load();
+                queued = queued.max(load.queued);
+                start_wait = start_wait.max(load.start_wait_ms);
             }
+            // The provider's eligible (healthy) capacity caps the scheduler pool's nominal
+            // streams: one unhealthy key of a pool lowers what a role can actually do.
+            cap.streams = cap.streams.saturating_add(known.map_or(snap.total, |capacity| snap.total.min(capacity)));
+            cap.in_use = cap.in_use.saturating_add(snap.in_use);
+            let waiting = u32::try_from(snap.waiting.len()).unwrap_or(u32::MAX).saturating_add(queued);
+            cap.waiting = cap.waiting.saturating_add(waiting);
+            let mut longest = start_wait;
+            for w in &snap.waiting {
+                longest = longest.max(w.waited_ms);
+            }
+            cap.longest_wait_ms = cap.longest_wait_ms.max(longest);
         }
         cap
     }

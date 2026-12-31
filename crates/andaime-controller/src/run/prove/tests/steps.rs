@@ -350,3 +350,67 @@ async fn a_round_goes_on_after_a_restart_with_the_same_calls() {
     let calls = l.bench.calls();
     assert_eq!((calls.len(), &calls[..2]), (3, &before[..]), "the worker's journal answers what ran");
 }
+
+/// A build that does not end in time says nothing of any outcome, hands out no product work, and the round
+/// tries the same main again after a pause.
+#[tokio::test]
+async fn a_build_that_does_not_end_in_time_is_no_verdict_and_is_tried_again_after_a_pause() {
+    let mut l = Loop::new(&["A"]).await;
+    *l.bench.timed_out.lock().unwrap() = &[".build"];
+    assert!(l.look().await.is_empty(), "no piece of product work is handed out for a build timeout");
+    let runs = l.kit.ctx.store.last_proof_runs("demo").await.unwrap();
+    assert!(runs.is_empty(), "a build timeout is no verdict on the outcomes: {runs:?}");
+    let calls = l.bench.calls();
+    assert_eq!(calls.iter().filter(|c| c.ends_with(".build")).count(), 1, "{calls:?}");
+    let stored = memory(&l.kit.ctx.store, l.kit.ctx.run_id).await.unwrap();
+    assert!(stored.timed_out.is_some(), "{stored:?}");
+
+    // While the pause lasts, the same main is not built again.
+    assert!(l.look().await.is_empty());
+    assert!(l.bench.calls().is_empty(), "paused after a build that did not end in time");
+
+    // After the pause the same main is tried again, and its outcomes are stored.
+    let mut stored = memory(&l.kit.ctx.store, l.kit.ctx.run_id).await.unwrap();
+    if let Some(timed_out) = stored.timed_out.as_mut() {
+        timed_out.at = 0;
+    }
+    l.kit
+        .ctx
+        .store
+        .set_meta(&format!("prove.{}", l.kit.ctx.run_id), &serde_json::to_string(&stored).unwrap())
+        .await
+        .unwrap();
+    *l.bench.timed_out.lock().unwrap() = &[];
+    *l.bench.green.lock().unwrap() = 3;
+    assert!(l.look().await.is_empty());
+    let calls = l.bench.calls();
+    assert!(calls.iter().any(|c| c.ends_with(".build")), "the round tries main again: {calls:?}");
+    let last = l.kit.ctx.store.last_proof_runs("demo").await.unwrap();
+    assert_eq!(last["A"].run.result, ProofResult::Green);
+}
+
+/// Seen live: every outcome had the old 600 s build timeout stored as `NotStarted`, and builders were handed
+/// product work for it that no builder could do.
+#[tokio::test]
+async fn a_cached_build_timeout_hands_out_no_product_work_and_is_not_tried_again_at_once() {
+    let mut l = Loop::new(&["A"]).await;
+    let main = l.git.rev("main").unwrap();
+    let run = NewProofRun {
+        project: "demo".into(),
+        outcome: "A".into(),
+        proof: 1,
+        recipe: 1,
+        commit: main,
+        worker: "w-1".into(),
+        task: None,
+        result: ProofResult::NotStarted,
+        green: 0,
+        detail: "The product could not be built: the build was not done after 600 s.".into(),
+        log: String::new(),
+        began: 1,
+        ms: 5,
+    };
+    l.kit.ctx.store.add_proof_run(run).await.unwrap();
+    assert!(l.look().await.is_empty(), "a build timeout is no reason to build the product");
+    assert!(l.bench.calls().is_empty(), "nor to try main again before the pause: {:?}", l.bench.calls());
+}

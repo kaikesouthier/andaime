@@ -182,7 +182,6 @@ impl Hub {
         let report = self.healthy(worker_id, known).await?;
         self.clear_worker_quarantine(worker_id, "owner undrain after a healthy doctor").await;
         let connected = self.drain(worker_id, false).await.map_err(WorkerOpError::from)?;
-        self.resume_evacuated(worker_id).await;
         Ok(json!({"ok": true, "connected": connected, "doctor": report}))
     }
 }

@@ -229,6 +229,125 @@ async fn unified_diff_handles_crlf_and_missing_final_newline() {
 }
 
 #[tokio::test]
+async fn unified_diff_preserves_each_lines_ending_and_derives_the_final_newline() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "mixed.txt", "a\r\nb\nc\r\n");
+    write(dir.path(), "nonl.txt", "x\ny");
+    let diff = "\
+--- a/mixed.txt
++++ b/mixed.txt
+@@ -1,3 +1,3 @@
+ a
+-b
++B
+ c
+--- a/nonl.txt
++++ b/nonl.txt
+@@ -1,2 +1,1 @@
+ x
+-y
+\\ No newline at end of file
+";
+    let ctx = ctx_in(dir.path(), &[]);
+    run_ok("apply_patch", json!({"diff": diff}), &ctx).await;
+    assert_eq!(read(dir.path(), "mixed.txt"), "a\r\nB\nc\r\n");
+    assert_eq!(read(dir.path(), "nonl.txt"), "x\n");
+}
+
+#[tokio::test]
+async fn unified_diff_appending_after_an_unterminated_last_line_keeps_lines_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "context.txt", "abc");
+    write(dir.path(), "insert.txt", "abc");
+    write(dir.path(), "win.txt", "a\r\nb");
+    write(dir.path(), "keep.txt", "abc");
+    write(dir.path(), "newline.txt", "abc");
+    write(dir.path(), "insert_newline.txt", "abc");
+    let diff = "\
+--- a/context.txt
++++ b/context.txt
+@@ -1 +1,2 @@
+ abc
++def
+--- a/insert.txt
++++ b/insert.txt
+@@ -1,0 +2,1 @@
++def
+--- a/win.txt
++++ b/win.txt
+@@ -1,2 +1,3 @@
+ a
+ b
++c
+--- a/keep.txt
++++ b/keep.txt
+@@ -0,0 +1 @@
++zero
+--- a/newline.txt
++++ b/newline.txt
+@@ -1 +1,2 @@
+ abc
++def
+\\ No newline at end of file
+--- a/insert_newline.txt
++++ b/insert_newline.txt
+@@ -1,0 +2,1 @@
++def
+\\ No newline at end of file
+";
+    let ctx = ctx_in(dir.path(), &[]);
+    run_ok("apply_patch", json!({"diff": diff}), &ctx).await;
+    assert_eq!(read(dir.path(), "context.txt"), "abc\ndef\n");
+    assert_eq!(read(dir.path(), "insert.txt"), "abc\ndef\n");
+    assert_eq!(read(dir.path(), "win.txt"), "a\r\nb\r\nc\r\n");
+    assert_eq!(read(dir.path(), "keep.txt"), "zero\nabc");
+    assert_eq!(read(dir.path(), "newline.txt"), "abc\ndef");
+    assert_eq!(read(dir.path(), "insert_newline.txt"), "abc\ndef");
+}
+
+#[tokio::test]
+async fn unified_diff_no_newline_marker_after_a_removed_line_keeps_the_new_final_newline() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "replaced.txt", "a\nb");
+    let diff = "\
+--- a/replaced.txt
++++ b/replaced.txt
+@@ -2 +2,2 @@
+-b
+\\ No newline at end of file
++B
++C
+";
+    let ctx = ctx_in(dir.path(), &[]);
+    run_ok("apply_patch", json!({"diff": diff}), &ctx).await;
+    assert_eq!(read(dir.path(), "replaced.txt"), "a\nB\nC\n");
+}
+
+#[tokio::test]
+async fn write_refuses_read_only_files_like_the_other_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "ro.txt", "keep\n");
+    let path = dir.path().join("ro.txt");
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+    let ctx = ctx_in(dir.path(), &[]);
+    let msg =
+        run_err("apply_patch", json!({"changes": [{"op": "write", "path": "ro.txt", "content": "new\n"}]}), &ctx).await;
+    assert!(msg.contains("is read-only"), "{msg}");
+    assert_eq!(read(dir.path(), "ro.txt"), "keep\n");
+    make_writable(&path);
+}
+
+/// Lets the temporary directory clean up on every platform.
+#[expect(clippy::permissions_set_readonly_false, reason = "a test file, made writable again to be deleted")]
+fn make_writable(path: &Path) {
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(false);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+#[tokio::test]
 async fn unified_diff_inserts_at_the_start_and_handles_empty_context_lines() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "f.txt", "one\ntwo\n");

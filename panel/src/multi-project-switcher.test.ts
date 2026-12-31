@@ -1,6 +1,7 @@
 // The project switcher: what it lists, the keyboard in it, and the projects made and archived from it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { statusLabel } from './project-switcher.ts';
 import { adminMe, projectSummary } from './test/api.ts';
 import { polyfillDialog } from './test/dialog.ts';
 import { DANA, boot, endPanel, json, multiApi, panel, shown, theme } from './test/multi-project.ts';
@@ -71,6 +72,37 @@ describe('the project switcher', () => {
     document.querySelector('.ps')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(t.$('.proj').getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(t.$('.proj'));
+  });
+
+  it('shows projects that are starting or stopping, and takes a projects push during a transition', async () => {
+    const projects = [
+      projectSummary('hostforge', 'Hostforge', { status: 'starting', run: 3 }),
+      projectSummary('linkshort', 'Linkshort', { status: 'stopping', phase: 'Harden', run: 1, role: 'developer' }),
+    ];
+    const t = boot('/p/hostforge/', multiApi({ projects, me: adminMe() }));
+    await vi.waitFor(() => {
+      expect(shown()).toBe('hostforge');
+    });
+    expect(statusLabel('starting')).toBe('Starting');
+    expect(statusLabel('stopping')).toBe('Stopping');
+    expect(t.$('.proj-status').textContent).toBe('Starting');
+    expect(t.$('.proj-status .dot8').className).toBe('dot8 st-starting');
+    t.$('.proj').click();
+    const row = (id: string): HTMLAnchorElement | null => document.querySelector<HTMLAnchorElement>(`.ps-row[href="/p/${id}/"]`);
+    expect(row('hostforge')?.textContent).toContain('Starting · starting the run');
+    expect(row('linkshort')?.textContent).toContain('Stopping · stopping the run');
+    expect(row('linkshort')?.querySelector('.dot8')?.className).toBe('dot8 st-stopping');
+    const pushed = [
+      projectSummary('hostforge', 'Hostforge', { status: 'running', phase: 'Build', run: 3 }),
+      projectSummary('linkshort', 'Linkshort', { status: 'stopping', phase: 'Harden', run: 1, role: 'developer' }),
+    ];
+    t.socket().h.message(JSON.stringify({ type: 'projects', data: pushed }));
+    await vi.waitFor(() => {
+      expect(row('hostforge')?.textContent).toContain('Running · run 3 · Build');
+    });
+    expect(panel?.store.get().projectsError).toBeNull();
+    expect(panel?.store.get().error).toBeNull();
+    expect(t.$('.proj-status').textContent).toBe('Running');
   });
 
   it('says in the switcher what every project does, how far it got and what waits for the owner', async () => {

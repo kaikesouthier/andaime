@@ -151,6 +151,38 @@ fn carry_for_next_keeps_only_consecutive_streaks() {
     let carry = carry_for_next(Some(&row));
     assert_eq!((carry.failures, carry.no_verdicts, carry.moves, carry.audits), (0, 1, 3, 2));
 
+    // Every bounded non-task fault carries its streak; task faults, state changes and
+    // baseline_red_main (which waits on main and is never held) reset it.
+    for cause in [
+        "infra",
+        "env_command_not_found",
+        "env_missing_module",
+        "env_toolchain",
+        "env_changed",
+        "worker_fault",
+        "worker_lost_checkout",
+        "worker_gone",
+        "audit_unavailable",
+        "everybodys_tests",
+    ] {
+        row.state = AttemptState::Superseded;
+        row.cause = cause.into();
+        row.failures = 4;
+        assert_eq!(carry_for_next(Some(&row)).failures, 4, "{cause}");
+    }
+    for cause in ["baseline_red_main", "check", "plan_changed", "task_branch_changed", "conflict"] {
+        row.state = AttemptState::Superseded;
+        row.cause = cause.into();
+        row.failures = 4;
+        assert_eq!(carry_for_next(Some(&row)).failures, 0, "{cause}");
+    }
+    row.state = AttemptState::Merged;
+    row.cause = "infra".into();
+    assert_eq!(carry_for_next(Some(&row)).failures, 0, "a healthy attempt resets the streak");
+    row.state = AttemptState::Superseded;
+    row.cause = "infra".into();
+    row.failures = 4;
+
     // An audit verdict breaks the no-verdict streak.
     row.cause = "infra".into();
     row.checks = vec![andaime_store::GateCheck { name: "audit".into(), state: "pass".into(), ..Default::default() }];

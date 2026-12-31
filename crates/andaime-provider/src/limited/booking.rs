@@ -6,8 +6,9 @@ use andaime_core::{Usage, UsageRole};
 /// failed before their output, retried or returned as the error, and those the caller dropped
 /// while they were out.
 pub trait UsageSink: Send + Sync {
-    /// One attempt of `provider` and `model`, started for `role`, used `usage`.
-    fn book(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage);
+    /// One attempt of `provider` and `model`, started for `role` on the selected `key` (its
+    /// configured id; `None` for a legacy provider without explicit keys), used `usage`.
+    fn book(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage);
 }
 
 tokio::task_local! {

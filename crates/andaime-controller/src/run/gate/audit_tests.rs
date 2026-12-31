@@ -1,8 +1,34 @@
 use super::packet::{LEFT_OUT, MAX_PACKET_CHARS, REPORT_CHARS};
 use super::workspace::path_names_dir;
 use super::*;
-use andaime_agent::{Activity, Journal};
+use crate::run::gate::{ExecCall, GateError, GateExec};
+use andaime_agent::{Activity, Journal, Role, system_prompt};
+use andaime_core::ToolOutput;
 use andaime_store::{AgentState, now_ms};
+use serde_json::json;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// A worker that answers `pwd` in its checkout and at the workspace root, and nothing else.
+struct JudgeExec;
+
+#[async_trait::async_trait]
+impl GateExec for JudgeExec {
+    fn workers(&self) -> Vec<String> {
+        vec!["w-1".into()]
+    }
+
+    async fn exec(&self, call: ExecCall, _: &CancellationToken) -> Result<ToolOutput, GateError> {
+        match call.tool.as_str() {
+            "shell" => {
+                let root = "/work";
+                let cwd = call.cwd.as_deref().unwrap_or_default();
+                Ok(ToolOutput::ok(if cwd.is_empty() { format!("{root}\n") } else { format!("{root}/{cwd}\n") }))
+            }
+            other => panic!("unexpected call {other}"),
+        }
+    }
+}
 
 fn task(title: &str) -> TaskRow {
     TaskRow {
@@ -207,4 +233,73 @@ fn workspace_must_bind_exactly_under_the_workers_workspace_root() {
     assert!(!path_names_dir("/work", "/work/gate/demo/sub", "gate/demo"));
     assert!(!path_names_dir("/work", "/work/x/gate/demo", "../gate/demo"));
     assert!(!path_names_dir("/work", "/work/gate/demo", ""));
+}
+
+#[tokio::test]
+async fn each_judging_role_gets_its_own_card_and_the_gate_keeps_the_auditor_card() {
+    let exec: Arc<dyn GateExec> = Arc::new(JudgeExec);
+    for role in [Role::Critic, Role::TestReviewer, Role::Doubt, Role::Auditor] {
+        let kit = crate::run::testkit::Kit::new().await;
+        kit.script.push(crate::run::testkit::call_answer(&[("v", "verdict", json!({"decision": "approve"}))]));
+        let question = Question {
+            what: format!("{role:?}"),
+            task: "T-001",
+            asked: "the question".into(),
+            worker: "w-1",
+            cwd: "gate/demo",
+            exec_prefix: "ep".into(),
+            session: 1,
+            pages: Vec::new(),
+            can_look: false,
+            must_see: false,
+            web: false,
+            standards: None,
+            role,
+            budget: Duration::from_secs(30),
+            asker: None,
+        };
+        let answer = judge(&kit.ctx, &exec, question, &kit.ctx.shutdown).await;
+        assert_eq!(answer, Audit::Approve, "{role:?}");
+        let seen = kit.script.seen();
+        let req = seen.first().expect("the judge asked its model");
+        assert_eq!(req.system, system_prompt(role, None), "{role:?}");
+        let verdict = req.tools.iter().find(|t| t.name == "verdict").expect("the verdict tool");
+        if role == Role::Auditor {
+            assert!(req.system.contains("You review one task's change before it merges"), "{role:?}");
+            assert!(verdict.description.contains("on the change"), "{}", verdict.description);
+        } else {
+            assert!(req.system.contains(role.card().trim_end()), "{role:?}");
+            assert!(!req.system.contains("You review one task's change before it merges"), "{role:?}");
+            assert!(!req.system.contains("audit lens of the merge gate"), "{role:?}");
+            assert!(!verdict.description.contains("on the change"), "{role:?}: {}", verdict.description);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_gate_audit_runs_with_the_auditor_card() {
+    let kit = crate::run::testkit::Kit::new().await;
+    kit.script.push(crate::run::testkit::call_answer(&[("v", "verdict", json!({"decision": "approve"}))]));
+    let task = task("a");
+    let diff = json!({"files": ["src/a.rs"], "stat": "src/a.rs | 1 +", "patch": "+a", "truncated": false});
+    let review = Review {
+        task: &task,
+        diff: &diff,
+        between: ("base", "head"),
+        checks: Vec::new(),
+        entry: 1,
+        worker: "w-1",
+        cwd: "gate/demo",
+        exec_prefix: "ep".into(),
+        session: 1,
+    };
+    let exec: Arc<dyn GateExec> = Arc::new(JudgeExec);
+    let (answer, _) = audit(&kit.ctx, &exec, review, &kit.ctx.shutdown).await;
+    assert_eq!(answer, Audit::Approve);
+    let seen = kit.script.seen();
+    let req = seen.first().expect("the gate audit asked its model");
+    assert_eq!(req.system, system_prompt(Role::Auditor, None));
+    assert!(req.system.contains("You review one task's change before it merges"));
+    let verdict = req.tools.iter().find(|t| t.name == "verdict").expect("the verdict tool");
+    assert!(verdict.description.contains("on the change"), "{}", verdict.description);
 }

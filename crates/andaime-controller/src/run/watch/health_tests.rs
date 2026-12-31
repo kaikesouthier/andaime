@@ -28,7 +28,7 @@ async fn health_episodes_are_recorded_once_escalated_and_cleared() {
         issues: vec![health_issue("gate_starved", IssueSeverity::Warn)],
         ..RunHealth::default()
     };
-    let (entered, cleared) = record_health_episodes(&kit.ctx, &mut active, &warn).await;
+    let (entered, cleared) = record_health_episodes(&kit.ctx, &mut active, &warn, 0).await;
     assert_eq!((entered.as_slice(), cleared.as_slice()), (["gate_starved".to_owned()].as_slice(), [].as_slice()));
     let events = kit.ctx.store.recent_events(10).await.unwrap();
     assert_eq!(
@@ -42,7 +42,7 @@ async fn health_episodes_are_recorded_once_escalated_and_cleared() {
     );
 
     // The same assessment again is not a new episode.
-    let (again, _) = record_health_episodes(&kit.ctx, &mut active, &warn).await;
+    let (again, _) = record_health_episodes(&kit.ctx, &mut active, &warn, 0).await;
     assert!(again.is_empty());
     assert!(rx.try_recv().is_err(), "no repeat escalation");
     assert_eq!(
@@ -57,7 +57,7 @@ async fn health_episodes_are_recorded_once_escalated_and_cleared() {
         health_issue("gate_starved", IssueSeverity::Warn),
         health_issue("provider_congested", IssueSeverity::Constrained),
     ];
-    let (entered, _) = record_health_episodes(&kit.ctx, &mut active, &constrained).await;
+    let (entered, _) = record_health_episodes(&kit.ctx, &mut active, &constrained, 0).await;
     assert_eq!(entered, ["provider_congested".to_owned()]);
     assert!(rx.try_recv().is_err(), "provider congestion is not an escalation");
     let events = kit.ctx.store.recent_events(10).await.unwrap();
@@ -69,7 +69,7 @@ async fn health_episodes_are_recorded_once_escalated_and_cleared() {
 
     // Everything clears: clear events resolve the enter events in the desk's rules.
     let ok = RunHealth::default();
-    let (_, cleared) = record_health_episodes(&kit.ctx, &mut active, &ok).await;
+    let (_, cleared) = record_health_episodes(&kit.ctx, &mut active, &ok, OVER_AFTER_MS).await;
     assert_eq!(cleared.len(), 2);
     assert!(active.is_empty());
     let events = kit.ctx.store.recent_events(20).await.unwrap();
@@ -84,7 +84,7 @@ async fn health_episodes_are_recorded_once_escalated_and_cleared() {
     );
 
     // A later episode is announced again.
-    let (reentered, _) = record_health_episodes(&kit.ctx, &mut active, &warn).await;
+    let (reentered, _) = record_health_episodes(&kit.ctx, &mut active, &warn, 0).await;
     assert_eq!(reentered, ["gate_starved".to_owned()]);
     let events = kit.ctx.store.recent_events(20).await.unwrap();
     let triage = crate::run::desk::rules::triage(events, &crate::run::desk::rules::Facts::default());
@@ -93,6 +93,34 @@ async fn health_episodes_are_recorded_once_escalated_and_cleared() {
         "a new enter after a clear stays open: {:?}",
         triage.machine
     );
+}
+
+/// A number that moves around a limit is one fault, not a new one at each turn.
+#[tokio::test]
+async fn an_issue_that_comes_and_goes_is_told_once() {
+    let kit = Kit::new().await;
+    let mut active = Episodes::new();
+    let now = |minute: i64| minute * 60_000;
+    let of = |severity: Option<IssueSeverity>| RunHealth {
+        issues: severity.map(|s| health_issue("worker_disk_low", s)).into_iter().collect(),
+        ..RunHealth::default()
+    };
+    let (warn, bad) = (Some(IssueSeverity::Warn), Some(IssueSeverity::Bad));
+    for (minute, severity, told, over) in [
+        (0, warn, true, false),
+        (1, None, false, false),
+        (9, warn, false, false),
+        (15, None, false, false),
+        (16, bad, true, false),
+        (17, warn, false, false),
+        (18, bad, false, false),
+        (27, None, false, false),
+        (28, None, false, true),
+        (29, warn, true, false),
+    ] {
+        let (entered, cleared) = record_health_episodes(&kit.ctx, &mut active, &of(severity), now(minute)).await;
+        assert_eq!((entered.len(), cleared.len()), (usize::from(told), usize::from(over)), "minute {minute}");
+    }
 }
 
 /// Builders that waited for the gate to drain were escalated as a fault, and the overseer
@@ -109,7 +137,7 @@ async fn idle_agents_are_escalated_only_while_the_gate_has_room() {
                 gate: crate::overview::GateStats { queued, ..crate::overview::GateStats::default() },
                 ..RunHealth::default()
             };
-            let (entered, _) = record_health_episodes(&kit.ctx, &mut BTreeMap::new(), &health).await;
+            let (entered, _) = record_health_episodes(&kit.ctx, &mut Episodes::new(), &health, 0).await;
             assert_eq!(entered, [id.to_owned()], "the panel shows it either way");
             assert_eq!(matches!(rx.try_recv(), Ok(RunEvent::Escalation { .. })), escalated, "{id}, {queued} queued");
         }

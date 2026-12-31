@@ -81,16 +81,16 @@ pub use states::{
 };
 pub use tasks::{
     AdmissionPolicy, AmendProblem, BatchOptions, DoneTestCheck, FOR_LOOKS, FOR_OUTCOMES, FOR_PAGES, FOR_PLAN,
-    FailureClass, FailureInfo, FinishOutcome, FinishTo, GateCheck, GateRow, HelperLimits, LeaseChange, LeaseMode,
-    LeasePatch, LeaseProblem, LeaseRelease, MAX_HELPER_DEPTH, NewTask, Preflight, PreflightState, RecoveryAction,
-    RecoveryLimits, RetireProblem, TaskAmend, TaskData, TaskProblem, TaskRow, TestCounts, check_done_test,
-    python_misplaced_block,
+    FailureClass, FailureInfo, FinishOutcome, FinishTo, GateCheck, GateRow, HelperLimits, HelperTotals, LeaseChange,
+    LeaseMode, LeasePatch, LeaseProblem, LeaseRelease, MAX_HELPER_DEPTH, NewTask, Preflight, PreflightState,
+    RecoveryAction, RecoveryLimits, RetireProblem, TaskAmend, TaskData, TaskProblem, TaskRow, TestCounts,
+    check_done_test, python_misplaced_block,
 };
 pub use tokens::{EnrollOutcome, Enrollment, NewToken, TokenProblem, TokenRow};
-pub use usage::{MAX_REQUEST_TOKENS, ProjectUsageRow, RoleUsageRow, UsageRow};
-pub use users::{NewUser, PasswordRow, UserPatch, UserRow};
+pub use usage::{KeyUsageRow, MAX_REQUEST_TOKENS, ProjectUsageRow, RoleUsageRow, UsageRow};
+pub use users::{NewPassword, NewUser, PasswordRow, UserPatch, UserRow};
 pub use views::{EndedAttempt, NoteView};
-pub use workers::{RenewProblem, WorkerRow};
+pub use workers::{REVOKED_EXEC_REASON, RenewProblem, WorkerRow};
 
 use db::Db;
 use sha2::{Digest, Sha256};
@@ -121,6 +121,10 @@ pub enum StoreError {
     ReadTask,
     #[error("the commit changes files outside this task's file lease: {files}")]
     LeaseOutside { files: String },
+    #[error("there is no worker {0}")]
+    NoSuchWorker(String),
+    #[error("worker {0} was revoked")]
+    WorkerRevoked(String),
     #[error("{0}")]
     Refused(&'static str),
 }

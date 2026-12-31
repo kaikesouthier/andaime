@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 /// The most of the product's output shown, in characters.
-const LOG_CHARS: usize = 3_500;
+const LOG_CHARS: usize = 8_000;
 /// The same for an auditor, who has a change to read beside it: of the run on the very work it judges and
 /// of the last one before the work, and of each earlier run on the work.
 const AUDITED_CHARS: usize = 1_800;
@@ -182,7 +182,12 @@ impl Told<'_> {
             let state = match run {
                 None => "not tried yet",
                 Some(l) if i < l.run.green as usize => "works",
-                Some(l) if i == l.run.green as usize && l.run.result != ProofResult::Broken => "does not work",
+                Some(l)
+                    if i == l.run.green as usize
+                        && !matches!(l.run.result, ProofResult::Broken | ProofResult::TimedOut) =>
+                {
+                    "does not work"
+                }
                 Some(_) => "not reached",
             };
             let _ = write!(s, "{}. [{state}] {}", i + 1, step.says.trim().trim_end_matches('.'));
@@ -224,6 +229,9 @@ impl Told<'_> {
             ProofResult::CouldNotAct => format!("Step {} could not be carried out", r.green + 1),
             ProofResult::Wrong => format!("Step {} was carried out, and its result is wrong", r.green + 1),
             ProofResult::Broken => "The test itself failed, which says nothing about the product".to_owned(),
+            ProofResult::TimedOut => {
+                "The build did not end in its time, which says nothing about the product".to_owned()
+            }
         };
         let mut s = format!("{what}, on {}.\n", crate::run::done::short(&r.commit));
         if !r.detail.trim().is_empty() {
@@ -359,6 +367,10 @@ impl Told<'_> {
         let _ = match run.run.result {
             ProofResult::Green => s.write_str("The whole outcome works on your work. Call `finish`."),
             ProofResult::Broken => s.write_str("This run costs you nothing. Call `finish` when your own tests pass."),
+            ProofResult::TimedOut => s.write_str(
+                "The product could not be built in time, which says nothing about your work: this run costs you \
+                 nothing. Call `finish` when your own tests pass.",
+            ),
             _ if run.run.green >= step => write!(
                 s,
                 "Step {step} works now, which is what this task is for. Call `finish`, and say in your report what the \

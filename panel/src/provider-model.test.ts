@@ -15,6 +15,7 @@ import {
   oversightToday,
   providersLead,
   rateChart,
+  reasoningSetting,
   recent429s,
   roleLines,
   spendBanner,
@@ -23,7 +24,7 @@ import {
 } from './provider-model.ts';
 import { PROVIDERS } from './test/demo.ts';
 import { must } from './test/page.ts';
-import type { Account, LimiterSnapshot, ProvidersPage, RatePoint, Spend } from './types.ts';
+import type { Account, KeyView, LimiterSnapshot, ProviderView, ProvidersPage, RatePoint, Spend } from './types.ts';
 
 const account = (id: string, page: ProvidersPage = PROVIDERS): Account => must(page.accounts.find((a) => a.id === id), id);
 const limiter = (id: string): LimiterSnapshot => must(account(id).limiter);
@@ -63,10 +64,10 @@ describe('provider accounts', () => {
       level: 'ok',
     });
     const dg = accountCard(PROVIDERS, account('driftwood'));
-    expect([dg.streams, dg.rate, dg.share, dg.level]).toEqual(['streams 24 / 64', '1.6 of 2 req/s', 38, 'warn']);
+    expect([dg.streams, dg.rate, dg.share, dg.level]).toEqual(['streams 24 / 64', '3.6 of 4 req/s', 38, 'warn']);
     expect(dg.note).toBe('13 429s in 30 min, rate cut to 1.6/s 2 min ago.');
     const quiet = account('driftwood').history.map((p) => ({ ...p, rate_limited: 0 }));
-    expect(accountCard(PROVIDERS, withLimiter('driftwood', {}, quiet)).note).toBe('Climbing back to 2/s after a 429.');
+    expect(accountCard(PROVIDERS, withLimiter('driftwood', {}, quiet)).note).toBe('Climbing back to 4/s after a 429.');
     expect(accountCard(PROVIDERS, withLimiter('driftwood', { paused_ms: 2500 })).note).toBe('Paused after a 429 for 2.5 s more.');
     expect(accountCard(PROVIDERS, withLimiter('driftwood', { last_cut: null })).note).toBe('13 429s in 30 min.');
     const off = accountCard({ ...PROVIDERS, providers: [] }, { ...account('deepseek'), limiter: null });
@@ -91,27 +92,66 @@ describe('provider accounts', () => {
   it('lists the settings, naming the key’s variable and never a value', () => {
     const set = accountSettings(PROVIDERS, account('driftwood'));
     expect(set.map((x) => [x.key, x.value])).toEqual([
-      ['Endpoint', 'api.driftwood.example'],
-      ['API key', 'DRIFTWOOD_API_KEY'],
+      ['Endpoint', 'api.driftwood.example, eu.driftwood.example'],
+      ['API key', 'DRIFTWOOD_API_KEY, DRIFTWOOD_API_KEY_2'],
       ['Models', 'qwen-3.8-max'],
       ['Context', '50,000 tokens in, 8,192 out'],
       ['Lane', 'Bulk: worker turns, after the control lane'],
-      ['Max concurrency', '64 streams at once, 4 kept for the control lane'],
-      ['Max request rate', '2 starts a second, burst 1'],
+      ['Reasoning', 'Off: reasoning is not sent back'],
+      ['Key k1', 'DRIFTWOOD_API_KEY · api.driftwood.example'],
+      ['Key k2', 'DRIFTWOOD_API_KEY_2 · eu.driftwood.example'],
+      ['Max concurrency', '64 streams at once, 8 kept for the control lane'],
+      ['Max request rate', '4 starts a second, burst 1'],
       ['Tokens per minute', 'no budget'],
       ['On a 429', 'The account pauses for the Retry-After, its start rate is cut a little, then climbs back once no 429 has come for a few seconds.'],
       ['Network profile', 'None: the controller calls the provider itself. The profiles are for what the agents reach.'],
     ]);
+    expect(set.find((x) => x.key === 'API key')).toEqual({
+      key: 'API key',
+      value: 'DRIFTWOOD_API_KEY, DRIFTWOOD_API_KEY_2',
+      mono: true,
+      note: 'read from the controller’s environment; the panel never sees them',
+    });
+    expect(set.find((x) => x.key === 'Key k1')).toEqual({
+      key: 'Key k1',
+      value: 'DRIFTWOOD_API_KEY · api.driftwood.example',
+      mono: true,
+      note: 'ready · bills to driftwood · its own limiter · 24 in flight · 16 streams, weight 1 · limiter 24 of 48 streams, 1.6 of 2 req/s · does not send reasoning back',
+    });
+    expect(set.find((x) => x.key === 'Key k2')?.note).toBe(
+      'quarantined after a refusal · bills to driftwood · its own limiter · 0 in flight · 8 streams, weight 2 · limiter 0 of 16 streams, 2 of 2 req/s · does not send reasoning back',
+    );
+    expect(accountSettings(PROVIDERS, account('deepseek')).find((x) => x.key === 'Reasoning')).toEqual({
+      key: 'Reasoning',
+      value: 'On automatically for DeepSeek’s API',
+      note: 'DeepSeek’s own API (deepseek.com) needs it whenever tools are offered; send_reasoning is off in andaime.toml',
+    });
     const shared: ProvidersPage = {
       ...PROVIDERS,
       providers: [
         must(PROVIDERS.providers[0]),
-        { ...must(PROVIDERS.providers[0]), id: 'deepseek-b', host: '', api_key_env: null, ready: false, fast_model: 'ds-fast' },
+        {
+          ...must(PROVIDERS.providers[0]),
+          id: 'deepseek-b',
+          host: '',
+          api_key_env: null,
+          ready: false,
+          fast_model: 'ds-fast',
+          sends_reasoning: false,
+        },
         must(PROVIDERS.providers[1]),
       ],
     };
     const two = accountSettings(shared, { ...withLimiter('deepseek', { max_tpm: 100_000, tpm_available: 40_000 }), burst: 0 });
-    expect(two.map((x) => x.key).slice(0, 6)).toEqual(['deepseek: Endpoint', 'deepseek: API key', 'deepseek: Models', 'deepseek: Context', 'deepseek: Lane', 'deepseek-b: Endpoint']);
+    expect(two.map((x) => x.key).slice(0, 7)).toEqual([
+      'deepseek: Endpoint',
+      'deepseek: API key',
+      'deepseek: Models',
+      'deepseek: Context',
+      'deepseek: Lane',
+      'deepseek: Reasoning',
+      'deepseek-b: Endpoint',
+    ]);
     expect(two.find((x) => x.key === 'deepseek-b: Endpoint')).toEqual({ key: 'deepseek-b: Endpoint', value: 'not set', mono: false });
     expect(two.find((x) => x.key === 'deepseek-b: API key')?.value).toBe('not set');
     expect(two.find((x) => x.key === 'deepseek-b: Models')?.value).toBe('deepseek-flash · fast: ds-fast');
@@ -119,27 +159,171 @@ describe('provider accounts', () => {
     expect(two.find((x) => x.key === 'Tokens per minute')?.value).toBe('100,000 (40,000 free now)');
     expect(two.find((x) => x.key === 'Max concurrency')?.value).toBe('8 streams at once');
     const unset = accountSettings({ ...PROVIDERS, providers: [{ ...must(PROVIDERS.providers[0]), ready: false }] }, { ...account('deepseek'), limiter: null });
-    expect(set.find((x) => x.key === 'API key')).toEqual({
-      key: 'API key',
-      value: 'DRIFTWOOD_API_KEY',
-      mono: true,
-      note: 'read from the controller’s environment; the panel never sees it',
-    });
     expect(unset.find((x) => x.key === 'API key')?.note).toBe('not set in the controller’s environment');
     expect(unset.some((x) => x.key === 'Max concurrency')).toBe(false);
   });
 });
 
+const keyView = (over: Partial<KeyView>): KeyView => ({
+  id: 'k1',
+  api_key_env: 'P_KEY_1',
+  host: 'api.p.example',
+  rate_scope: 'key',
+  billing_account: 'p',
+  streams: 8,
+  weight: 1,
+  enabled: true,
+  ready: true,
+  quarantined: false,
+  in_use: 0,
+  limiter: null,
+  sends_reasoning: false,
+  ...over,
+});
+
+const providerView = (over: Partial<ProviderView> = {}): ProviderView => ({
+  id: 'p',
+  account: 'p',
+  host: '',
+  api_key_env: null,
+  ready: true,
+  lane: 'bulk',
+  model: 'model-p',
+  fast_model: null,
+  context_window: 8000,
+  max_tokens: 1000,
+  breaker: { provider: 'p', open: false, turns: 0, bad: 0 },
+  send_reasoning: false,
+  sends_reasoning: false,
+  keys: [],
+  ...over,
+});
+
+const pooledPage = (over: Partial<ProviderView> = {}): ProvidersPage => ({
+  ...PROVIDERS,
+  accounts: [{ id: 'p', providers: ['p'], burst: 1, limiter: null, pool: null, history: [] }],
+  providers: [providerView(over)],
+  roles: [],
+  spend: [],
+});
+
+describe('provider keys and reasoning', () => {
+  it('derives the endpoint and API key variables from the key slots instead of showing not set', () => {
+    const baseLimiter = must(PROVIDERS.accounts[0]?.limiter);
+    const keys = [
+      keyView({
+        id: 'k1',
+        api_key_env: 'P_KEY_1',
+        host: 'api.p.example',
+        in_use: 3,
+        limiter: { ...baseLimiter, provider: 'p/k1', in_use: 3, max_concurrency: 8, rps: 1.5 },
+      }),
+      keyView({ id: 'k2', api_key_env: 'P_KEY_2', host: 'eu.p.example', streams: 4, weight: 2, rate_scope: 'account', quarantined: true }),
+      keyView({ id: 'k3', api_key_env: 'P_KEY_3', host: 'api.p.example', streams: 2, enabled: false, ready: false }),
+      keyView({ id: 'k4', api_key_env: 'P_KEY_4', host: '', ready: false }),
+    ];
+    const page = pooledPage({ keys });
+    const a = must(page.accounts[0]);
+    expect(accountCard(page, a).env).toBe('P_KEY_1, P_KEY_2, P_KEY_3, P_KEY_4');
+    expect(accountCard(page, { ...a, limiter: null }).note).toBe('Not configured: none of its provider keys has an endpoint and an API key.');
+    const set = accountSettings(page, a);
+    expect(set.find((x) => x.key === 'Endpoint')).toEqual({
+      key: 'Endpoint',
+      value: 'api.p.example, eu.p.example',
+      mono: true,
+    });
+    expect(set.find((x) => x.key === 'API key')).toEqual({
+      key: 'API key',
+      value: 'P_KEY_1, P_KEY_2, P_KEY_3, P_KEY_4',
+      mono: true,
+      note: 'read from the controller’s environment; the panel never sees them',
+    });
+    expect(set.some((x) => x.value === 'not set')).toBe(false);
+    expect(set.find((x) => x.key === 'Key k1')?.note).toBe(
+      'ready · bills to p · its own limiter · 3 in flight · 8 streams, weight 1 · limiter 3 of 8 streams, 1.5 of 2 req/s · does not send reasoning back',
+    );
+    expect(set.find((x) => x.key === 'Key k2')).toEqual({
+      key: 'Key k2',
+      value: 'P_KEY_2 · eu.p.example',
+      mono: true,
+      note: 'quarantined after a refusal · bills to p · shared account limiter · 0 in flight · 4 streams, weight 2 · no limiter · does not send reasoning back',
+    });
+    expect(set.find((x) => x.key === 'Key k3')?.note).toBe(
+      'disabled · bills to p · its own limiter · 0 in flight · 2 streams, weight 1 · no limiter · does not send reasoning back',
+    );
+    expect(set.find((x) => x.key === 'Key k4')).toEqual({
+      key: 'Key k4',
+      value: 'P_KEY_4 · no endpoint',
+      mono: true,
+      note: 'not ready: endpoint or key variable not set · bills to p · its own limiter · 0 in flight · 8 streams, weight 1 · no limiter · does not send reasoning back',
+    });
+  });
+
+  it('shows the effective reasoning pass-back, configured or automatic on deepseek.com', () => {
+    expect(reasoningSetting(providerView({ send_reasoning: true, sends_reasoning: true }))).toEqual({
+      key: 'Reasoning',
+      value: 'On: reasoning goes back as reasoning_content',
+      note: 'send_reasoning = true in andaime.toml',
+    });
+    expect(reasoningSetting(providerView({ send_reasoning: false, sends_reasoning: true }))).toEqual({
+      key: 'Reasoning',
+      value: 'On automatically for DeepSeek’s API',
+      note: 'DeepSeek’s own API (deepseek.com) needs it whenever tools are offered; send_reasoning is off in andaime.toml',
+    });
+    expect(reasoningSetting(providerView())).toEqual({
+      key: 'Reasoning',
+      value: 'Off: reasoning is not sent back',
+      note: 'Most providers reject the field; set send_reasoning = true in andaime.toml if this server needs it',
+    });
+    const deepseekKey = keyView({ id: 'd1', host: 'api.deepseek.com', sends_reasoning: true });
+    const otherKey = keyView({ id: 'o1', host: 'api.other.example' });
+    expect(reasoningSetting(providerView({ keys: [deepseekKey, keyView({ ...deepseekKey, id: 'd2', host: 'deepseek.com' })] })).value).toBe(
+      'On automatically for DeepSeek’s API',
+    );
+    expect(reasoningSetting(providerView({ keys: [deepseekKey, otherKey] }))).toEqual({
+      key: 'Reasoning',
+      value: 'On for keys on deepseek.com, off for the others',
+      note: 'Set send_reasoning = true in andaime.toml to send reasoning back to every key',
+    });
+    expect(reasoningSetting(providerView({ keys: [{ ...deepseekKey, enabled: false }, otherKey] })).value).toBe('Off: reasoning is not sent back');
+    // Explicit keys exist but all are disabled: the controller sends no reasoning, so say Off.
+    expect(reasoningSetting(providerView({ keys: [{ ...deepseekKey, enabled: false }] }))).toEqual({
+      key: 'Reasoning',
+      value: 'Off: reasoning is not sent back',
+      note: 'Most providers reject the field; set send_reasoning = true in andaime.toml if this server needs it',
+    });
+    const set = accountSettings(pooledPage({ keys: [deepseekKey] }), must(pooledPage().accounts[0]));
+    expect(set.find((x) => x.key === 'Key d1')?.note).toContain('sends reasoning back');
+  });
+
+  it('finds a provider under the account its keys bill to', () => {
+    const keys = [
+      keyView({ id: 'k1', api_key_env: 'P_MAIN', host: 'api.p.example', billing_account: 'p' }),
+      keyView({ id: 'k2', api_key_env: 'P_SECOND', host: 'eu.p.example', billing_account: 'second', sends_reasoning: true }),
+    ];
+    const page = pooledPage({ keys });
+    const main = must(page.accounts[0]);
+    const second = { ...main, id: 'second', providers: ['p'] };
+    const split: ProvidersPage = { ...page, accounts: [main, second] };
+    expect(accountCard(split, second).env).toBe('P_SECOND');
+    const set = accountSettings(split, second);
+    expect(set.find((x) => x.key === 'Endpoint')).toEqual({ key: 'Endpoint', value: 'eu.p.example', mono: true });
+    expect(set.find((x) => x.key === 'API key')?.value).toBe('P_SECOND');
+    expect(set.find((x) => x.key === 'Key k1')).toBeUndefined();
+    expect(set.find((x) => x.key === 'Key k2')?.note).toContain('sends reasoning back');
+  });
+});
+
 describe('the rate chart', () => {
   it('draws the allowed rate as steps, the used rate as a line, and marks the minutes with 429s', () => {
-    const g = must(rateChart(account('driftwood').history, 2));
-    expect(g.yMax).toBeCloseTo(2.3);
+    const g = must(rateChart(account('driftwood').history, 4));
+    expect(g.yMax).toBeCloseTo(4.6);
     expect(g.top).toBe(31.2);
     expect(g.allowed.startsWith(`M${CHART.left} 31.2H28.1V31.2`)).toBe(true);
-    // The cut to 1.6 at the 18th minute.
-    expect(g.allowed).toContain('H350.3V54.2');
+    // The cut to 3.6 at the 18th minute.
+    expect(g.allowed).toContain('H350.3V42.7');
     expect(g.used.split(' ')).toHaveLength(30);
-    expect(g.used.split(' ')[0]).toBe('8,42.7');
+    expect(g.used.split(' ')[0]).toBe('8,94.3');
     expect(g.cuts).toEqual([350.3, 451, 551.7]);
     expect(rateChart(account('driftwood').history.slice(0, 1), 2)).toBeNull();
     const idle = must(rateChart([{ at: 0, rps: 0, used_rps: 0, rate_limited: 0 }, { at: 1, rps: 0, used_rps: 0, rate_limited: 0 }], 0));
@@ -148,7 +332,7 @@ describe('the rate chart', () => {
 
   it('puts the chart in words', () => {
     expect(chartSummary(account('driftwood'))).toBe(
-      'Over the last 30 minutes the allowed rate was between 1.6 and 2 requests a second, 1.9 used on average, with 429s in 3 minutes. Now 1.6.',
+      'Over the last 30 minutes the allowed rate was between 3.6 and 4 requests a second, 1.9 used on average, with 429s in 3 minutes. Now 3.6.',
     );
     expect(chartSummary(account('deepseek'))).toBe('Over the last 30 minutes the allowed rate was 2 requests a second, 0.6 used on average, with no 429. Now 2.');
     expect(chartSummary({ ...account('deepseek'), history: [] })).toBe('Not enough history yet.');
@@ -173,7 +357,7 @@ describe('lanes and models', () => {
         title: 'Bulk lane · driftwood',
         text: '24 of 24 streams in use',
         share: 100,
-        reserve: { n: 4, used: 0 },
+        reserve: { n: 8, used: 0 },
         waiting: '14 turns waiting: 3 on the critical path, 9 normal, 2 improvement; the longest for 42 s.',
       },
     ]);

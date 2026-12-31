@@ -135,6 +135,39 @@ fn sent_back_work_goes_to_another_agent_when_its_owner_does_not_come_for_it() {
 }
 
 #[test]
+fn sent_back_owner_must_fit_the_cluster_and_not_by() {
+    let now = andaime_store::now_ms();
+    let mut back = task("T-001", 1, "normal", TaskState::SentBack, &["src/**"]);
+    back.owner = Some("builder-01".into());
+    let owner = agent("builder-01", "w-1");
+    let other = agent("builder-02", "w-1");
+    let (online, none) = (set(&["w-1"]), set(&[]));
+    let given = |task: &TaskRow, agents: &[AgentRow], updated_at: i64| -> Vec<String> {
+        let tasks = [TaskRow { updated_at, ..task.clone() }];
+        let picks = assign(&tasks, agents, &online, &none, &none, LeasePolicy::Legacy);
+        let summary = analyze_blockers(&tasks, agents, &online, &none, &none, LeasePolicy::Legacy);
+        assert_eq!(picks.len(), summary.runnable, "the analysis says what a pass does");
+        picks.into_iter().map(|p| p.agent).collect()
+    };
+    // Normal fast path: the owner that fits its cluster and is not in not_by goes first at once.
+    let fitting = [owner.clone(), other.clone()];
+    assert_eq!(given(&back, &fitting, now), ["builder-01"]);
+
+    // An owner that moved to another cluster cannot take the work, nor keep it fresh.
+    let away = AgentRow { cluster: "web".into(), ..owner.clone() };
+    let agents = [away, other.clone()];
+    assert!(given(&back, &agents, now).is_empty(), "the wrong-cluster owner must not take it");
+    assert_eq!(given(&back, &agents, now - OWNER_WAIT_MS), ["builder-02"], "a fitting agent goes once aged");
+
+    // An owner of the cluster in not_by cannot take it either.
+    let mut excluded = back.clone();
+    excluded.data.not_by = vec!["builder-01".into()];
+    let agents = [owner, other];
+    assert!(given(&excluded, &agents, now).is_empty(), "the not_by owner must not take it");
+    assert_eq!(given(&excluded, &agents, now - OWNER_WAIT_MS), ["builder-02"], "a fitting agent goes once aged");
+}
+
+#[test]
 fn sent_back_work_on_the_path_does_not_wait_for_an_owner_at_work_elsewhere() {
     let now = andaime_store::now_ms();
     let mut other = task("T-009", 9, "normal", TaskState::Running, &["docs/**"]);

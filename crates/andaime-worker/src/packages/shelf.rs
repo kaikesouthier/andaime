@@ -5,7 +5,7 @@
 //! from there: a slow line carries each package once. Only whole files are kept.
 
 use super::Missed;
-use crate::caps::disk_mb;
+use crate::caps::disk;
 use hyper::body::Bytes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -398,9 +398,15 @@ impl Shelf {
         Ok(())
     }
 
+    /// Lets go of what was not wanted for longest until the rest fits. Safe to call again when the
+    /// disk has become short without a download in between.
+    pub(super) async fn sweep(&self) {
+        self.make_room().await;
+    }
+
     /// Lets go of what was not wanted for longest until the rest fits.
     async fn make_room(&self) {
-        let (free_mb, _) = disk_mb(&self.dir);
+        let free_mb = disk(&self.dir).free_mb;
         let gone = {
             let mut state = lock(&self.state);
             let mut held: u64 = state.kept.values().map(|k| k.bytes).sum();
@@ -424,7 +430,9 @@ impl Shelf {
             }
             gone
         };
-        tracing::info!(files = gone.len(), "the mirror let go of packages nobody wanted for longest");
+        if !gone.is_empty() {
+            tracing::info!(files = gone.len(), "the mirror let go of packages nobody wanted for longest");
+        }
         for key in gone {
             let _ = tokio::fs::remove_file(self.dir.join(format!("{key}.json"))).await;
             let _ = tokio::fs::remove_file(self.dir.join(&key)).await;

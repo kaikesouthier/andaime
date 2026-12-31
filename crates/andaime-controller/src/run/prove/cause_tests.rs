@@ -181,7 +181,7 @@ async fn where_nobody_finds_the_cause_the_test_is_looked_at_as_ever() {
     assert!(l.look().await.is_empty());
     assert_eq!(l.kit.script.requests(), 3);
     let doubt = Doubt::of(&l.kit.ctx, "A").await.unwrap();
-    assert_eq!(doubt.wrong, ["it types a name"]);
+    assert_eq!(doubt.wrong, ["it types a name (test/a.py)"]);
     let left = l.kit.ctx.store.meta(&format!("looks.{}", l.kit.ctx.run_id)).await.unwrap();
     assert_eq!(left.as_deref(), Some("[]"));
 }

@@ -387,6 +387,7 @@ fn shows(seen: &Seen) -> Result<(), String> {
         (ProofResult::NotStarted, _) => format!("The product did not come up this time: {said}"),
         (ProofResult::CouldNotAct, green) => format!("Step {} could not be carried out: {said}", green + 1),
         (ProofResult::Broken, _) => format!("The script broke, which says nothing about the product: {said}"),
+        (ProofResult::TimedOut, _) => format!("The build did not end in time, which says nothing yet: {said}"),
     })
 }
 

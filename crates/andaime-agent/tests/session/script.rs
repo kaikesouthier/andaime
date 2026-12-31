@@ -27,11 +27,27 @@ pub(super) struct Script {
     id: String,
     answers: Mutex<VecDeque<Answer>>,
     seen: Mutex<Vec<ChatRequest>>,
+    /// Whether this stands for a provider that passes assistant reasoning back with tools.
+    replays_reasoning: bool,
 }
 
 impl Script {
     pub(super) fn new(id: &str, answers: Vec<Answer>) -> Arc<Self> {
-        Arc::new(Self { id: id.into(), answers: Mutex::new(answers.into()), seen: Mutex::new(Vec::new()) })
+        Self::building(id, answers, false)
+    }
+
+    /// A provider whose client passes assistant reasoning back when tools are offered.
+    pub(super) fn replays(id: &str, answers: Vec<Answer>) -> Arc<Self> {
+        Self::building(id, answers, true)
+    }
+
+    fn building(id: &str, answers: Vec<Answer>, replays_reasoning: bool) -> Arc<Self> {
+        Arc::new(Self {
+            id: id.into(),
+            answers: Mutex::new(answers.into()),
+            seen: Mutex::new(Vec::new()),
+            replays_reasoning,
+        })
     }
 
     pub(super) fn seen(&self) -> Vec<ChatRequest> {
@@ -43,6 +59,10 @@ impl Script {
 impl Provider for Script {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    fn sends_reasoning(&self) -> bool {
+        self.replays_reasoning
     }
 
     async fn stream(&self, req: ChatRequest, _cancel: CancellationToken) -> Result<EventStream, ProviderError> {

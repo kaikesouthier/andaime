@@ -371,7 +371,10 @@ pub fn task_json(service: Service, t: &Task) -> Result<Value, String> {
 }
 
 fn client(no_proxy: bool) -> Result<reqwest::Client, String> {
-    let builder = reqwest::Client::builder().timeout(Duration::from_secs(30));
+    // No redirect is followed: the key travels in the POST body, and a 307/308 would replay it
+    // to another origin. A redirect answer fails instead.
+    let builder =
+        reqwest::Client::builder().timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none());
     // A test endpoint is on this machine: never let a proxy in the environment stand in the way.
     let builder = if no_proxy { builder.no_proxy() } else { builder };
     builder.build().map_err(|e| format!("could not start the HTTP client: {e}"))
@@ -413,6 +416,9 @@ async fn post(c: &reqwest::Client, url: &str, body: &Value) -> Result<Value, Str
         .await
         .map_err(|e| format!("could not reach the solving service: {}", without_url(&e)))?;
     let status = resp.status();
+    if status.is_redirection() {
+        return Err(format!("the solving service answered HTTP {status} with a redirect; it is not followed"));
+    }
     let text =
         resp.text().await.map_err(|e| format!("could not read the solving service's answer: {}", without_url(&e)))?;
     serde_json::from_str(&text)

@@ -12,6 +12,57 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::time::Instant;
 
+/// Enrolls a worker and stores one look of the demo run's builder at a page with a picture.
+pub(crate) async fn seed_shot(store: &andaime_store::Store) {
+    let token =
+        andaime_store::NewToken { id: "t1", secret: "s", label: "", max_uses: 1, ttl: Duration::from_secs(600) };
+    store.create_token(token).await.unwrap();
+    let caps = serde_json::json!({
+        "os": "linux", "arch": "x86_64", "hostname": "vm", "cpus": 8, "memory_mb": 16_384,
+        "disk_free_mb": 1, "isolation": "vm", "tools": [], "labels": [], "slots": 1
+    });
+    let enrolled = store
+        .enroll_worker(
+            andaime_store::Enrollment {
+                token_id: "t1".into(),
+                secret: "s".into(),
+                name: "vm".into(),
+                capabilities: caps,
+            },
+            |id| Ok((String::new(), format!("fp-{id}"))),
+        )
+        .await
+        .unwrap();
+    let andaime_store::EnrollOutcome::Enrolled { worker_id, .. } = enrolled else {
+        panic!("the worker was not enrolled: {enrolled:?}");
+    };
+    let run = store.current_run("demo").await.unwrap().id;
+    let agent = "builder-01";
+    let new =
+        andaime_store::NewAgent { id: agent.into(), run_id: run, cluster: "store".into(), role: "builder".into() };
+    store.upsert_agent(new).await.unwrap();
+    let id = "builder-01.1.1.0";
+    store
+        .create_exec(andaime_store::NewExec {
+            id: Some(id.into()),
+            worker_id,
+            tool: "look".into(),
+            input: serde_json::json!({"port": 1}),
+            cwd: Some(format!("agents/{agent}/T-1")),
+            timeout_secs: 60,
+            requested_by: agent.into(),
+        })
+        .await
+        .unwrap();
+    let picture = andaime_core::Picture {
+        label: "/en/pricing at 1440 px, light".into(),
+        file: Some("f.jpg".into()),
+        ..andaime_core::Picture::default()
+    };
+    let out = andaime_core::ToolOutput::ok("seen").with_images(vec![picture]);
+    store.finish_exec(id, &out, 1).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_one_live_socket_multiplexes_watch_subscriptions_and_requests() {
     let rig = Rig::start(true).await;
@@ -69,6 +120,7 @@ async fn the_one_live_socket_multiplexes_watch_subscriptions_and_requests() {
 async fn the_live_socket_enforces_permissions_revalidates_and_closes_on_revocation() {
     let rig = Rig::start(true).await;
     rig.seed().await;
+    seed_shot(&rig.store).await;
     let s = &rig.store;
     s.create_user(NewUser {
         id: "u-viewer",
@@ -94,6 +146,11 @@ async fn the_live_socket_enforces_permissions_revalidates_and_closes_on_revocati
         rig.shutdown.clone(),
     ));
     let mut live = LiveSocket::connect_cookie(port, "viewer-cookie").await;
+
+    // The member's Overview keeps its agents' page shots, without the accounts' spend.
+    let overview = live.until(|m| m["type"] == "overview").await;
+    assert_eq!(overview["data"]["shots"][0]["page"], "/pricing", "{overview}");
+    assert!(overview["data"].get("spend").is_none(), "{overview}");
 
     // A viewer reads project pages.
     live.send(r#"{"type":"request","id":"r1","op":"agents","args":{}}"#).await;

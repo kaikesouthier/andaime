@@ -14,7 +14,7 @@ use std::sync::Arc;
 struct Project {
     python: bool,
     pytest_config: bool,
-    tests_dir: bool,
+    tests_dir: Option<&'static str>,
     cargo: bool,
     package_json: Option<String>,
     go: bool,
@@ -31,10 +31,9 @@ pub(super) fn detect_command(guard: &PathGuard, cwd: &Path, env: &Environment) -
             return Ok(format!("{py} -m pytest -q"));
         }
         if let Some(py) = env.python() {
-            return Ok(if project.tests_dir {
-                format!("{py} -m unittest discover -s tests -v")
-            } else {
-                format!("{py} -m unittest discover -v")
+            return Ok(match project.tests_dir {
+                Some(dir) => format!("{py} -m unittest discover -s {dir} -v"),
+                None => format!("{py} -m unittest discover -v"),
             });
         }
         problems.push("Python tests were found but neither python3 nor python is installed".to_owned());
@@ -54,6 +53,8 @@ pub(super) fn detect_command(guard: &PathGuard, cwd: &Path, env: &Environment) -
             problems.push("package.json has a test script but npm is not installed".to_owned());
         } else if project.node_tests && env.has_command("node") {
             return Ok("node --test".to_owned());
+        } else if project.node_tests {
+            problems.push("Node test files were found but node is not installed".to_owned());
         } else {
             problems.push("package.json has no \"test\" script".to_owned());
         }
@@ -110,14 +111,19 @@ fn inspect_project(guard: &PathGuard, cwd: &Path) -> Result<Project, String> {
     project.package_json = marker("package.json");
     project.go = has("go.mod");
     project.makefile = marker("Makefile").or_else(|| marker("makefile")).or_else(|| marker("GNUmakefile"));
-    project.tests_dir = has("tests") || has("test");
+    project.tests_dir = if marker_is_dir(guard, cwd, "tests") {
+        Some("tests")
+    } else if marker_is_dir(guard, cwd, "test") {
+        Some("test")
+    } else {
+        None
+    };
     // A bounded walk finds Python and Node test files without following links or leaving the folder.
     let guard_arc = Arc::new(guard.clone());
     let mut builder = walk::builder(cwd, &guard_arc, true);
     builder.max_depth(Some(2));
     let cancel = tokio_util::sync::CancellationToken::new();
     let mut walk = Walk::new(&builder, 3000, &cancel);
-    let mut python_files = 0usize;
     let mut python_tests = 0usize;
     let mut node_tests = 0usize;
     while let Ok(Some(entry)) = walk.next_entry() {
@@ -126,13 +132,16 @@ fn inspect_project(guard: &PathGuard, cwd: &Path) -> Result<Project, String> {
         }
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         if walk::is_dir(&entry) {
-            if name == "tests" || name == "test" {
-                project.tests_dir = true;
+            if entry.depth() == 1 {
+                if name == "tests" {
+                    project.tests_dir = Some("tests");
+                } else if name == "test" && project.tests_dir.is_none() {
+                    project.tests_dir = Some("test");
+                }
             }
             continue;
         }
         if name.ends_with(".py") {
-            python_files += 1;
             if name.starts_with("test_") || name.ends_with("_test.py") || name == "conftest.py" {
                 python_tests += 1;
             }
@@ -146,11 +155,7 @@ fn inspect_project(guard: &PathGuard, cwd: &Path) -> Result<Project, String> {
             node_tests += 1;
         }
     }
-    project.python = has_python_marker || python_files > 0;
-    if python_tests > 0 {
-        project.python = true;
-        project.tests_dir = true;
-    }
+    project.python = has_python_marker || python_tests > 0;
     project.node_tests = node_tests > 0;
     Ok(project)
 }
@@ -158,6 +163,11 @@ fn inspect_project(guard: &PathGuard, cwd: &Path) -> Result<Project, String> {
 fn marker_exists(guard: &PathGuard, cwd: &Path, rel: &str) -> bool {
     let Ok(path) = guard.resolve(cwd, rel) else { return false };
     Target::new(guard, &path, false).and_then(|t| t.metadata()).is_ok_and(|m| m.is_some())
+}
+
+fn marker_is_dir(guard: &PathGuard, cwd: &Path, rel: &str) -> bool {
+    let Ok(path) = guard.resolve(cwd, rel) else { return false };
+    Target::new(guard, &path, false).and_then(|t| t.metadata()).is_ok_and(|m| m.is_some_and(|m| m.is_dir()))
 }
 
 fn marker_text(guard: &PathGuard, cwd: &Path, rel: &str) -> Option<String> {
@@ -173,13 +183,13 @@ fn marker_text(guard: &PathGuard, cwd: &Path, rel: &str) -> Option<String> {
 }
 
 fn package_has_test_script(package: &str) -> bool {
-    if let Ok(value) = serde_json::from_str::<Value>(package)
-        && let Some(script) = value.pointer("/scripts/test").and_then(Value::as_str)
-    {
-        return !script.trim().is_empty();
+    match serde_json::from_str::<Value>(package) {
+        Ok(value) => {
+            value.pointer("/scripts/test").and_then(Value::as_str).is_some_and(|script| !script.trim().is_empty())
+        }
+        // A malformed or commented package.json still counts when it plainly names a test script.
+        Err(_) => package.contains("\"test\""),
     }
-    // A malformed or commented package.json still counts when it plainly names a test script.
-    package.contains("\"test\"")
 }
 
 fn makefile_has_test_target(makefile: &str) -> bool {

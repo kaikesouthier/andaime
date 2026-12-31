@@ -73,11 +73,11 @@ async fn a_product_that_asks_what_only_a_stand_in_has_is_told_of_once() {
     build.data.outcome = Some("A".into());
 
     assert_eq!(
-        brought(ctx, &sha, &changed).await.unwrap(),
+        doors_in(ctx, &sha, &changed).await.unwrap(),
         [("mail.py".to_owned(), "send(url + '/_test/send')".to_owned())]
     );
-    assert!(brought(ctx, &sha, &["shop.py".to_owned()]).await.unwrap().is_empty(), "the others are not this change's");
-    assert!(brought(ctx, "not-a-commit", &changed).await.unwrap().is_empty());
+    assert!(doors_in(ctx, &sha, &["shop.py".to_owned()]).await.unwrap().is_empty(), "the others are not this change's");
+    assert!(doors_in(ctx, "not-a-commit", &changed).await.unwrap().is_empty());
 
     let told = asked_once(ctx, &build, &sha, &changed).await.unwrap().unwrap();
     assert!(told.is_error && told.content.contains("- `mail.py`: `send(url + '/_test/send')`"), "{}", told.content);
@@ -97,8 +97,11 @@ async fn a_door_that_main_had_when_the_work_began_is_not_brought_by_it() {
     let changed = ["web.py".to_owned()];
     let from = |branch: &str| l.git.rev(branch).unwrap();
     l.git.commit_all_on(&from("main"), "main", &[("web.py", "print('no door')\n")]);
-    assert!(brought(ctx, &from("side"), &changed).await.unwrap().is_empty(), "main took it out, and so will the merge");
+    assert!(
+        doors_in(ctx, &from("side"), &changed).await.unwrap().is_empty(),
+        "main took it out, and so will the merge"
+    );
     // Whoever begins at main as it is now and puts it back does bring it.
     l.git.commit_all_on(&from("main"), "later", &[("web.py", work.as_str())]);
-    assert_eq!(brought(ctx, &from("later"), &changed).await.unwrap(), [("web.py".to_owned(), door.trim().to_owned())]);
+    assert_eq!(doors_in(ctx, &from("later"), &changed).await.unwrap(), [("web.py".to_owned(), door.trim().to_owned())]);
 }

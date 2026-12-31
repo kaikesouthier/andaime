@@ -58,8 +58,9 @@ pub struct OpenAiConfig {
     /// Bound on waiting for the response headers, and for each next chunk of the body. An answer that
     /// has begun may go without data for three times as long while keep-alives come.
     pub idle_timeout: Duration,
-    /// Send assistant reasoning back as `reasoning_content` (DeepSeek's thinking mode within a
-    /// tool loop needs it; most other providers reject the field).
+    /// Send assistant reasoning back as `reasoning_content` on every assistant message when tools
+    /// are offered (DeepSeek's thinking mode within a tool loop needs it, using `""` where none
+    /// was stored; most other providers reject the field).
     pub send_reasoning: bool,
 }
 
@@ -94,6 +95,8 @@ pub struct OpenAiClient {
     send_reasoning: bool,
     /// The models that refused `max_tokens` and asked for `max_completion_tokens`.
     renamed: Mutex<BTreeSet<String>>,
+    /// The models whose thinking mode refused a forced `tool_choice`.
+    no_tool_choice: Mutex<BTreeSet<String>>,
 }
 
 impl fmt::Debug for OpenAiClient {
@@ -184,6 +187,7 @@ impl OpenAiClient {
             idle_timeout,
             send_reasoning,
             renamed: Mutex::default(),
+            no_tool_choice: Mutex::default(),
         })
     }
 
@@ -232,19 +236,37 @@ fn wants_the_newer_name(e: &ProviderError) -> bool {
     matches!(e, ProviderError::Status { status: 400 | 422, message, .. } if message.contains("max_completion_tokens"))
 }
 
+/// Whether the server refused a forced `tool_choice` because this model is in a thinking mode
+/// that does not accept one (DeepSeek's refuses both `required` and a named choice). Both the
+/// field and the mode must be named, so no other 400 is retried.
+fn refuses_tool_choice(e: &ProviderError) -> bool {
+    let ProviderError::Status { status: 400, message, .. } = e else { return false };
+    let message = message.to_ascii_lowercase();
+    message.contains("tool_choice") && (message.contains("thinking") || message.contains("reasoning"))
+}
+
 #[async_trait]
 impl Provider for OpenAiClient {
     fn id(&self) -> &str {
         &self.id
     }
 
+    fn sends_reasoning(&self) -> bool {
+        self.send_reasoning
+    }
+
     async fn stream(&self, req: ChatRequest, cancel: CancellationToken) -> Result<EventStream, ProviderError> {
-        let encoded = |renamed: bool| {
-            serde_json::to_vec(&ChatBody::new(&req, self.send_reasoning).renamed(renamed))
-                .map_err(|e| ProviderError::Encode(e.to_string()))
+        let forced_choice = !req.tools.is_empty() && !req.tool_choice.is_auto();
+        let encoded = |renamed: bool, omit_tool_choice: bool| {
+            serde_json::to_vec(
+                &ChatBody::new(&req, self.send_reasoning).renamed(renamed).without_tool_choice(omit_tool_choice),
+            )
+            .map_err(|e| ProviderError::Encode(e.to_string()))
         };
-        let renamed = self.renamed.lock().unwrap_or_else(PoisonError::into_inner).contains(&req.model);
-        let body = encoded(renamed)?;
+        let mut renamed = self.renamed.lock().unwrap_or_else(PoisonError::into_inner).contains(&req.model);
+        let mut omit_tool_choice =
+            self.no_tool_choice.lock().unwrap_or_else(PoisonError::into_inner).contains(&req.model);
+        let mut body = encoded(renamed, omit_tool_choice)?;
         tracing::debug!(
             provider = %self.id,
             model = %req.model,
@@ -253,15 +275,29 @@ impl Provider for OpenAiClient {
             bytes = body.len(),
             "starting a completion"
         );
-        let response = match self.post(body, &cancel).await {
-            // Nothing was written for a request that was refused, so it is asked again at once, and
-            // from now on this model's requests say it the way it wants.
-            Err(e) if !renamed && req.max_tokens.is_some() && wants_the_newer_name(&e) => {
-                tracing::info!(provider = %self.id, model = %req.model, "this model wants max_completion_tokens");
-                self.renamed.lock().unwrap_or_else(PoisonError::into_inner).insert(req.model.clone());
-                self.post(encoded(true)?, &cancel).await?
+        let response = loop {
+            match self.post(body, &cancel).await {
+                // Nothing was written for a request that was refused, so it is asked again at once
+                // with that one thing changed, and from now on this model's requests say it the
+                // way it wants. Each refusal is remembered per model and retried once.
+                Err(e) if !renamed && req.max_tokens.is_some() && wants_the_newer_name(&e) => {
+                    tracing::info!(provider = %self.id, model = %req.model, "this model wants max_completion_tokens");
+                    self.renamed.lock().unwrap_or_else(PoisonError::into_inner).insert(req.model.clone());
+                    renamed = true;
+                    body = encoded(renamed, omit_tool_choice)?;
+                }
+                Err(e) if !omit_tool_choice && forced_choice && refuses_tool_choice(&e) => {
+                    tracing::info!(
+                        provider = %self.id,
+                        model = %req.model,
+                        "this model's thinking mode refuses a forced tool_choice; leaving it out"
+                    );
+                    self.no_tool_choice.lock().unwrap_or_else(PoisonError::into_inner).insert(req.model.clone());
+                    omit_tool_choice = true;
+                    body = encoded(renamed, omit_tool_choice)?;
+                }
+                answered => break answered?,
             }
-            answered => answered?,
         };
         let pump = Pump {
             provider: self.id.clone(),

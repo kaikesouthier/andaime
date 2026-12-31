@@ -1,7 +1,9 @@
 //! Providers that cannot be built, are tied to a project or refuse the key.
 
 use super::*;
+use crate::run::models::KeyState;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
 fn a_provider_that_cannot_be_built_stops_only_the_projects_that_name_it() {
@@ -59,7 +61,20 @@ async fn a_tied_projects_texts_go_nowhere_else() {
 }
 
 /// A client whose key the provider refuses.
-struct Refused;
+struct Refused {
+    status: u16,
+    asked: AtomicUsize,
+}
+
+impl Refused {
+    fn new(status: u16) -> Arc<Self> {
+        Arc::new(Self { status, asked: AtomicUsize::new(0) })
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
 
 #[async_trait]
 impl Provider for Refused {
@@ -68,39 +83,59 @@ impl Provider for Refused {
     }
 
     async fn stream(&self, _: ChatRequest, _: CancellationToken) -> Result<EventStream, ProviderError> {
-        Err(ProviderError::Status { status: 401, message: "no such key".into(), retry_after: None })
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Err(ProviderError::Status { status: self.status, message: "no such key".into(), retry_after: None })
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refused_key_is_skipped_by_every_project_until_a_run_starts() {
-    let config = Config::parse(
-        r#"
-        [providers.acct]
-        base_url = "http://127.0.0.1:9/v1"
-        model = "m"
-        [providers.acct.limits]
-        max_rps = 1000
-        [[providers.acct.keys]]
-        id = "k1"
-        api_key_env = "K1"
-        [[providers.acct.keys]]
-        id = "k2"
-        api_key_env = "K2"
-        [roles]
-        worker = { provider = "acct", model = "m" }
-        "#,
-    )
-    .unwrap();
-    let budget = Arc::new(Budget::new(&config, &Env::default(), ManualClock::new(NOON) as Arc<dyn Clock>));
-    let good = Account::new(Some(Duration::from_secs(1)));
-    let key = |id: &str, client: Arc<dyn Provider>| (("acct".to_owned(), id.to_owned()), client);
-    let clients = BTreeMap::from([key("k1", Arc::new(Refused)), key("k2", good)]);
-    let hub = ModelHub::with_pool_clients(&config, &clients, &[], budget).unwrap();
-    let refused = || hub.key_statuses().iter().map(|k| k.quarantined).collect::<Vec<_>>();
-    let a = join(&hub, &config, "a", 1.0);
-    turn(&a, ModelRole::Worker, Priority::Normal).await.unwrap();
-    assert_eq!(refused(), [true, false], "seen once, and so for every project");
-    let _b = join(&hub, &config, "b", 1.0);
-    assert_eq!(refused(), [false, false], "a run that starts tries it again");
+async fn a_refused_key_is_skipped_by_every_project_and_is_not_reset_by_a_run_start() {
+    for status in [401, 403] {
+        let config = Config::parse(
+            r#"
+            [providers.acct]
+            base_url = "http://127.0.0.1:9/v1"
+            model = "m"
+            [providers.acct.limits]
+            max_rps = 1000
+            [[providers.acct.keys]]
+            id = "k1"
+            api_key_env = "K1"
+            [[providers.acct.keys]]
+            id = "k2"
+            api_key_env = "K2"
+            [roles]
+            worker = { provider = "acct", model = "m" }
+            "#,
+        )
+        .unwrap();
+        let (budget, _booked) = Budget::listened(&config, &Env::default(), ManualClock::new(NOON) as Arc<dyn Clock>);
+        let refused = Refused::new(status);
+        let good = Account::new(Some(Duration::from_secs(1)));
+        let key = |id: &str, client: Arc<dyn Provider>| (("acct".to_owned(), id.to_owned()), client);
+        let clients = BTreeMap::from([
+            key("k1", Arc::clone(&refused) as Arc<dyn Provider>),
+            key("k2", Arc::clone(&good) as Arc<dyn Provider>),
+        ]);
+        let hub = ModelHub::with_pool_clients(&config, &clients, &[], budget).unwrap();
+        let states = || hub.key_statuses().into_iter().map(|k| k.state).collect::<Vec<_>>();
+        let a = join(&hub, &config, "a", 1.0);
+        turn(&a, ModelRole::Worker, Priority::Normal).await.unwrap();
+        assert_eq!(refused.asked(), 1);
+        let keys = hub.key_statuses();
+        let k1 = keys.iter().find(|k| k.id == "k1").unwrap();
+        assert_eq!((k1.state, k1.quarantined, k1.attempts, k1.retry_in_ms), (KeyState::Refused, true, 0, None));
+        assert!(
+            k1.reason.as_deref().is_some_and(|r| r.contains(&format!("HTTP {status}")) && r.contains("no such key")),
+            "{k1:?}"
+        );
+        assert_eq!(states(), [KeyState::Refused, KeyState::Ready]);
+        // A new run does not try the refused key again; nor does a balance check change a refusal.
+        let b = join(&hub, &config, "b", 1.0);
+        turn(&b, ModelRole::Worker, Priority::Normal).await.unwrap();
+        assert_eq!(refused.asked(), 1, "a run start does not retry a refused key");
+        assert_eq!(hub.retry_unpaid_for_account("acct"), 0);
+        assert_eq!(states(), [KeyState::Refused, KeyState::Ready]);
+        assert_eq!(good.starts("a") + good.starts("b"), 2);
+    }
 }

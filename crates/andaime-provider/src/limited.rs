@@ -44,7 +44,8 @@ mod testkit;
 
 pub use booking::{UsageSink, booked_role, booked_to};
 pub use estimate::{
-    IMAGE_TOKENS, estimate_output_tokens, estimate_prompt_tokens, estimate_text_tokens, estimate_tokens,
+    IMAGE_TOKENS, estimate_output_tokens, estimate_prompt_tokens, estimate_prompt_tokens_for, estimate_text_tokens,
+    estimate_tokens, estimate_tokens_for,
 };
 pub use slot::Slot;
 
@@ -89,6 +90,9 @@ pub struct LimitedProvider {
     sink: Option<Arc<dyn UsageSink>>,
     /// The name of the key it sends, for the log.
     key: String,
+    /// The selected key's configured id, carried to the [`UsageSink`]; `None` for a legacy
+    /// provider without explicit keys.
+    usage_key: Option<String>,
     /// How fast each model answered lately.
     paces: Arc<Paces>,
 }
@@ -143,6 +147,8 @@ struct Out<'a> {
     role: UsageRole,
     provider: &'a str,
     model: &'a str,
+    /// The selected key's configured id; `None` for a legacy provider.
+    key: Option<&'a str>,
     ceiling: Ceiling,
     /// The last usage the server reported.
     reported: Option<Usage>,
@@ -155,7 +161,7 @@ impl Out<'_> {
     fn fail(&mut self, usage: Option<Usage>) {
         self.settled = true;
         if let (Some(sink), Some(usage)) = (self.sink, usage) {
-            sink.book(self.role, self.provider, self.model, &usage);
+            sink.book(self.role, self.provider, self.model, self.key, &usage);
         }
     }
 
@@ -173,7 +179,7 @@ impl Drop for Out<'_> {
         let usage = self.reported.unwrap_or_else(|| self.ceiling.most());
         tracing::debug!(provider = %self.provider, model = %self.model, "a request dropped while out: booked at most");
         if let Some(sink) = self.sink {
-            sink.book(self.role, self.provider, self.model, &usage);
+            sink.book(self.role, self.provider, self.model, self.key, &usage);
         }
     }
 }
@@ -190,14 +196,19 @@ impl LimitedProvider {
             max_attempts: max_attempts.max(1),
             sink: None,
             key: "default".to_owned(),
+            usage_key: None,
             paces: Arc::default(),
         }
     }
 
-    /// Names the key `inner` sends, for the log: its configured id, never the key itself.
+    /// Names the key `inner` sends, for the log and for the usage it books: its configured id,
+    /// never the key itself. Legacy providers without explicit keys never call it, so their
+    /// bookings carry no key.
     #[must_use]
     pub fn with_key_name(mut self, name: impl Into<String>) -> Self {
-        self.key = name.into();
+        let name = name.into();
+        self.usage_key = Some(name.clone());
+        self.key = name;
         self
     }
 
@@ -294,20 +305,30 @@ impl LimitedProvider {
         trace: &mut RequestTrace,
     ) -> Result<EventStream, ProviderError> {
         trace.wait_for_start(&self.key);
+        let send_reasoning = self.inner.sends_reasoning();
+        let (estimate, again) = (estimate_tokens_for(req, send_reasoning), trace.was_refused());
+        let turn = async {
+            match again {
+                true => self.limiter.acquire_again(self.lane, estimate).await,
+                false => self.limiter.acquire(self.lane, estimate).await,
+            }
+        };
         let mut permit = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(ProviderError::Cancelled),
             () = slot.withdrawn() => return Err(ProviderError::Cancelled),
-            permit = self.limiter.acquire(self.lane, estimate_tokens(req)) => permit,
+            permit = turn => permit,
         };
+        slot.goes_out();
         trace.sent(&self.paces);
-        let ceiling = Ceiling::of(req);
+        let ceiling = Ceiling::of_for(req, send_reasoning);
         let mut out = Out {
             sink: self.sink.as_deref(),
             // Read inside the caller's scope: an attempt dropped later books to it too.
             role: booked_role(),
             provider: self.inner.id(),
             model: &req.model,
+            key: self.usage_key.as_deref(),
             ceiling,
             reported: None,
             settled: false,
@@ -387,6 +408,14 @@ impl LimitedProvider {
 impl Provider for LimitedProvider {
     fn id(&self) -> &str {
         self.inner.id()
+    }
+
+    fn sends_reasoning(&self) -> bool {
+        self.inner.sends_reasoning()
+    }
+
+    fn stream_capacity(&self) -> Option<u32> {
+        Some(self.limiter.effective_concurrency())
     }
 
     fn load(&self) -> ProviderLoad {

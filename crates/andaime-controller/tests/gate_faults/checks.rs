@@ -2,9 +2,9 @@
 
 use crate::world::world;
 use andaime_controller::run::dispatch::assign;
-use andaime_controller::run::gate::{Gate, GateExec, Step};
+use andaime_controller::run::gate::{Gate, GateExec, HOLD_AFTER, Step};
 use andaime_controller::run::{Check, RunCtx};
-use andaime_store::{AgentRow, AgentState, AttemptState, TaskState};
+use andaime_store::{AgentRow, AgentState, AttemptState, FailureClass, GateState, TaskState};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -90,4 +90,56 @@ async fn a_done_test_that_ran_no_test_sends_the_task_back() {
     assert_eq!(w.task("T-001").await.state, TaskState::SentBack);
     let reason = w.ctx.store.gate_reason("T-001").await.unwrap().unwrap();
     assert!(reason.contains("`done-test` failed") && reason.contains("ran no test"), "{reason}");
+}
+
+/// A configured check that cannot run in the worker's environment is not the task's fault: the
+/// entry waits, is charged no send-back, and after `HOLD_AFTER` such faults in a row is held and
+/// the overseer told. The first environment fault is still announced at once.
+#[tokio::test]
+async fn environment_faults_are_bounded_and_held_without_charging_the_task() {
+    let mut w = world(None, 3, 50).await;
+    w.fake
+        .shell
+        .lock()
+        .unwrap()
+        .insert("cargo build".into(), ("sh: 1: cargo: not found\n[exit code: 127]".into(), 127));
+    let before = w.main();
+    let mut gate = w.gate();
+    for _ in 1..HOLD_AFTER {
+        let step = gate.step().await.unwrap();
+        assert!(matches!(&step, Step::Wait(why) if why.contains("could not run in the gate environment")), "{step:?}");
+        let t = w.task("T-001").await;
+        assert_eq!((t.state, t.data.send_backs), (TaskState::Gate, 0), "not held or charged before the bound");
+    }
+    assert_eq!(gate.step().await.unwrap(), Step::Done, "held at the last try");
+    assert_eq!(w.main(), before, "main never moved");
+    let t = w.task("T-001").await;
+    assert_eq!((t.state, t.data.send_backs), (TaskState::Paused, 0), "held, never sent back");
+    let entry = w.entry().await;
+    assert_eq!(entry.state, GateState::SentBack, "the held entry is closed");
+    assert!(entry.reason.contains("could not check T-001 5 times in a row"), "{}", entry.reason);
+    let attempts = w.ctx.store.gate_attempts(entry.id).await.unwrap();
+    assert_eq!(attempts.len(), usize::try_from(HOLD_AFTER).unwrap(), "one attempt per try");
+    let last = attempts.iter().max_by_key(|a| a.attempt_no).unwrap();
+    assert_eq!((last.cause.as_str(), last.failures), ("env_command_not_found", HOLD_AFTER));
+    let failure = t.data.last_failure.clone().expect("the hold records its real cause");
+    assert_eq!(
+        (failure.class, failure.cause.as_str(), failure.attempt_id),
+        (FailureClass::Environment, "env_command_not_found", Some(last.id))
+    );
+    assert_eq!(t.data.held_for, vec![failure]);
+    assert!(t.data.recovery_escalated, "automatic recovery leaves the held task alone");
+    assert!(t.data.paused_at.is_some());
+    let escalations = w.escalations();
+    assert!(
+        escalations.iter().any(|(_, why)| why.contains("could not run in the gate environment")),
+        "the first environment fault is told: {escalations:?}"
+    );
+    assert!(
+        escalations.iter().any(|(_, why)| why.contains("could not check T-001 5 times in a row")),
+        "the hold is told: {escalations:?}"
+    );
+    let events = w.ctx.store.recent_events(50).await.unwrap();
+    assert!(events.iter().any(|e| e.title == "gate.environment_fault"), "{events:?}");
+    assert!(events.iter().any(|e| e.title.contains("held by the gate")), "{events:?}");
 }

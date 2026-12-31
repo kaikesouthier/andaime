@@ -167,6 +167,11 @@ pub struct ProviderSection {
     /// A fast model for watchdogs, if the provider has one.
     pub fast_model: Option<String>,
     pub accepts_images: bool,
+    /// Send assistant reasoning back as `reasoning_content` (DeepSeek's thinking mode within a
+    /// tool loop needs it; most other providers reject the field). Off by default; DeepSeek's
+    /// own API gets it without this setting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_reasoning: bool,
     /// The lane that mostly uses it; the panel groups by it.
     pub lane: Lane,
     /// The provider account it bills to; the provider's id if unset. Every provider of one
@@ -199,6 +204,7 @@ impl Default for ProviderSection {
             model: String::new(),
             fast_model: None,
             accepts_images: false,
+            send_reasoning: false,
             lane: Lane::Bulk,
             account: None,
             limits: Limits::default(),
@@ -226,6 +232,15 @@ impl ProviderSection {
             return Some(self.base_url.clone());
         }
         self.base_url_env.as_deref().and_then(|name| env.get(name))
+    }
+
+    /// Whether assistant reasoning goes back as `reasoning_content` to the provider at
+    /// `base_url`: when configured, or for DeepSeek's own API (`api.deepseek.com`), whose
+    /// thinking mode requires it whenever tools are offered. Third-party servers serving
+    /// DeepSeek models may reject the field, so they must set `send_reasoning = true`.
+    #[must_use]
+    pub fn sends_reasoning(&self, base_url: &str) -> bool {
+        self.send_reasoning || is_deepseek_api(base_url)
     }
 
     /// Every key of this provider, with the provider's defaults merged in. A provider without a
@@ -275,15 +290,23 @@ impl ProviderSection {
             .collect()
     }
 
-    /// The distinct billing accounts this provider's keys bill to, sorted.
+    /// The distinct billing accounts this provider's enabled keys bill to, sorted.
     #[must_use]
     pub fn billing_accounts(&self, provider_id: &str) -> Vec<String> {
         let mut accounts: Vec<String> =
-            self.resolved_keys(provider_id).into_iter().map(|k| k.billing_account).collect();
+            self.resolved_keys(provider_id).into_iter().filter(|k| k.enabled).map(|k| k.billing_account).collect();
         accounts.sort();
         accounts.dedup();
         accounts
     }
+}
+
+/// Whether `base_url` points at DeepSeek's own API: `deepseek.com` or a host under it.
+fn is_deepseek_api(base_url: &str) -> bool {
+    let Ok(url) = url::Url::parse(base_url.trim()) else { return false };
+    let Some(host) = url.host_str() else { return false };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "deepseek.com" || host.ends_with(".deepseek.com")
 }
 
 impl Config {

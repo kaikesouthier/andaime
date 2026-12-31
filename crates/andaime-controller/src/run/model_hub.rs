@@ -70,8 +70,9 @@ impl std::fmt::Debug for ModelHub {
 impl ModelHub {
     /// The models of a run that starts: `roles` are its project's, `share` how it stands beside the
     /// other projects, and `tie` the only servers it may use. While it runs, the pools of its control roles keep a stream for control
-    /// turns. Keys an account refused are tried again, as after a restart: the owner may have put
-    /// them right since.
+    /// turns. Key health is shared by every project and is not reset when a run starts: an unpaid
+    /// key recovers through its backoff probe, a balance check ([`ModelHub::retry_unpaid_for_account`])
+    /// or a controller restart, and a refused key through a balance check or a restart.
     ///
     /// # Errors
     /// One of `roles` names a provider that could not be built. No other project minds.
@@ -85,10 +86,6 @@ impl ModelHub {
         if let Some((provider, source)) = self.failed.iter().find(|(id, _)| named.contains(id.as_str())) {
             return Err(ModelsError::Provider { provider: provider.clone(), source: source.clone() });
         }
-        for pool in self.key_pools.values() {
-            pool.retry_refused_keys();
-        }
-        self.purses.iter().for_each(|purse| purse.try_again());
         Ok(ProviderModels::over(self, roles, share, tie, Some(ControlReserve::new(self, roles))))
     }
 
@@ -170,6 +167,28 @@ impl ModelHub {
     #[must_use]
     pub fn key_statuses(&self) -> Vec<KeyStatus> {
         self.key_pools.values().flat_map(|p| p.statuses()).collect()
+    }
+
+    /// Re-enables unpaid keys after a balance check found `account` funded: every explicit key
+    /// billing to it and every legacy provider of it tries again now. Returns how many unpaid
+    /// episodes ended. Refused (401/403) keys are not changed.
+    pub fn retry_unpaid_for_account(&self, account: &str) -> usize {
+        let pools = self.key_pools.values().map(|pool| pool.retry_unpaid(Some(account))).sum::<usize>();
+        let legacy =
+            self.purses.iter().filter(|purse| purse.account() == account).filter(|purse| purse.retry_unpaid()).count();
+        pools + legacy
+    }
+
+    /// The same for every key and legacy provider of `provider`, whatever billing account it uses.
+    pub fn retry_unpaid_for_provider(&self, provider: &str) -> usize {
+        let pools = self.key_pools.get(provider).map_or(0, |pool| pool.retry_unpaid(None));
+        let legacy = self
+            .purses
+            .iter()
+            .filter(|purse| purse.provider() == provider)
+            .filter(|purse| purse.retry_unpaid())
+            .count();
+        pools + legacy
     }
 
     /// Sets what `pool` keeps for control turns while `runs` runs have a control role on it: one

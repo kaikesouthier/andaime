@@ -27,8 +27,8 @@ def hide(value, name):
     return value
 
 
-def _clean(text):
-    """One line, at most 700 characters, without a value of this run. A short one (a rate of 5, a code of four
+def _clean(text, most=700):
+    """One line, at most `most` characters, without a value of this run. A short one (a rate of 5, a code of four
     digits) is hidden where it stands for itself: taken out of 0.501 s or of a word, it hides what happened."""
     text = str(text)
     for value in sorted(_hidden, key=len, reverse=True):
@@ -38,7 +38,7 @@ def _clean(text):
                 form = rf"(?<![^\W_])(?<!\d\.){form}(?![^\W_]|\.\d)"
             text = re.sub(form, lambda _, v=value: _hidden[v], text, flags=re.I)
     text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
-    return text if len(text) <= 700 else text[:697] + "..."
+    return text if len(text) <= most else text[: most - 3] + "..."
 
 
 def note(text):

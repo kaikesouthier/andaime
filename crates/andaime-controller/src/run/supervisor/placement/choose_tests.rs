@@ -3,7 +3,7 @@
 use super::*;
 
 fn worker_load(agents: u32, calls: u32, slots: u32, cpus: u32, memory_mb: u64) -> WorkerLoad {
-    WorkerLoad { agents, calls, slots, cpus, memory_mb, short_of_disk: false }
+    WorkerLoad { agents, calls, slots, cpus, memory_mb, ..WorkerLoad::default() }
 }
 
 fn load_map(entries: &[(&'static str, WorkerLoad)]) -> HashMap<&'static str, WorkerLoad> {
@@ -89,6 +89,60 @@ fn placement_uses_slot_pressure_and_capability_fit() {
     assert_eq!(best_worker(&["w-small", "w-large"], &memory), Some("w-large"), "more memory fits more");
     assert!(!better_worker("w-small", "w-large", &memory), "level already");
     assert!(!better_worker("w-large", "w-small", &memory));
+}
+
+#[test]
+fn placement_avoids_a_worker_under_memory_or_processor_pressure() {
+    let base = || worker_load(0, 0, 4, 8, 28_000);
+    let healthy = || worker_load(3, 0, 4, 8, 28_000);
+    // More than three quarters of its memory in use: exactly 21_000 of 28_000 is still room.
+    let at = load_map(&[
+        ("w-pressured", WorkerLoad { memory_used_mb: 21_000, ..base() }),
+        ("w-healthy", WorkerLoad { memory_used_mb: 10_000, ..healthy() }),
+    ]);
+    assert_eq!(best_worker(&["w-pressured", "w-healthy"], &at), Some("w-pressured"), "three quarters is still room");
+    let over = load_map(&[
+        ("w-pressured", WorkerLoad { memory_used_mb: 21_001, ..base() }),
+        ("w-healthy", WorkerLoad { memory_used_mb: 10_000, ..healthy() }),
+    ]);
+    assert_eq!(best_worker(&["w-pressured", "w-healthy"], &over), Some("w-healthy"));
+    assert!(better_worker("w-pressured", "w-healthy", &over));
+    assert!(!better_worker("w-healthy", "w-pressured", &over));
+
+    // Load above twice its processors: 16.0 on 8 processors is exactly twice, 16.1 is over.
+    let at = load_map(&[
+        ("w-pressured", WorkerLoad { load_avg_1m: 16.0, ..base() }),
+        ("w-healthy", WorkerLoad { load_avg_1m: 12.0, ..healthy() }),
+    ]);
+    assert_eq!(
+        best_worker(&["w-pressured", "w-healthy"], &at),
+        Some("w-pressured"),
+        "twice the processors is not strained"
+    );
+    let over = load_map(&[
+        ("w-pressured", WorkerLoad { load_avg_1m: 16.1, ..base() }),
+        ("w-healthy", WorkerLoad { load_avg_1m: 12.0, ..healthy() }),
+    ]);
+    assert_eq!(best_worker(&["w-pressured", "w-healthy"], &over), Some("w-healthy"));
+    assert!(better_worker("w-pressured", "w-healthy", &over));
+    assert!(!better_worker("w-healthy", "w-pressured", &over));
+
+    // Unknown readings are no pressure: the old ranking decides.
+    let unknown = load_map(&[
+        ("w-1", WorkerLoad { memory_used_mb: 27_000, ..worker_load(1, 0, 4, 8, 0) }),
+        ("w-2", worker_load(1, 0, 4, 8, 0)),
+    ]);
+    assert_eq!(best_worker(&["w-1", "w-2"], &unknown), Some("w-1"), "total memory unknown");
+    let unknown = load_map(&[
+        ("w-1", WorkerLoad { load_avg_1m: 99.0, ..worker_load(1, 0, 4, 0, 28_000) }),
+        ("w-2", worker_load(1, 0, 4, 0, 28_000)),
+    ]);
+    assert_eq!(best_worker(&["w-1", "w-2"], &unknown), Some("w-1"), "processors unknown");
+    let unknown = load_map(&[
+        ("w-1", WorkerLoad { load_avg_1m: f32::NAN, ..worker_load(1, 0, 4, 8, 28_000) }),
+        ("w-2", worker_load(1, 0, 4, 8, 28_000)),
+    ]);
+    assert_eq!(best_worker(&["w-1", "w-2"], &unknown), Some("w-1"), "a load that cannot be read");
 }
 
 #[test]

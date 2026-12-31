@@ -73,6 +73,16 @@ fn what_a_step_showed_holds_with_a_new_recipe_and_what_did_not_start_is_tried_ag
         assert_eq!((holds(&run, 1, 1), holds(&run, 2, 1)), (true, with_a_new_one), "{result}");
         assert!(!holds(&run, 1, 2), "another test asks something else");
     }
+    // A build that did not end in time says nothing, not even with the recipe it ran with.
+    let timed_out = NewProofRun { result: ProofResult::TimedOut, ..ran("c1", 1).run };
+    assert!(!holds(&timed_out, 1, 1) && !holds(&timed_out, 1, 2));
+    // Runs stored before a build timeout had a result of its own say nothing either.
+    let legacy = NewProofRun {
+        result: ProofResult::NotStarted,
+        detail: "The product could not be built: the build was not done after 600 s.".into(),
+        ..ran("c1", 1).run
+    };
+    assert!(!holds(&legacy, 1, 1), "a cached build timeout is no answer");
 }
 
 #[test]

@@ -94,6 +94,32 @@ pub fn class_of(cause: &str) -> FailureClass {
     FailureClass::from_cause(cause)
 }
 
+/// Whether a superseded attempt with `cause` is a non-task gate fault whose retries are bounded:
+/// each such fault extends the entry's consecutive failure streak, and at [`super::HOLD_AFTER`]
+/// the entry is held for the overseer without ever charging the task's send-back budget. Every
+/// worker/infrastructure and environment (`env_*`) fault counts, as do an unavailable audit model
+/// and tests that fail with everybody's work. `baseline_red_main` is not counted here: it keeps
+/// waiting on main with its own backoff and escalates after [`super::BASELINE_TELL_AFTER`] tries,
+/// and is never held or blamed as a task fault. Task faults, packet faults, stale bases and
+/// state changes that clear on the next attempt (`plan_changed`, `task_branch_changed`,
+/// `worker_conflict`) are not counted either.
+#[must_use]
+pub fn bounds_retries(cause: &str) -> bool {
+    matches!(
+        cause,
+        "infra"
+            | "env_command_not_found"
+            | "env_missing_module"
+            | "env_toolchain"
+            | "env_changed"
+            | "worker_fault"
+            | "worker_lost_checkout"
+            | "worker_gone"
+            | "audit_unavailable"
+            | "everybodys_tests"
+    ) || (cause.starts_with("env_") && class_of(cause) == FailureClass::Environment)
+}
+
 /// The stable task-data cause string for a send-back.
 #[must_use]
 pub fn cause_of(outcome: &str) -> &'static str {

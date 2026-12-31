@@ -382,6 +382,8 @@ fn pages_are_found_by_their_address_and_by_the_words_for_them() {
     assert_eq!(named("Home, pricing and dashboard look finished"), pages[..4]);
     assert_eq!(named("The prices, then the landing page"), ["/pricing", "/"]);
     assert_eq!(named("see /blog and `/`."), ["/blog", "/"]);
+    // One address, and plain words stay plain: this is no wish about the prices or the home page.
+    assert_eq!(named("On the home of (/en/blog/) the prices stand in one line; see `/blog`, too."), ["/blog"]);
     assert_eq!(named("the help center"), ["/help-center"]);
     assert_eq!(named("Servers are hard to read"), ["/dashboard/servers"]);
     assert!(named("the help is wrong / the colours are dull").iter().all(|p| p == "/"));

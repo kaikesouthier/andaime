@@ -41,7 +41,8 @@ impl Recovery<'_> {
         )
     }
 
-    /// Whether somebody sees to the task already, it was paused a moment ago, or helpers of it are open.
+    /// Whether somebody sees to the task already (it was escalated, handed back or held by the
+    /// gate), it was paused a moment ago, or helpers of it are open.
     fn is_left_alone(&self, row: &TaskRow) -> Result<bool, StoreError> {
         let (data, wait) = (&row.data, self.limits.paused_retry_after_ms);
         if data.repair_pending || data.recovery_escalated {

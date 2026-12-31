@@ -83,6 +83,7 @@ fn unblocker_hints_report_idle_holders_lease_conflicts_queues_and_pauses() {
     let hints = Hints {
         agents: &agents,
         tasks: &tasks,
+        helpers: andaime_store::HelperTotals::default(),
         working: &HashSet::new(),
         pools,
         online: &online,
@@ -123,6 +124,7 @@ fn unblocker_hints_report_long_blocked_tasks_and_an_empty_gate() {
     let hints = Hints {
         agents: &[paused],
         tasks: &[task],
+        helpers: andaime_store::HelperTotals::default(),
         working: &HashSet::new(),
         pools: Vec::new(),
         online: &HashSet::new(),
@@ -162,6 +164,7 @@ fn unblocker_hints_use_the_runs_limits_and_name_the_gate_limit_and_the_holds() {
         let hints = Hints {
             agents: std::slice::from_ref(&free),
             tasks: &tasks,
+            helpers: andaime_store::HelperTotals::default(),
             working: &HashSet::new(),
             pools: Vec::new(),
             online: &online,

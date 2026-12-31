@@ -16,9 +16,11 @@ mod around;
 mod desk;
 mod hand_in;
 mod handed;
+mod measures;
 mod one_by_one;
 mod review;
 mod try_test;
+mod which_form;
 
 pub(super) use desk::tests_that_work;
 pub(super) use hand_in::end_without;
@@ -167,7 +169,9 @@ impl Prover {
         let doubted = self.doubted(&cases, recipe.unwrap_or_default()).await?;
         let by_itself = |c: &Case| recipe.is_some_and(|recipe| fails_by_itself(c, recipe));
         let wrong = |c: &Case| by_itself(c) || doubted.contains(&c.row.id);
-        let starts = |c: &Case| c.last.as_ref().is_some_and(|l| l.run.result == ProofResult::NotStarted);
+        let starts = |c: &Case| {
+            c.last.as_ref().is_some_and(|l| l.run.result == ProofResult::NotStarted && !script::too_slow(&l.run))
+        };
         let shared = |c: &Case| match shared_cause(c).filter(|_| by_itself(c)) {
             None if doubted.contains(&c.row.id) && starts(c) => Some(THE_START.to_owned()),
             cause => cause.map(str::to_owned),

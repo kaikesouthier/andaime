@@ -5,7 +5,7 @@ use super::report::{RetryReport, millis, round3};
 use super::sample::{Class, Sample, bench_request, measure};
 use super::target::Target;
 use andaime_core::ChatRequest;
-use andaime_provider::{Lane, estimate_tokens};
+use andaime_provider::{Lane, Provider, estimate_tokens_for};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -60,7 +60,7 @@ impl Bench {
         deadline: Option<Instant>,
         gauge: Option<&Gauge>,
     ) -> Option<Sample> {
-        let est = estimate_tokens(&req);
+        let est = estimate_tokens_for(&req, target.client.sends_reasoning());
         let until = async {
             match deadline {
                 Some(at) => tokio::time::sleep_until(at).await,

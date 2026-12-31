@@ -15,7 +15,10 @@ impl Supervisor {
     /// Per online, non-excluded worker its free agent room now, and per configured worker
     /// cluster with `agents > 0` the workers that can fit its sandbox; the assigned agents of all
     /// runs at work and open calls on each worker are subtracted (same accounting as
-    /// [`Supervisor::place`], but [`LIGHT_PER_ROOM`] agents that build nothing count as one). Agents
+    /// [`Supervisor::place`], but [`LIGHT_PER_ROOM`] agents that build nothing count as one). A
+    /// worker at more than three quarters of its memory in use, or with a load above twice its
+    /// processors, advertises no free room for agents that build and no unclaimed place for them;
+    /// the light seats of agents that build nothing stay as designed. Agents
     /// that build nothing have room of their own, of which only those with something to do take any:
     /// the many of all projects that wait for work do not keep a new one away. What no command takes is told beside
     /// it, for what is urgent. Control clusters and clusters with no configured agents are omitted.
@@ -31,18 +34,39 @@ impl Supervisor {
         let (mut rooms, mut light_rooms, mut unused) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         let mut fitting_caps: Vec<(String, SandboxCaps)> = Vec::new();
         for (w, caps) in workers {
-            let (running, slots, cpus, memory_mb) =
-                if let Some(h) = hub.get(&w) { (h.running, h.slots, h.cpus, h.memory_mb) } else { (0, 0, 0, 0) };
-            let calls =
-                if hub.contains_key(&w) { running.max(open_calls.get(&w).copied().unwrap_or_default()) } else { 0 };
+            let last = hub.get(&w);
+            let (running, slots, cpus, memory_mb, memory_used_mb, load_avg_1m) = if let Some(h) = last {
+                (h.running, h.slots, h.cpus, h.memory_mb, h.memory_used_mb, h.load_avg_1m)
+            } else {
+                (0, 0, 0, 0, 0, 0.0)
+            };
+            let calls = if last.is_some() { running.max(open_calls.get(&w).copied().unwrap_or_default()) } else { 0 };
             let on = assigned.get(&w).copied().unwrap_or_default();
             let agents = on.agents.saturating_sub(on.light).saturating_add(on.light.div_ceil(LIGHT_PER_ROOM));
-            let load = WorkerLoad { agents, calls, slots, cpus, memory_mb, ..WorkerLoad::default() };
-            let room = load.capacity().saturating_sub(load.agents.saturating_add(load.calls));
+            let load = WorkerLoad {
+                agents,
+                calls,
+                slots,
+                cpus,
+                memory_mb,
+                memory_used_mb,
+                load_avg_1m,
+                ..WorkerLoad::default()
+            };
+            let pressured = load.pressured();
+            // A worker short of disk takes no new agent of any kind: a checkout needs room.
+            let short = last.is_some_and(|h| h.short_of_disk);
+            let room = if pressured || short {
+                0
+            } else {
+                load.capacity().saturating_sub(load.agents.saturating_add(load.calls))
+            };
             rooms.insert(w.clone(), room);
-            let light = load.capacity().saturating_mul(LIGHT_PER_ROOM).saturating_sub(on.light_at_work);
+            let light =
+                if short { 0 } else { load.capacity().saturating_mul(LIGHT_PER_ROOM).saturating_sub(on.light_at_work) };
             light_rooms.insert(w.clone(), light);
-            unused.insert(w.clone(), load.capacity().saturating_sub(load.calls));
+            let free = if pressured || short { 0 } else { load.capacity().saturating_sub(load.calls) };
+            unused.insert(w.clone(), free);
             fitting_caps.push((w, caps));
         }
         let mut cluster_workers = BTreeMap::new();
@@ -154,3 +178,7 @@ impl Supervisor {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+#[path = "extra_tests.rs"]
+mod tests;

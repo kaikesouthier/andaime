@@ -53,6 +53,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use tokio::sync::Mutex as AsyncMutex;
 use url::Url;
 
 /// The variable that holds the address pages are read at, in the calls and checks of the projects.
@@ -267,6 +268,11 @@ pub(crate) struct Reader {
     not_listed: Mutex<BTreeMap<String, u64>>,
     /// Whether something is not stored yet.
     changed: AtomicBool,
+    /// One save at a time, from the snapshot to the write: an older snapshot never overwrites a newer one.
+    saving: AsyncMutex<()>,
+    /// Tests only: holds a save after its snapshot, so a test can order two of them.
+    #[cfg(test)]
+    save_gate: Mutex<Option<Arc<tests::SaveGate>>>,
 }
 
 impl std::fmt::Debug for Reader {
@@ -319,6 +325,9 @@ impl Reader {
             allowed: Mutex::default(),
             not_listed: Mutex::new(stored.not_listed),
             changed: AtomicBool::new(false),
+            saving: AsyncMutex::new(()),
+            #[cfg(test)]
+            save_gate: Mutex::new(None),
         };
         // The last requests of a controller that was killed may not be stored: the first of this one waits as
         // long as if one had just gone.

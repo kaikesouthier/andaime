@@ -22,7 +22,9 @@ impl GateCommitter {
     }
 
     /// Supersedes a batch (invalidated, stale or cancelled) and deletes its step branches. Member
-    /// attempts are untouched (they stay ready). Returns whether the batch was still active.
+    /// attempts are untouched here (they stay ready); the scheduler appends a bounded fault's
+    /// failure streak to them and holds their entries at `HOLD_AFTER`. Returns whether the batch
+    /// was still active.
     ///
     /// # Errors
     /// The store or the repository failed.

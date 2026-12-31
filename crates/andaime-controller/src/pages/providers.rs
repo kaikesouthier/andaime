@@ -3,7 +3,7 @@
 //! run now, the paid accounts' day, today's bad turns and the settings of the retry ladder, the
 //! breakers and the oversight.
 
-use super::{RatePoint, day_start};
+use super::{History, RatePoint, day_start};
 use crate::config::{Config, MODEL_ROLES, ModelRef, RateScope, RoleSection};
 use crate::panel::PanelState;
 use crate::run::api::{BadTurns, bad_turns};
@@ -74,6 +74,11 @@ pub struct ProviderView {
     pub max_tokens: u32,
     /// `None` when not ready.
     pub breaker: Option<BreakerSnapshot>,
+    /// `send_reasoning = true` in andaime.toml.
+    pub send_reasoning: bool,
+    /// Effective: reasoning goes back when configured, or to DeepSeek's own API (any enabled,
+    /// built key for a key pool).
+    pub sends_reasoning: bool,
     /// Explicit key slots (`[[providers.<id>.keys]]`); omitted when the provider has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<KeyView>,
@@ -98,6 +103,9 @@ pub struct KeyView {
     pub in_use: u32,
     /// The key's limiter now, when it has one.
     pub limiter: Option<LimiterSnapshot>,
+    /// Effective: reasoning goes back when the provider sends it or this key's host is DeepSeek's
+    /// own API.
+    pub sends_reasoning: bool,
 }
 
 /// Whether a role can run now.
@@ -200,6 +208,29 @@ pub struct ProvidersPage {
     pub usage_by_project: Vec<ProjectUsage>,
 }
 
+/// Whether `host` is DeepSeek's own API, where reasoning goes back without `send_reasoning`.
+fn is_deepseek_host(host: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    host == "deepseek.com" || host.ends_with(".deepseek.com")
+}
+
+/// Whether reasoning goes back for a provider set as `send_reasoning` at `host`: when set, or for
+/// DeepSeek's own API.
+fn effective_reasoning(send_reasoning: bool, host: &str) -> bool {
+    send_reasoning || is_deepseek_host(host)
+}
+
+/// Effective reasoning pass-back of a provider: for a key pool only its enabled keys that were
+/// built can replay (all built keys agree by validation), so a disabled or unbuilt key does not
+/// make the provider replay; a single provider uses its setting or its host.
+fn provider_sends_reasoning(send_reasoning: bool, host: &str, keys: &[KeyView]) -> bool {
+    if keys.is_empty() {
+        effective_reasoning(send_reasoning, host)
+    } else {
+        keys.iter().any(|k| k.enabled && k.ready && k.sends_reasoning)
+    }
+}
+
 /// The page now: the accounts as all projects use them, and `project`'s roles, run and settings.
 /// Without a run the accounts are shown all the same.
 ///
@@ -242,10 +273,12 @@ pub async fn page(st: &PanelState, project: &str) -> Result<ProvidersPage, Store
                     .into_iter()
                     .map(|key| {
                         let status = key_statuses.iter().find(|s| s.provider == *id && s.id == key.id);
+                        let host = st.pages.key_host(id, &key.id).to_owned();
+                        let sends_reasoning = effective_reasoning(p.send_reasoning, &host);
                         KeyView {
                             id: key.id.clone(),
                             api_key_env: key.api_key_env.clone(),
-                            host: st.pages.key_host(id, &key.id).to_owned(),
+                            host,
                             rate_scope: p.rate_scope,
                             billing_account: key.billing_account.clone(),
                             streams: key.streams,
@@ -255,10 +288,12 @@ pub async fn page(st: &PanelState, project: &str) -> Result<ProvidersPage, Store
                             quarantined: status.is_some_and(|s| s.quarantined),
                             in_use: status.map_or(0, |s| s.in_use),
                             limiter: status.map(|s| s.limiter.clone()),
+                            sends_reasoning,
                         }
                     })
                     .collect()
             };
+            let sends_reasoning = provider_sends_reasoning(p.send_reasoning, st.pages.host(id), &keys);
             ProviderView {
                 id: id.clone(),
                 account: p.account_id(id).to_owned(),
@@ -271,6 +306,8 @@ pub async fn page(st: &PanelState, project: &str) -> Result<ProvidersPage, Store
                 context_window: p.context_window,
                 max_tokens: p.max_tokens,
                 breaker,
+                send_reasoning: p.send_reasoning,
+                sends_reasoning,
                 keys,
             }
         })
@@ -357,7 +394,7 @@ fn accounts(
                 .or_else(|| {
                     let key_snaps: Vec<&LimiterSnapshot> =
                         key_statuses.iter().filter(|s| s.billing_account == id).map(|s| &s.limiter).collect();
-                    worst_limiter(&id, &key_snaps)
+                    aggregate_limiter(&id, &key_snaps)
                 })
                 .filter(|_| has_client);
             let pool = pools
@@ -370,7 +407,7 @@ fn accounts(
                     aggregate_pool(&matched)
                 })
                 .filter(|_| has_client);
-            let history = st.pages.history().points(&id);
+            let history = account_history(st.pages.history(), config, &id);
             let own_pool = pools.iter().any(|p| p.pool == id);
             let shares = add_up(used.iter().filter_map(|(pool, used)| {
                 (if own_pool { *pool == id } else { providers.contains(pool) }).then_some(used)
@@ -380,19 +417,96 @@ fn accounts(
         .collect()
 }
 
-/// For an account whose keys have per-key limiters (no limiter named for the account): the
-/// worst key's snapshot, relabelled to the account id.
-fn worst_limiter(account: &str, snaps: &[&LimiterSnapshot]) -> Option<LimiterSnapshot> {
-    let worst = snaps.iter().copied().max_by(|a, b| {
-        (a.paused_ms, a.rate_limited, a.queued_bulk + a.queued_control).cmp(&(
-            b.paused_ms,
-            b.rate_limited,
-            b.queued_bulk + b.queued_control,
-        ))
-    })?;
-    let mut out = worst.clone();
-    out.provider = account.to_owned();
+/// For an account whose keys have per-key limiters (no limiter named for the account): the keys'
+/// snapshots added up and relabelled to the account id. A limiter shared by several keys is
+/// counted once.
+fn aggregate_limiter(account: &str, snaps: &[&LimiterSnapshot]) -> Option<LimiterSnapshot> {
+    let mut unique: BTreeMap<&str, &LimiterSnapshot> = BTreeMap::new();
+    for snap in snaps {
+        unique.entry(snap.provider.as_str()).or_insert(snap);
+    }
+    if unique.is_empty() {
+        return None;
+    }
+    let mut out = LimiterSnapshot {
+        provider: account.to_owned(),
+        in_use: 0,
+        in_use_control: 0,
+        max_concurrency: 0,
+        reserve_for_control: 0,
+        queued_control: 0,
+        queued_bulk: 0,
+        rps: 0.0,
+        max_rps: 0.0,
+        tpm_available: 0.0,
+        max_tpm: 0,
+        paused_ms: 0,
+        requests: 0,
+        rate_limited: 0,
+        tokens_used: 0,
+        bound: None,
+        last_cut: None,
+    };
+    let mut bound_queue = 0u32;
+    for snap in unique.values() {
+        out.in_use = out.in_use.saturating_add(snap.in_use);
+        out.in_use_control = out.in_use_control.saturating_add(snap.in_use_control);
+        out.max_concurrency = out.max_concurrency.saturating_add(snap.max_concurrency);
+        out.reserve_for_control = out.reserve_for_control.saturating_add(snap.reserve_for_control);
+        out.queued_control = out.queued_control.saturating_add(snap.queued_control);
+        out.queued_bulk = out.queued_bulk.saturating_add(snap.queued_bulk);
+        out.rps += snap.rps;
+        out.max_rps += snap.max_rps;
+        out.tpm_available += snap.tpm_available;
+        out.max_tpm = out.max_tpm.saturating_add(snap.max_tpm);
+        out.paused_ms = out.paused_ms.max(snap.paused_ms);
+        out.requests = out.requests.saturating_add(snap.requests);
+        out.rate_limited = out.rate_limited.saturating_add(snap.rate_limited);
+        out.tokens_used = out.tokens_used.saturating_add(snap.tokens_used);
+        let waiting = snap.queued_control.saturating_add(snap.queued_bulk);
+        if let Some(bound) = snap.bound
+            && (out.bound.is_none() || waiting > bound_queue)
+        {
+            out.bound = Some(bound);
+            bound_queue = waiting;
+        }
+        if let Some(cut) = snap.last_cut
+            && out.last_cut.is_none_or(|seen| cut.secs_ago < seen.secs_ago)
+        {
+            out.last_cut = Some(cut);
+        }
+    }
     Some(out)
+}
+
+/// The limiter names that serve `account`: its legacy provider's account limiter, or each enabled
+/// key's limiter (`provider/key` under key scope, the billing account under account scope).
+fn account_limiters(config: &Config, account: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for (id, p) in &config.providers {
+        if p.keys.is_empty() {
+            let name = p.account_id(id);
+            if name == account {
+                names.push(name.to_owned());
+            }
+            continue;
+        }
+        for key in p.resolved_keys(id) {
+            if key.enabled && key.billing_account == account {
+                names.push(key.limiter_name(p.rate_scope));
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// `account`'s recent rate points, added up from every limiter that serves it.
+fn account_history(history: &History, config: &Config, account: &str) -> Vec<RatePoint> {
+    let names = account_limiters(config, account);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    history.points_of(&names)
 }
 
 /// Sums the provider pools of one billing account into the account's aggregate view.
@@ -445,7 +559,7 @@ fn pool_view(s: &SchedulerSnapshot) -> PoolView {
     for w in &s.waiting {
         let n = match w.priority {
             Priority::Control => &mut waiting.control,
-            Priority::Path => &mut waiting.path,
+            Priority::Goal | Priority::Path => &mut waiting.path,
             Priority::Normal => &mut waiting.normal,
             Priority::Improve => &mut waiting.improve,
         };
@@ -465,6 +579,23 @@ fn role_state(models: &dyn Models, role: ModelRole) -> RoleState {
         Err(Unavailable::OverBudget { .. }) => RoleState::OverBudget,
         Ok(_) if role == ModelRole::Master && models.masters_moved() => RoleState::Moved,
         Ok(_) => RoleState::Ok,
+    }
+}
+
+#[cfg(test)]
+mod reasoning_tests {
+    use super::effective_reasoning;
+
+    #[test]
+    fn reasoning_is_on_when_configured_or_on_deepseek_hosts() {
+        assert!(effective_reasoning(true, "api.example.com"));
+        assert!(!effective_reasoning(false, "api.example.com"));
+        assert!(effective_reasoning(false, "deepseek.com"));
+        assert!(effective_reasoning(false, "api.deepseek.com"));
+        assert!(effective_reasoning(false, " API.DEEPSEEK.COM. "));
+        assert!(!effective_reasoning(false, "api.deepseek.com.example"));
+        assert!(!effective_reasoning(false, "notdeepseek.com"));
+        assert!(!effective_reasoning(false, ""));
     }
 }
 

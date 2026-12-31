@@ -92,6 +92,7 @@ api_key_env = "DEEPSEEK_API_KEY"
 model = "deepseek-flash"
 fast_model = "deepseek-flash"
 lane = "control"
+send_reasoning = true         # its thinking mode needs reasoning_content passed back with tools
 streams = 4
 context_window = 128000       # the model takes 1M; kept smaller so turns stay cheap
 max_tokens = 8192

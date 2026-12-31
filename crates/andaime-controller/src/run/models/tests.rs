@@ -13,7 +13,13 @@ fn models(env: &Env) -> (ProviderModels, Arc<ManualClock>) {
 }
 
 fn cap(m: &ProviderModels) {
-    m.usage(UsageRole::Plan, "deepseek", "deepseek-flash", &Usage { output_tokens: 2_500_000, ..Usage::default() });
+    m.usage(
+        UsageRole::Plan,
+        "deepseek",
+        "deepseek-flash",
+        None,
+        &Usage { output_tokens: 2_500_000, ..Usage::default() },
+    );
 }
 
 pub(super) fn names(r: &ModelRoute) -> (String, String) {
@@ -271,7 +277,7 @@ impl Models for TwoRoutes {
         Ok(Routes { main: self.main.clone(), fallback: None, rescue: None, pool: vec![self.second.clone()] })
     }
 
-    fn usage(&self, _: UsageRole, _: &str, _: &str, _: &Usage) {}
+    fn usage(&self, _: UsageRole, _: &str, _: &str, _: Option<&str>, _: &Usage) {}
 
     fn spend(&self) -> Vec<Spend> {
         Vec::new()

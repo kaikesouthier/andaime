@@ -34,6 +34,10 @@ PAGES = {
     "/strict": '<form method="post" action="/order"><label>Name <input name="n"></label><label>Phone <input name="p" '
     "required></label><button>Go</button></form>",
     "/join": """<form method="post" action="/order">{fields}<button>Join</button></form>""",
+    "/mods": '<form method="post" action="/order"><input type="hidden" name="csrf" value="a1"><input type="hidden" '
+    'name="mod" value="lib"><button>Remove</button></form><form method="post" action="/order"><input type="hidden" '
+    'name="csrf" value="b2"><input type="hidden" name="mod" value="lib-two"><button>Remove</button></form>'
+    '<form method="post" action="/mods/lib%203/off"><b>Third</b><button>Remove</button></form>',
     "/code": '<form method="post" action="/order"><label>It: <input type="email" name="email" required></label>'
     '<label>Code <input name="code"></label><button>Go</button></form>',
 }
@@ -168,6 +172,26 @@ class RobotTest(unittest.TestCase):
             self.me.send(self.me.open("/script"), {"e-?mail": "a@example.com"})
         self.me.send(self.me.open("/script"), {"e-?mail": "a@example.com"}, api="/api/letters", refused=True)
         self.assertEqual(seen[-1], ("/api/letters", "application/json", '{"e": "a@example.com"}'))
+
+    def test_presses_the_button_of_the_one_that_is_meant(self):
+        page = self.me.open("/mods")
+        for of, sent in (("lib-two", "csrf=b2&mod=lib-two"), (page.html.forms[1], "csrf=b2&mod=lib-two"), ("lib", "csrf=a1&mod=lib")):
+            self.me.press(page, "remove", of=of, refused=True)
+            self.assertEqual(seen[-1][2], sent)
+            self.assertNotIn("the first of", robot._talks[-1].told())
+        for of in ("lib 3", "third"):
+            self.me.press(page, "remove", of=of, refused=True)
+            self.assertEqual(seen[-1][0], "/mods/lib%203/off")
+        with self.assertRaisesRegex(Stuck, "a button like 'remove' and a word 'two' in a field, its address or its text"):
+            self.me.press(page, "remove", of="two")
+        # Whoever does not say it gets the first, and reads that there were others.
+        self.me.press(page, "remove", refused=True)
+        self.assertIn(
+            "mod=lib (the first of 3 forms on /mods that fit; others have mod=lib-two; the address=/mods/lib%203/off) -> 422",
+            robot._talks[-1].told(),
+        )
+        self.me.open("/mods")
+        self.assertNotIn("the first of", robot._talks[-1].told())
 
     def join(self, field, value, form='<form method="post" action="/order">', **more):
         PAGES["/join"] = f"{form}<label>It {field}</label><button>Join</button></form>"
@@ -453,7 +477,7 @@ class RobotTest(unittest.TestCase):
         robot_site = robot.SITE
         *_, other, silent, last = said = self.ends(asks_two)
         self.assertEqual(len(said), robot.TALKS + 1)
-        self.assertRegex(other, r"^WENT GET 127\.0\.0\.1:\d+/in -> 302$")
+        self.assertRegex(other, r"^WENT GET 127\.0\.0\.1:\d+/in -> 302 to /, sets the cookies sid, old$")
         self.assertEqual(silent, "WENT GET /health -> no answer")
         self.assertRegex(last, "^STEP 1 wrong GET /health got no answer")
 

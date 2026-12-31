@@ -5,16 +5,16 @@
 mod verdict;
 
 use super::failed::{tests_named, whole_tests};
-use super::known::{Book, Known};
+use super::known::{Book, Known, hung};
 use super::notes::{listed, own_note, shared_note};
-use super::{MOST_TESTS, Second, elsewhere, in_repair, read_book};
+use super::{MOST_TESTS, Second, change, elsewhere, in_repair, read_book};
 use crate::run::RunCtx;
 use crate::run::gate::attempt::{self, AttemptOutcome};
 use crate::run::gate::baseline::{self, BaselineCheck, OnTree};
 use crate::run::gate::failure::ran_out_of_time;
 use crate::run::gate::{GateExec, again, settle};
 use andaime_core::ToolOutput;
-use andaime_store::Level;
+use andaime_store::{Level, now_ms};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -214,6 +214,7 @@ impl Failure<'_> {
             return Ok(Second::blame("", BTreeSet::new()));
         };
         if passes(&again) {
+            change(ctx, |book| hung(book, req.name, &self.out.content, now_ms())).await;
             let found = format!(
                 "The check `{}` ran out of its {} s with the work of {} and passed on the very same files right after.",
                 req.name,

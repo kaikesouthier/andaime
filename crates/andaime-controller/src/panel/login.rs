@@ -6,7 +6,9 @@ use super::views::{me_data, user_json};
 use super::{COOKIE, PanelState};
 use crate::auth::audit::{AuditActor, record as record_audit};
 use crate::auth::password::validate_password;
-use crate::auth::{Principal, PrincipalExtractor, SESSION_TTL, Via, check_csrf, password, request_id_of};
+use crate::auth::{
+    Principal, PrincipalExtractor, SESSION_TTL, Via, check_csrf, check_csrf_headers, password, request_id_of,
+};
 use crate::serve::Peer;
 use andaime_store::{AuditOutcome, UserRow, UserStatus};
 use axum::extract::State;
@@ -197,9 +199,21 @@ fn let_in(st: &PanelState, user: &UserRow, cookie: &str) -> Result<Response, Api
 }
 
 pub(super) async fn logout(State(st): State<PanelState>, headers: HeaderMap) -> Result<Response, ApiError> {
+    // A cookie is an ambient credential, and a browser navigation sends `Origin`/`Referer` even
+    // without one, so both prove the request comes from the panel's own page the same way every
+    // other cookie mutation does. Bearer and plain no-cookie, no-Origin callers stay idempotent.
+    let cookie = cookie_value(&headers);
+    let from_browser =
+        cookie.is_some() || headers.contains_key(header::ORIGIN) || headers.contains_key(header::REFERER);
+    if from_browser {
+        check_csrf_headers(&headers)?;
+    }
     let principal = Principal::load(&st, &headers, &Extensions::new()).await.ok();
-    if let Some(c) = cookie_value(&headers) {
-        let _ = st.store.delete_session(&c).await;
+    if let Some(c) = cookie
+        && let Err(e) = st.store.delete_session(&c).await
+    {
+        tracing::warn!(error = %e, "could not delete the session on logout");
+        return Err(e.into());
     }
     if let Some(p) = &principal {
         record_audit(&st, &AuditActor::from_principal(p), "auth.logout", None, &p.user_id, AuditOutcome::Ok, "").await;

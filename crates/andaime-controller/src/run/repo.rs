@@ -79,6 +79,12 @@ impl RepoRunError {
         self.fault().map(|f| f.code.to_owned())
     }
 
+    /// Whether an error answer says the worker's disk is full.
+    #[must_use]
+    pub fn is_disk_full(&self) -> bool {
+        self.fault().is_some_and(|f| f.code == crate::hub::FS_FULL)
+    }
+
     /// Whether the fault points at the worker (corruption, unreadable git data, disk,
     /// permissions) rather than at the network, the task or the model.
     #[must_use]

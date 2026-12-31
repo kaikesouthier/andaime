@@ -8,7 +8,7 @@ use andaime_agent::{
     collect,
 };
 use andaime_core::{ChatMessage, ChatRequest, ToolChoice, ToolSpec, Usage, UsageRole};
-use andaime_provider::{Ceiling, SlotGuard, SlotSource, at_rank, booked_to};
+use andaime_provider::{Caller, Ceiling, SlotGuard, SlotSource, at_rank, booked_to, on_behalf_of};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -132,9 +132,9 @@ impl Ballot<'_> {
 
     /// Asks once. What it cost is booked, and how it went is told to the route's breaker.
     async fn attempt(&self, route: &ModelRoute, max_tokens: u32) -> Result<Reply, Bad> {
-        let (outcome, billed) = self.send(route, self.request(route, max_tokens)).await;
+        let (outcome, billed, key) = self.send(route, self.request(route, max_tokens)).await;
         if let Some(u) = billed {
-            self.ctx.models.usage(UsageRole::Watchdog, route.provider.id(), &route.model, &u);
+            self.ctx.models.usage(UsageRole::Watchdog, route.provider.id(), &route.model, key.as_deref(), &u);
         }
         let breaker_outcome = match &outcome {
             Ok(_) => BreakerOutcome::Success,
@@ -158,31 +158,35 @@ impl Ballot<'_> {
         }
     }
 
-    /// The answer to `req`, and what it cost if that is not booked yet.
-    async fn send(&self, route: &ModelRoute, req: ChatRequest) -> (Result<Reply, Bad>, Option<Usage>) {
+    /// The answer to `req`, its cost if that is not booked yet, and the key that served it.
+    async fn send(&self, route: &ModelRoute, req: ChatRequest) -> (Result<Reply, Bad>, Option<Usage>, Option<String>) {
         let ticket = Ticket {
             agent: format!("watchdog-{}", self.lens),
             what: format!("vote on {}", self.agent),
             priority: Priority::Control,
             unblocks: 0,
         };
+        let caller = Caller::about(format!("watchdog-{}", self.lens), &ticket.what);
         let rank = ticket.priority.rank();
-        let ceiling = Ceiling::of(&req);
+        let ceiling = Ceiling::of_for(&req, route.provider.sends_reasoning());
         let slots: Arc<dyn SlotSource> = Arc::new(WatchSlots { scheduler: Arc::clone(&route.scheduler), ticket });
         // Dropped before its stream got here (the watch loop ends at shutdown and drops the votes in
-        // flight), an attempt that was out is booked by the provider layer.
-        let stream = route.provider.stream_with_slot(req, self.cancel.clone(), Some(slots));
+        // flight), an attempt that was out is booked by the provider layer. The caller is the pool's
+        // record of which key served the answer.
+        let stream =
+            on_behalf_of(Arc::clone(&caller), route.provider.stream_with_slot(req, self.cancel.clone(), Some(slots)));
         match at_rank(rank, booked_to(UsageRole::Watchdog, stream)).await {
             Ok(events) => {
+                let key = caller.key(route.provider.id());
                 // Dropped while the answer streams, the vote books the most it can cost.
-                let mut unbooked = Unbooked { ctx: self.ctx, route, most: Some(ceiling.most()) };
+                let mut unbooked = Unbooked { ctx: self.ctx, route, key: key.clone(), most: Some(ceiling.most()) };
                 let collected = collect(events, |_| {}).await;
                 unbooked.most = None;
                 let billed = collected.billed(ceiling);
-                (classify(collected), billed)
+                (classify(collected), billed, key)
             }
             // Not started: the provider layer booked whatever it was billed.
-            Err(e) => (Err(classify_start(&e)), None),
+            Err(e) => (Err(classify_start(&e)), None, None),
         }
     }
 
@@ -216,6 +220,7 @@ fn is_of_the_route(kind: BadKind) -> bool {
             | BadKind::Empty
             | BadKind::Dropped
             | BadKind::Truncated
+            | BadKind::LongLost
             | BadKind::Lazy
             | BadKind::Refused
     )
@@ -252,13 +257,20 @@ fn parse_vote(arguments: &str) -> Option<Vote> {
 struct Unbooked<'a> {
     ctx: &'a RunCtx,
     route: &'a ModelRoute,
+    key: Option<String>,
     most: Option<Usage>,
 }
 
 impl Drop for Unbooked<'_> {
     fn drop(&mut self) {
         if let Some(most) = self.most.take() {
-            self.ctx.models.usage(UsageRole::Watchdog, self.route.provider.id(), &self.route.model, &most);
+            self.ctx.models.usage(
+                UsageRole::Watchdog,
+                self.route.provider.id(),
+                &self.route.model,
+                self.key.as_deref(),
+                &most,
+            );
         }
     }
 }

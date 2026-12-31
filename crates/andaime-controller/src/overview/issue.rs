@@ -96,6 +96,13 @@ pub struct HealthIssue {
 }
 
 impl HealthIssue {
+    /// Whether this issue is about the machine as a whole (its workers or provider accounts), not
+    /// what the project's own run does.
+    #[must_use]
+    pub fn machine_wide(&self) -> bool {
+        matches!(self.subsystem, "provider" | "workers")
+    }
+
     /// A one-line remediation summary for the CLI, digest and attention list, if any.
     #[must_use]
     pub fn remediation_line(&self) -> Option<String> {
@@ -121,11 +128,33 @@ pub struct RunHealth {
     pub work: WorkStats,
 }
 
+impl HealthOverall {
+    /// The worst severity among `issues`, or `Ok` when there are none.
+    #[must_use]
+    pub fn of<'a>(issues: impl IntoIterator<Item = &'a HealthIssue>) -> Self {
+        issues
+            .into_iter()
+            .map(|i| match i.severity {
+                IssueSeverity::Constrained => Self::Constrained,
+                IssueSeverity::Warn => Self::Warn,
+                IssueSeverity::Bad => Self::Bad,
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// Whether nothing at warning level or worse is wrong (capacity constraints are not faults).
+    #[must_use]
+    pub fn is_healthy(self) -> bool {
+        self <= Self::Constrained
+    }
+}
+
 impl RunHealth {
     /// Whether nothing at warning level or worse is wrong (capacity constraints are not faults).
     #[must_use]
     pub fn healthy(&self) -> bool {
-        self.overall <= HealthOverall::Constrained
+        self.overall.is_healthy()
     }
 
     /// The issue with this stable id, if it is active.

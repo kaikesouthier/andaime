@@ -105,9 +105,14 @@ impl Updates {
         }
     }
 
-    /// Whether this machine is set up to install what this worker stages.
+    /// Whether this machine is set up to install what this worker stages. Root tells by systemd's
+    /// invocation id which process reached the controller, so one started by hand could never
+    /// prove itself and is not offered an update.
     fn possible(&self) -> bool {
-        self.watched && self.setup.paths.public_key.exists() && self.setup.paths.updater.exists()
+        self.watched
+            && self.setup.invocation.is_some()
+            && self.setup.paths.public_key.exists()
+            && self.setup.paths.updater.exists()
     }
 
     /// What the controller learns with every connection.
@@ -264,8 +269,15 @@ impl Run {
         let release = off_thread(move || PublicKey::load(&key)?.open(bytes.as_bytes(), &hex)).await??;
         let own = &setup.identity;
         if release.build == own.build {
-            // Root installed it and started this process, and is still watching it.
-            return Ok(());
+            if release.version == own.version && release.commit == own.commit && release.target == own.target {
+                // Root installed it and started this process, and is still watching it.
+                return Ok(());
+            }
+            let reason = format!(
+                "the release has this worker's build {} but says {} {} for {}; this worker is {} {} for {}",
+                own.build, release.version, release.commit, release.target, own.version, own.commit, own.target,
+            );
+            return Err(End::Refused(reason));
         }
         if release.build < own.build {
             let reason =
@@ -326,5 +338,77 @@ impl Run {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use andaime_release::{SecretKey, TARGET};
+    use std::fs;
+    use std::sync::Arc;
+
+    fn updates(invocation: Option<&str>, identity: Identity, dir: &Path, key: &SecretKey) -> Updates {
+        let data = dir.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let paths = Paths {
+            binary: dir.join("bin/andaime"),
+            updater: dir.join("lib/updater"),
+            public_key: dir.join("release.pub"),
+            worker_data: data.clone(),
+            state: dir.join("state"),
+        };
+        fs::create_dir_all(paths.updater.parent().unwrap()).unwrap();
+        fs::write(&paths.updater, "updater").unwrap();
+        fs::write(&paths.public_key, key.public().to_string()).unwrap();
+        let setup = UpdateSetup { paths, identity, invocation: invocation.map(str::to_owned) };
+        let (out, _rx) = mpsc::channel(1);
+        Updates::new(setup, &data, "ctl:7301", out)
+    }
+
+    fn own() -> Identity {
+        Identity { version: "0.1.0".into(), commit: "abc".into(), build: 7, target: TARGET.into() }
+    }
+
+    #[test]
+    fn a_worker_systemd_did_not_start_is_not_offered_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = SecretKey::create(&dir.path().join("release.key")).unwrap();
+        assert!(!updates(None, own(), dir.path(), &key).build_info().updates);
+        assert!(updates(Some("run1"), own(), dir.path(), &key).build_info().updates);
+    }
+
+    #[tokio::test]
+    async fn an_offer_with_this_workers_build_and_another_identity_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = SecretKey::create(&dir.path().join("release.key")).unwrap();
+        let updates = Arc::new(updates(Some("run1"), own(), dir.path(), &key));
+        let receive = |version: &str, commit: &str, target: &str, build: u64| {
+            let manifest = format!(
+                r#"{{"format":1,"product":"andaime","version":"{version}","commit":"{commit}","build":{build},"target":"{target}","sha256":"{}","size":1}}"#,
+                "ab".repeat(32),
+            );
+            let signature = key.sign(manifest.as_bytes());
+            let updates = Arc::clone(&updates);
+            async move {
+                let run = Run {
+                    updates,
+                    request: "op-1".into(),
+                    said: Arc::default(),
+                    cancel: CancellationToken::new(),
+                    quit: CancellationToken::new(),
+                };
+                run.receive(&manifest, &signature).await
+            }
+        };
+        let own = own();
+        // Root installed it and started this process: there is nothing to do.
+        assert!(receive(&own.version, &own.commit, &own.target, own.build).await.is_ok());
+        // Same build, another identity: it is no release this worker can wait for root on.
+        let result = receive("0.2.0", &own.commit, &own.target, own.build).await;
+        let Err(End::Refused(reason)) = result else { panic!("the offer was not refused") };
+        assert!(reason.contains("this worker's build"), "{reason}");
+        let result = receive(&own.version, "def", &own.target, own.build).await;
+        assert!(matches!(result, Err(End::Refused(_))));
     }
 }

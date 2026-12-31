@@ -172,7 +172,7 @@ impl Models for TestModels {
         Ok(Routes { main, fallback: None, rescue: None, pool: Vec::new() })
     }
 
-    fn usage(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
+    fn usage(&self, role: UsageRole, provider: &str, model: &str, _key: Option<&str>, usage: &Usage) {
         self.used.lock().unwrap().push((role, provider.into(), model.into(), *usage));
     }
 

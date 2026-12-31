@@ -1,10 +1,13 @@
 //! The account's state and its queue: who may start now, in what order, and how long the others wait.
 
 use super::Lane;
+use super::held::Held;
 use super::limits::{Limits, MAX_WAIT_SECS};
 use super::seen::{Bound, Cut, LIMIT_EVENTS_KEEP, LimitKind, secs_since};
 use crate::share::{Share, Turns, current_rank, current_share};
+use crate::trace::Caller;
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -25,8 +28,8 @@ const CAREFUL_STEP: f64 = 4.0;
 /// Seen live with 30 s: where the whole line waits for minutes, a small wish stood beside everything else after
 /// one. What mattered most waited 212 s in the middle, and what only improves something 174 s.
 const RANK_AGE: Duration = Duration::from_secs(5 * 60);
-/// How long a request of the second rank waits for its project's turn at most; each rank after it waits
-/// [`RANK_AGE`] longer.
+/// How long a request of the second and the third rank waits for its project's turn at most; each rank after them
+/// waits [`RANK_AGE`] longer.
 const LAST_AGE: Duration = Duration::from_secs(10 * 60);
 
 /// Shortest wait for a bucket. Float rounding could otherwise compute a zero wait for a bucket
@@ -41,6 +44,10 @@ pub(super) struct Queued {
     pub(super) est: u64,
     /// Whose request it is.
     pub(super) share: Share,
+    /// The session it serves.
+    pub(super) caller: Option<Arc<Caller>>,
+    /// It had its turn, and the account refused it.
+    pub(super) again: bool,
     /// How urgent it is, 0 first, and since when it waits.
     pub(super) rank: u32,
     pub(super) since: Instant,
@@ -50,11 +57,11 @@ pub(super) struct Queued {
 }
 
 impl Queued {
-    /// Whether it goes before the turns of the projects: one of the first rank, and one that waited so
-    /// long that nothing may pass it any more.
+    /// Whether it goes before the turns of the projects: one of the first rank, one that had its turn, and one that
+    /// waited so long that nothing may pass it any more.
     pub(super) fn first(&self, now: Instant) -> bool {
-        let most = LAST_AGE + RANK_AGE * self.rank.saturating_sub(1);
-        self.rank == 0 || now.saturating_duration_since(self.since) >= most
+        let most = LAST_AGE + RANK_AGE * self.rank.saturating_sub(2);
+        self.again || self.rank == 0 || now.saturating_duration_since(self.since) >= most
     }
 }
 
@@ -110,6 +117,8 @@ pub(super) struct State {
     pub(super) queue: BTreeMap<(Lane, u64), Queued>,
     /// Whose turn it is in each lane.
     pub(super) turns: BTreeMap<Lane, Turns>,
+    /// How long the requests of each project usually hold their place: what a turn of it is worth.
+    pub(super) held: Held,
     pub(super) next_seq: u64,
     pub(super) requests: u64,
     pub(super) rate_limited: u64,
@@ -248,7 +257,7 @@ impl State {
                     break;
                 };
                 if in_turn {
-                    turns.take(share);
+                    turns.take_worth(share, self.held.worth(lane, share.name()));
                 }
                 order.push((lane, seq));
             }

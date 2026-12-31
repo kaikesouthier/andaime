@@ -30,7 +30,12 @@ pub struct GatePressure {
     pub queue: u32,
     pub queue_limit: u32,
     pub queue_headroom: u32,
+    /// Configured gate parallelism.
     pub parallelism: u32,
+    /// Effective gate concurrency: `min(parallelism, eligible workers * gate_per_worker)`.
+    pub effective_cap: u32,
+    /// Gate batch size in effect (`gate_batch_size`; 1 when unbatched).
+    pub batch_size: u32,
     /// Build tasks in `Running + Gate + SentBack`.
     pub wip: u32,
     pub wip_limit: u32,
@@ -58,6 +63,8 @@ pub(super) fn gate_pressure(
     now: i64,
 ) -> GatePressure {
     let parallelism = limits.gate_parallelism.clamp(1, MAX_GATE_PARALLELISM);
+    let effective_cap = limits.effective_cap();
+    let batch_size = limits.batch_size();
     let queue_limit = limits.queue_limit();
     let wip_limit = limits.wip_limit();
     let mut queued = gate_rows.iter().filter(|g| g.state == GateState::Queued).count();
@@ -90,9 +97,12 @@ pub(super) fn gate_pressure(
             if ewma_round_ms == 0 { *dur } else { (dur.saturating_add(ewma_round_ms.saturating_mul(3))) / 4 };
     }
     let queue_u32 = u32::try_from(queue).unwrap_or(u32::MAX);
+    // A round checks up to `effective_cap` batches of `batch_size` entries together.
+    let per_round = i64::from(effective_cap).saturating_mul(i64::from(batch_size)).max(1);
     let eta_ms = if ewma_round_ms > 0 && queue > 0 {
-        let batches = (i64::try_from(queue).unwrap_or(i64::MAX) + i64::from(parallelism) - 1) / i64::from(parallelism);
-        batches.saturating_mul(ewma_round_ms)
+        let entries = i64::try_from(queue).unwrap_or(i64::MAX);
+        let rounds = entries.saturating_add(per_round - 1) / per_round;
+        rounds.saturating_mul(ewma_round_ms)
     } else {
         0
     };
@@ -129,6 +139,8 @@ pub(super) fn gate_pressure(
         queue_limit,
         queue_headroom,
         parallelism,
+        effective_cap,
+        batch_size,
         wip,
         wip_limit,
         wip_headroom,

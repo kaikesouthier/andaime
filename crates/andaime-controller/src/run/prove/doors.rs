@@ -8,36 +8,20 @@
 //! Whoever hands in such a change is asked once, and the auditor of the change is asked about it too. A test that asks
 //! the product for such an address leaves its builders no other way, so its writer and its auditor are told of it.
 
-use super::played::{is_test, is_text};
+use super::brought::{self, Line};
 use super::{Proof, Recipe};
-use crate::git::{GitError, MAIN, full_sha};
+use crate::git::{GitError, full_sha};
 use crate::run::RunCtx;
 use andaime_agent::HostResult;
-use andaime_store::{Level, NewEvent, StoreError, TaskRow};
+use andaime_store::{StoreError, TaskRow};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 /// Where a stand-in has what only a test asks.
 const DOOR: &str = "/_test/";
 /// The same as a word of its own, which git can look for.
 const DOOR_WORD: &str = "_test";
-/// How many of a task's latest events are read for what it was told already.
-const EVENTS_READ: u32 = 100;
-/// A file of more bytes is not looked at.
-const MOST_BYTES: usize = 4 * 1024 * 1024;
-/// So many files are looked at, and so many lines are shown, each with so many characters.
-const MOST_FILES: usize = 40;
-const MOST_LINES: usize = 6;
-const LINE_CHARS: usize = 160;
-
-/// Whether a file plays something for tests, by its folder or its name.
-fn plays(path: &str) -> bool {
-    let word = |w: &str| {
-        let one = w.strip_suffix('s').unwrap_or(w);
-        matches!(one, "standin" | "stand" | "pretend" | "fake" | "mock" | "stub" | "bench" | "baseline")
-    };
-    path.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(word)
-}
+/// So many addresses are named.
+const NAMED: usize = 6;
 
 /// The addresses under [`DOOR`] in `text`, without what is filled in.
 fn addresses(text: &str) -> BTreeSet<&str> {
@@ -68,7 +52,8 @@ pub(super) fn note(addresses: &[&str]) -> String {
     format!(
         "\n\nNote: your test asks for {}, and of all programs only your pretend product has that. Where it plays the \
          product there, the real one would have to have the address too: a door for tests that is open to whoever finds \
-         it. Reach the same as a customer can, or from behind, in the stored data.",
+         it. Reach the same as a customer can, or from behind, in the stored data. Days go by with \
+         `robot.later(days=15)`.",
         listed(addresses)
     )
 }
@@ -81,27 +66,19 @@ pub(super) fn question(addresses: &[&str]) -> String {
     format!(
         "\n\n## Does it ask the product for a door?\n\nThe test asks for {}. Only the pretend product has that, and none \
          of the shared stand-ins. If a stand-in is asked there, all is well. If it is the product, send the test back: \
-         the real product would have to have an address that only tests use and that is open to whoever finds it.",
+         the real product would have to have an address that only tests use and that is open to whoever finds it. What \
+         should be older gets older with `robot.later`.",
         listed(addresses)
     )
 }
 
 /// What the auditor of the change `patch` is asked, when it brings such addresses into the product.
 pub(crate) fn of_the_change(patch: &str) -> Option<String> {
-    let had: BTreeSet<&str> = patch.lines().filter_map(|line| line.strip_prefix('-')).map(str::trim).collect();
-    let (mut found, mut file) = (BTreeSet::new(), None);
-    for line in patch.lines() {
-        if let Some(path) = line.strip_prefix("+++ ") {
-            let path = path.strip_prefix("b/").unwrap_or(path);
-            file = (!is_test(path) && !is_text(path) && !plays(path)).then_some(path);
-        } else if let (Some(path), Some(new)) = (file, line.strip_prefix('+'))
-            && !had.contains(new.trim())
-        {
-            found.extend(addresses(new).into_iter().map(|address| format!("`{address}` in `{path}`")));
-        }
-    }
-    let more = found.len().saturating_sub(MOST_LINES);
-    let named = found.into_iter().take(MOST_LINES).collect::<Vec<_>>().join(", ");
+    let lines = brought::of_patch(patch, |line| line.contains(DOOR));
+    let each = lines.iter().flat_map(|(path, line)| addresses(line).into_iter().map(move |at| (at, path)));
+    let found: BTreeSet<String> = each.map(|(address, path)| format!("`{address}` in `{path}`")).collect();
+    let more = found.len().saturating_sub(NAMED);
+    let named = found.into_iter().take(NAMED).collect::<Vec<_>>().join(", ");
     let more = if more > 0 { format!(", and {more} more") } else { String::new() };
     (!named.is_empty()).then(|| {
         format!(
@@ -114,34 +91,15 @@ pub(crate) fn of_the_change(patch: &str) -> Option<String> {
     })
 }
 
-/// The lines about such addresses that the commit `sha` brings into the product, each with its file. What main has, or
-/// had when the work began, is not brought by it: where main took it out since, the merge does so here too.
-async fn brought(ctx: &RunCtx, sha: &str, changed: &[String]) -> Result<Vec<(String, String)>, GitError> {
+/// The lines about such addresses that the commit `sha` brings into the product, each with its file.
+async fn doors_in(ctx: &RunCtx, sha: &str, changed: &[String]) -> Result<Vec<Line>, GitError> {
     let (repos, project) = (&ctx.repos, ctx.settings.project.as_str());
     if !full_sha(sha) || !repos.has_commit(project, sha).await? {
         return Ok(Vec::new());
     }
-    let main = repos.rev(project, MAIN).await?.filter(|main| full_sha(main));
-    let began = match &main {
-        Some(main) => repos.merge_base(project, main, sha).await?,
-        None => None,
-    };
-    let naming = repos.naming(project, sha, DOOR_WORD).await?;
-    let product =
-        naming.iter().filter(|file| changed.contains(file) && !is_test(file) && !is_text(file) && !plays(file));
-    let mut lines = Vec::new();
-    for file in product.take(MOST_FILES) {
-        let Ok(Some(now)) = repos.text(project, sha, file, MOST_BYTES).await else { continue };
-        let mut before = String::new();
-        for older in [&main, &began].into_iter().flatten() {
-            before += &repos.text(project, older, file, MOST_BYTES).await.ok().flatten().unwrap_or_default();
-            before.push('\n');
-        }
-        let had: BTreeSet<&str> = before.lines().map(str::trim).filter(|line| line.contains(DOOR)).collect();
-        let new = now.lines().map(str::trim).filter(|line| line.contains(DOOR) && !had.contains(line));
-        lines.extend(new.map(|line| (file.clone(), line.chars().take(LINE_CHARS).collect())));
-    }
-    Ok(lines)
+    let mut naming = repos.naming(project, sha, DOOR_WORD).await?;
+    naming.retain(|file| changed.contains(file));
+    brought::of_commit(ctx, sha, &naming, |line| line.contains(DOOR)).await
 }
 
 /// What `finish` answers, once, when the commit `sha` has the product know an address that is only there for tests.
@@ -154,33 +112,12 @@ pub(crate) async fn asked_once(
     if task.aside() {
         return Ok(None);
     }
-    let lines = brought(ctx, sha, changed).await.unwrap_or_else(|error| {
+    let lines = doors_in(ctx, sha, changed).await.unwrap_or_else(|error| {
         tracing::warn!(task = %task.id, %error, "could not look for addresses that are only there for tests");
         Vec::new()
     });
-    if lines.is_empty() {
-        return Ok(None);
-    }
     let title = format!("{} has the product know addresses for tests", task.id);
-    if ctx.store.subject_events(&task.id, EVENTS_READ).await?.iter().any(|event| event.title == title) {
-        return Ok(None);
-    }
-    let mut told = String::new();
-    for (file, line) in lines.iter().take(MOST_LINES) {
-        let _ = writeln!(told, "- `{file}`: `{line}`");
-    }
-    if lines.len() > MOST_LINES {
-        let _ = writeln!(told, "- and {} more", lines.len() - MOST_LINES);
-    }
-    let event = NewEvent {
-        level: Level::Info,
-        kind: "task",
-        subject: task.id.clone(),
-        title,
-        detail: told.replace('\n', " "),
-        link: "tasks",
-    };
-    ctx.store.add_event(event).await?;
+    let Some(told) = brought::told_once(ctx, &task.id, title, &lines).await? else { return Ok(None) };
     let goal = task.data.outcome.as_deref().unwrap_or("<goal>");
     Ok(Some(HostResult::error(format!(
         "Error: with your commit the product knows addresses under `{DOOR}`, which are only there for tests:\n\n{told}\n\

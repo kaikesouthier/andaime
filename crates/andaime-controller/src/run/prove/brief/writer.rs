@@ -5,6 +5,7 @@ mod rules;
 use super::{RECIPE, head, outcome, programs};
 use crate::run::prove::doubt::MENDS;
 use crate::run::prove::draft::{folder, only_run};
+use crate::run::prove::ready;
 use crate::run::prove::words::Place;
 use andaime_store::OutcomeRow;
 use std::fmt::Write as _;
@@ -81,8 +82,9 @@ impl Mend<'_> {
              the product it said:\n\n    | {said}\n\nWork on the product did not change that, and another agent who \
              compared the two found:\n\n{wrong}\nLook for yourself first, in the product's source and in the test. Where \
              the test asks for what an honest product does not do, mend it there and keep the rest: the steps count, \
-             not what the product does today. Then read the steps after it with the same eyes. If the test is right after all, change nothing and call `finish` with \
-             `blocked` and a reason that begins \"The test is right:\". Then the product is worked on again.\n"
+             not what the product does today, nor what it does not have yet. Then read the steps after it with the same \
+             eyes. If the test is right after all, change nothing and call `finish` with `blocked` and a reason that begins \
+             \"The test is right:\". Then the product is worked on again.\n"
         )
     }
 }
@@ -104,13 +106,13 @@ pub(in crate::run::prove) fn for_writer(
          says, and an honest product made by somebody who read only the steps and your names must pass.\n\n",
     );
     s.push_str(&outcome(row));
-    if let Some(mend) = mend {
+    if let Some(mend) = &mend {
         s.push_str(&mend.told());
     }
     if let Some((task, why)) = begun {
-        s.push_str(&nearly_written(task, why));
+        s.push_str(&nearly_written(task, why, mend.is_some()));
     }
-    s.push_str(&folder_told(&folder(&row.id), place, others, goal));
+    s.push_str(&folder_told(row, place, others, goal));
     s.push_str(&rules::told(&row.id, place.machines.first().map(String::as_str)));
     if !goal.trim().is_empty() {
         let _ = write!(s, "\n### The project's goal\n\n{}\n", head(goal.trim(), GOAL_CHARS));
@@ -118,23 +120,37 @@ pub(in crate::run::prove) fn for_writer(
     s
 }
 
-/// What is said of the draft that `task` left, which was not kept for the reason `why`.
-fn nearly_written(task: &str, why: &str) -> String {
+/// What is said of the draft that `task` left, which was not kept for the reason `why`. `mends`: it was to take the
+/// place of a test that is there.
+fn nearly_written(task: &str, why: &str, mends: bool) -> String {
+    let what = if mends {
+        format!(
+            "**{task} has mended it before you, and that was not kept.** What {task} made lies in your folder in place of \
+             the old test: it noticed every wrong product."
+        )
+    } else {
+        format!(
+            "**Its test is nearly written.** What {task} made lies in your folder: it noticed every wrong product, and was \
+             not kept."
+        )
+    };
     format!(
-        "\n**Its test is nearly written.** What {task} made lies in your folder: it noticed every wrong product, and \
-         was not kept for this reason:\n\n    | {}\n\nGo on from there. Mend that, keep what is right, and do not \
-         begin anew. Where the steps above say something else than it does, the steps count.\n",
+        "\n{what} The reason:\n\n    | {}\n\nGo on from there. Mend that, keep what is right, and do not begin anew. \
+         That the product does not have something yet is no fault of a test. Where the steps above say something else \
+         than it does, the steps count.\n",
         why.trim().replace('\n', "\n    | ")
     )
 }
 
-/// The writer's folder `dir`, and what lies in it to begin with.
-fn folder_told(dir: &str, place: &Place, others: &[String], goal: &str) -> String {
+/// The folder of whoever writes the test for `row`, and what lies in it to begin with.
+fn folder_told(row: &OutcomeRow, place: &Place, others: &[String], goal: &str) -> String {
     let mut s = format!(
-        "\n### Your folder: `{dir}/`\n\nWrite only there. Nothing in it gets into the product.\n\n\
+        "\n### Your folder: `{}/`\n\nWrite only there. Nothing in it gets into the product.\n\n\
          - `given/robot.py`: what the machine puts beside every test. Read it first and import it: it makes the values \
-         of a run, restarts the product, prints the answers, and uses pages as a customer does.\n"
+         of a run, restarts the product, prints the answers, and uses pages as a customer does.\n",
+        folder(&row.id)
     );
+    s.push_str(&ready::told(row));
     s.push_str(&recipe_told(place));
     if only_run(place.recipe.as_ref()) {
         s.push_str(

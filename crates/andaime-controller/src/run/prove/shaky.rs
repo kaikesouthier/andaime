@@ -8,7 +8,7 @@
 //! goes on failing by chance gets another task, up to [`REPAIRS`] a day. No model is asked.
 
 use super::next::builders;
-use super::script::Seen;
+use super::script::{Seen, WENT};
 use super::words::block;
 use super::{added, list};
 use crate::run::RunCtx;
@@ -34,8 +34,6 @@ const LAG_MS: i64 = 30 * 60_000;
 const FOR_CHANCE: &str = "chance";
 /// The most of what a test found, and of what it asked last, in characters.
 const FOUND_CHARS: usize = 700;
-/// What a proof's log says before the last that was asked.
-const ASKED: &str = "--- what the test asked last, and what came back ---\n";
 
 /// A step that failed, and passed on the same files right after.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,7 +99,7 @@ pub(super) async fn note(ctx: &RunCtx, outcome: &str, seen: &Seen) -> Result<(),
     if !matches!(seen.result, ProofResult::Wrong | ProofResult::CouldNotAct) {
         return Ok(());
     }
-    let asked = seen.log.split_once(ASKED).map_or("", |(_, went)| went).to_owned();
+    let asked = seen.log.split_once(WENT).map_or("", |(_, went)| went).to_owned();
     let now = now_ms();
     let (step, detail, left) = (seen.green.saturating_add(1), seen.detail.clone(), seen.left.clone());
     let chance = Chance { at: now, step, detail, asked, left };
@@ -240,7 +238,7 @@ mod tests {
         assert!(l.look().await.is_empty());
         l.stumbles().await;
         l.stumbles().await;
-        let seen = Seen::none(ProofResult::Wrong, "402: no credit".into(), format!("up\n{ASKED}POST /buy -> 402\n"));
+        let seen = Seen::none(ProofResult::Wrong, "402: no credit".into(), format!("up\n{WENT}POST /buy -> 402\n"));
         note(&l.kit.ctx, "B", &Seen { green: 1, ..seen.clone() }).await.unwrap();
         for other in [ProofResult::Broken, ProofResult::NotStarted] {
             note(&l.kit.ctx, "B", &Seen { result: other, ..seen.clone() }).await.unwrap();

@@ -9,6 +9,7 @@ use super::attempt::takes;
 use crate::breaker::{Breaker, BreakerOutcome};
 use crate::ladder::{BadKind, Route};
 use crate::scheduler::Scheduler;
+use andaime_core::ToolSpec;
 use andaime_provider::{MAX_RETRY_PAUSE, Provider, ProviderError};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -41,6 +42,21 @@ pub struct ModelRoute {
     pub context_window: u32,
     /// The answer size asked for.
     pub max_tokens: u32,
+}
+
+impl ModelRoute {
+    /// Whether a request with `tools` on this route carries stored assistant reasoning on the
+    /// wire: its provider passes reasoning back and tools are offered, as the client sends it.
+    #[must_use]
+    pub(crate) fn replays_reasoning(&self, tools: &[ToolSpec]) -> bool {
+        andaime_provider::replays_reasoning(self.provider.sends_reasoning(), tools)
+    }
+
+    /// What a prompt calibration belongs to: this route and whether it puts stored reasoning on
+    /// the wire, since reasoning bytes count only then and so size the prompt differently.
+    pub(super) fn counted_key(&self) -> (RouteKey, bool) {
+        (route_key(self), self.provider.sends_reasoning())
+    }
 }
 
 impl std::fmt::Debug for ModelRoute {

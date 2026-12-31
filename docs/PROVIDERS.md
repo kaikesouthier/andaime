@@ -14,7 +14,9 @@ chat API. The provider needs:
 
 - **Streaming.** Every answer is read while it is written.
 - **Tool calls**, with `tool_choice` `"required"` and with a named tool. Agents do everything through tools. A model that
-  does not call them well is of no use here, however clever it is.
+  does not call them well is of no use here, however clever it is. When only one tool is offered, a named choice is sent
+  as `"required"`, which means the same. A thinking mode that refuses a forced choice (DeepSeek's does) is noticed at the
+  first refusal; Andaime then leaves `tool_choice` out for that model.
 - **A limit for the length of an answer**, as `max_tokens`. If a model asks for `max_completion_tokens` instead, as
   OpenAI's newer ones do, Andaime notices it at the first request and says it that way from then on.
 - **Room for a long conversation.** The setting `context_window` begins at 65,536 tokens. With less, agents have to sum up
@@ -29,6 +31,14 @@ It is good to have:
   part can matter more than the price of the output.
 - **Pictures as input** (`accepts_images = true`). Without it, agents get a picture of a page as a line of text, and nobody
   sees whether the page looks right.
+- **Reasoning passed back** (`send_reasoning = true`). A thinking model that keeps its earlier thoughts in the conversation
+  and refuses a request without them (DeepSeek's thinking mode does whenever tools are offered). Andaime then sends every
+  earlier assistant message's reasoning back, and an empty one for a turn that had none, such as one answered by another
+  model in the same pool. DeepSeek's own API (`deepseek.com`) has this on without the setting; most other providers refuse
+  the field, so it stays off elsewhere. Sizing, reach, compaction and billing count stored reasoning only on a route that
+  actually sends it (the setting on, with tools offered); elsewhere the stored reasoning costs nothing. Every enabled key
+  of one provider must agree on it: a key pool cannot mix DeepSeek's own API with other endpoints unless it sets
+  `send_reasoning = true`, which sends reasoning back to all keys.
 
 The address is `https://…` for a service somewhere else. Plain `http://` works too and is meant for your own machine or
 network: your key and your code travel unencrypted then, and the controller says so in its log.
@@ -135,6 +145,10 @@ reserve_for_control = 1
 
 A provider without `[budget]` has no daily limit.
 
+For a model whose thinking mode needs its earlier thoughts back, such as DeepSeek's, `send_reasoning = true` turns that on.
+It is already on for `https://api.deepseek.com` and any host under `deepseek.com`; another server that asks for the same
+sets it itself.
+
 ### Which model does what
 
 ```toml
@@ -174,6 +188,23 @@ Whether two keys give twice the speed depends on the service. If it counts each 
 counts the whole account, set `rate_scope = "account"` in `[providers.main]`: then both share one limit. Read your
 provider's terms before you use several accounts.
 
+Each enabled key's `streams` must be at most its effective `limits.max_concurrency`; a key that asks for more is refused
+instead of silently capped. Under `rate_scope = "account"`, keys billing one account (also across providers) must declare
+the same `limits` and `streams`. Two enabled keys of one provider may not resolve to the same credential: the same endpoint
+host and `api_key_env` is refused, naming both keys. A key whose endpoint comes only from `base_url_env` is not checked at
+parse time. Disabled keys take no part in these checks and add no billing accounts, budgets or limiters.
+
+A key may name its own `billing_account` (it defaults to the provider's `account`). Each request is charged to the
+billing account of the key that served it, so keys on different accounts spend from their own `[budget.<name>]`, and a
+capped account skips only its own keys. The store keeps today's and past days' spend per key, account, model, role and
+project in `usage_by_key` beside `usage_daily`. A provider without explicit keys keeps its one account as before.
+
+The **Providers and limits** page adds a billing account's keys up: under the default `rate_scope = "key"`, the account
+card and its live line show the sums of its key limiters (streams in use and allowed, request rate, waiting calls,
+requests and 429s), and its 30-minute chart adds the keys' points minute by minute. Each key keeps its own row with its
+variable, host, health, streams, weight, in-flight count and limiter. Under `rate_scope = "account"` the account has one
+limiter, shown once as before.
+
 **More providers for one role:**
 
 ```toml
@@ -191,7 +222,7 @@ fallback = { provider = "main", model = "small-model" }
 - `fallback` is used when a model says that its own limit is reached.
 - `choices` are models that only a project gets which names them (`model` in its settings): for a second opinion, or a trial.
 - **Several models at one account** wait in one queue when their entries have `rate_scope = "account"`, and their keys the same
-  `billing_account` and the same `limits`. The weights of the projects then say who is next, whatever the model. With an
+  `billing_account`, `limits` and `streams`. The weights of the projects then say who is next, whatever the model. With an
   account of its own for each model, a busy model fills the places and the others are refused.
 - A request with a picture goes only to those with `accepts_images = true`, and a long one only to those whose
   `context_window` holds it.
@@ -207,7 +238,14 @@ All requests of an account go through one place, for all projects together.
    slowly, while requests wait and nobody is refused.
 4. **Some room is kept free.** `reserve_for_control` places belong to the overseer and to those who plan and review, so that
    a crowd of builders cannot lock them out.
-5. **402 means no money.** That account is left alone for an hour.
+5. **402 means no money for that key.** Only that key is marked unpaid; sibling keys keep serving at once. Its
+   probes back off 1 m, 5 m, 15 m, 30 m and up to 60 m, a due probe is preferred once, and the owner hears once per
+   episode with the server's scrubbed reason and next check; a successful answer announces recovery once. A
+   401/403 refuses only that key until a balance check or restart; a model-scoped 429 cools only that key and tries
+   another eligible key before returning the model limit. Starting a run never resets key health, and when no key
+   of a pool can serve the error names the provider and the earliest retry. `KeyStatus` reports each key's
+   `state` (`ready`, `unpaid`, `refused`, `cooling`), `reason`, `since_ms`, `retry_in_ms`/`retry_at_ms` and
+   `attempts` (plus `quarantined` for older panels).
 
 If agents wait although your provider could do more, `max_rps` or `streams` is too low. If you see many 429s and little
 work, they are too high. The page **Providers and limits** shows both.

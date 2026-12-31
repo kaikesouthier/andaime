@@ -3,7 +3,7 @@
 use crate::worker::{WorkerCfg, worker_cfg};
 use crate::world::{spawn_scheduler, wait_until, world};
 use andaime_controller::run::gate::SlotTable;
-use andaime_store::{AttemptState, BatchState, LeaseMode, LeasePolicy, TaskState};
+use andaime_store::{AttemptState, BatchState, GateAttemptRow, LeaseMode, LeasePolicy, TaskState};
 use std::time::Duration;
 
 #[tokio::test]
@@ -87,8 +87,16 @@ async fn resume_active_supersedes_duplicate_worker_attempts() {
         w.task_state(&a).await == TaskState::Merged && w.task_state(&b).await == TaskState::Merged
     })
     .await;
+    // Whichever lands last has its attempt written down a moment after its task.
+    wait_until("both attempts are written down as merged", || async {
+        let merged = |rows: Vec<GateAttemptRow>| rows.iter().any(|x| x.state == AttemptState::Merged);
+        merged(w.ctx.store.gate_attempts(ga).await.unwrap()) && merged(w.ctx.store.gate_attempts(gb).await.unwrap())
+    })
+    .await;
+    // The first resumes. Where the other one lands before it, it begins anew on the new main, and that is all.
     let attempts_a = w.ctx.store.gate_attempts(ga).await.unwrap();
-    assert!(attempts_a.iter().any(|x| x.id == att_a.id && x.state == AttemptState::Merged));
+    let first = attempts_a.iter().find(|x| x.id == att_a.id).expect("the first row");
+    assert_ne!(first.cause, "worker_conflict", "{attempts_a:?}");
     let attempts_b = w.ctx.store.gate_attempts(gb).await.unwrap();
     let dup = attempts_b.iter().find(|x| x.id == att_b.id).expect("duplicate row");
     assert_eq!(
@@ -96,7 +104,6 @@ async fn resume_active_supersedes_duplicate_worker_attempts() {
         (AttemptState::Superseded, "worker_conflict"),
         "the duplicate stored Running attempt on w-01 is superseded, never queued twice: {attempts_b:?}"
     );
-    assert!(attempts_b.iter().any(|x| x.state == AttemptState::Merged), "{attempts_b:?}");
     let main = w.main();
     assert!(w.bare.contains(&ca, &main) && w.bare.contains(&cb, &main));
     let abandoned = w.fake.abandoned.lock().unwrap().clone();

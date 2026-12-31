@@ -3,8 +3,7 @@
 use super::{AttemptDone, AttemptHandle, GateScheduler, RedMain, baseline_backoff};
 use crate::git::MAIN;
 use crate::run::RunEvent;
-use crate::run::gate::chance::EVERYBODYS;
-use crate::run::gate::failure::{FailureClass, class_of};
+use crate::run::gate::failure::{self, FailureClass, class_of};
 use crate::run::gate::{
     AttemptOutcome, GateError, LandOutcome, MoveDelta, MoveKind, RETRY_AFTER, Step, UnmergedCause, UnmergedOutcome,
     below, move_cause,
@@ -91,7 +90,7 @@ impl GateScheduler {
             }
             AttemptOutcome::Held { reason, .. } => self.not_merged(of, UnmergedCause::AuditNoVerdict, &reason).await,
             AttemptOutcome::Stale { .. } => self.main_moved(of).await,
-            AttemptOutcome::WorkerGone(why) => self.gate.give_up(&attempt, "worker_gone", &why).await,
+            AttemptOutcome::WorkerGone(why) => self.worker_gone(of, &why).await,
             AttemptOutcome::Infra(e) => self.could_not_check(of, &e.to_string()).await,
             AttemptOutcome::Wait(why) => {
                 tracing::info!(%why, "the merge gate waits");
@@ -139,8 +138,26 @@ impl GateScheduler {
         self.gate.metrics.record_failure_class(FailureClass::WorkerInfra.as_str());
         let title = format!("The gate could not check {}", task.id);
         self.gate.event(Level::Warn, &task.id, title, why.to_owned()).await;
-        if !self.gate.hold_after_infra(of.entry, task, failures, why).await? {
+        if !self.gate.hold_after_fault(of.entry, task, "infra", Some(of.attempt.id), failures, why).await? {
             self.retry_later(of.entry);
+        }
+        Ok(())
+    }
+
+    /// The worker of the attempt went away. Its failure counts toward the entry's bound; the
+    /// entry waits for another worker, or is held once the streak reaches [`super::HOLD_AFTER`].
+    async fn worker_gone(&mut self, of: Of<'_>, why: &str) -> Result<(), GateError> {
+        let Of { attempt, entry, task } = of;
+        let row = self.gate.give_up(attempt, "worker_gone", why).await?;
+        if self.gate.hold_if_bounded(entry, task, "worker_gone", row.as_ref(), why).await? {
+            return Ok(());
+        }
+        // A worker that is gone from the eligible set is not chosen again, so another one (if
+        // any) takes the entry at once. One that still claims to host the gate must not be asked
+        // in a tight loop: wait before the next attempt.
+        let still_there = attempt.worker_id.as_deref().is_some_and(|w| self.gate.eligible().iter().any(|e| e == w));
+        if still_there {
+            self.retry_later(entry);
         }
         Ok(())
     }
@@ -148,26 +165,51 @@ impl GateScheduler {
     /// It says nothing of the task. When its entry gets another attempt depends on why.
     async fn superseded(&mut self, of: Of<'_>, cause: &'static str, reason: &str) -> Result<(), GateError> {
         let Of { attempt, entry, task } = of;
-        self.gate.committer.supersede(attempt, cause, reason, MoveDelta::NONE, u32::from(cause == "infra")).await?;
+        let bounded = failure::bounds_retries(cause);
+        let row = self.gate.committer.supersede(attempt, cause, reason, MoveDelta::NONE, u32::from(bounded)).await?;
         let class = class_of(cause);
         self.gate.metrics.record_failure_class(class.as_str());
         if cause == "worker_fault" || cause == "worker_lost_checkout" {
             self.rest_worker(attempt, cause);
-            self.retry_later(entry);
+            self.bounded_fault(entry, task, row.as_ref(), cause, reason).await?;
         } else if cause == "baseline_red_main" {
-            // The configured check fails on main too: never charged to the task; the entry
-            // stays in the gate and retries after a backoff.
+            // The configured check fails on main too: never charged to the task and never held as
+            // its fault; the entry keeps waiting on main with a backoff. After
+            // `BASELINE_TELL_AFTER` tries on that main the owner is told again that main itself
+            // needs repair.
             self.note_red_main(&task.id, reason).await;
-            self.wait_for_main(entry, attempt.base_sha.clone().unwrap_or_default());
+            let base = attempt.base_sha.clone().unwrap_or_default();
+            self.wait_for_main(entry, base.clone());
+            let tries = self.gate.baseline_tries(entry, &base).await?;
+            self.gate.tell_main_still_red(&task.id, "entry", &base, tries, reason).await;
         } else if cause == below::FAILS {
             self.red_below.insert(entry.id, attempt.base_sha.clone().unwrap_or_default());
-        } else if matches!(cause, "audit_unavailable" | EVERYBODYS) {
-            self.retry_later(entry);
-        } else if class == FailureClass::Environment {
-            self.say_environment_fault(task, reason).await;
-            self.retry_later(entry);
+        } else {
+            if class == FailureClass::Environment {
+                self.say_environment_fault(task, reason).await;
+            }
+            if bounded {
+                self.bounded_fault(entry, task, row.as_ref(), cause, reason).await?;
+            }
         }
         Ok(())
+    }
+
+    /// Applies the bound after a bounded non-task fault superseded the attempt: holds the entry
+    /// at `HOLD_AFTER`, else backs off `RETRY_AFTER`. Never charges a task's send-back budget.
+    async fn bounded_fault(
+        &mut self,
+        entry: &GateRow,
+        task: &TaskRow,
+        row: Option<&GateAttemptRow>,
+        cause: &str,
+        why: &str,
+    ) -> Result<bool, GateError> {
+        if self.gate.hold_if_bounded(entry, task, cause, row, why).await? {
+            return Ok(true);
+        }
+        self.retry_later(entry);
+        Ok(false)
     }
 
     /// The worker of `attempt` takes nothing new for a while.
@@ -210,10 +252,15 @@ impl GateScheduler {
         out: LandOutcome,
     ) -> Result<(), GateError> {
         match out {
-            LandOutcome::Merged { .. }
-            | LandOutcome::Paused
-            | LandOutcome::Superseded { .. }
-            | LandOutcome::Refused { .. } => Ok(()),
+            LandOutcome::Merged { .. } | LandOutcome::Paused | LandOutcome::Refused { .. } => Ok(()),
+            LandOutcome::Superseded { .. } => {
+                // The landing lane may supersede for a bounded fault too (a worker's merge
+                // candidate vanished): apply the same bound as for an attempt's own outcome.
+                if let Some(row) = self.gate.ctx.store.gate_attempt(attempt.id).await? {
+                    self.gate.hold_if_bounded(entry, task, &row.cause, Some(&row), &row.reason).await?;
+                }
+                Ok(())
+            }
             LandOutcome::Stale { kind, .. } => self.after_move(entry, task, attempt.id, kind).await,
         }
     }

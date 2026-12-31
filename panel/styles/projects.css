@@ -9,7 +9,8 @@
 .proj-status{display:inline-flex;align-items:center;gap:5px}
 .proj-phase{color:var(--side-text)}
 .st-running,.st-done{background:var(--green)}
-.st-paused{background:#fb923c}
+.st-starting{background:#38bdf8}
+.st-paused,.st-stopping{background:#fb923c}
 .st-created,.st-archived{background:#7d948a}
 .st-error{background:#fb7185}
 .proj.status-error .proj-status{color:#fda4b8}

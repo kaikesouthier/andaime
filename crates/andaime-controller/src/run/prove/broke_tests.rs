@@ -176,6 +176,29 @@ async fn whoever_repairs_what_broke_reads_what_landed_since_it_worked() {
     assert!(!asked[1].text.contains("It worked before"), "{}", asked[1].text);
 }
 
+/// Seen live: a panel was to start nothing on a machine it cannot reach, and a goal's test had such a machine.
+#[tokio::test]
+async fn whoever_repairs_what_was_broken_on_purpose_reads_why() {
+    let mut l = Loop::new(&[]).await;
+    l.tested("X", 1, &[]).await;
+    l.stands(&[("X", 0)]);
+    let mut task = l.look().await.remove(0).task;
+    assert_eq!(on_purpose(&task, "A"), None);
+    let done = "The door shuts at night. The test of A has to change: it comes in at midnight.";
+    task.data.result = Some(serde_json::json!({ "outcome": "completed", "done": done }));
+    let said = on_purpose(&task, "A").unwrap();
+    let id = &task.id;
+    for part in [
+        format!("**{id} did that on purpose.**"),
+        "the test of A has to change".into(),
+        "    | it comes in at midnight.\n".into(),
+        format!("what {id} was for, and this outcome"),
+    ] {
+        assert!(said.contains(&part), "{part}\n---\n{said}");
+    }
+    assert_eq!(on_purpose(&task, "B"), None, "that one is another outcome");
+}
+
 #[tokio::test]
 async fn only_the_newest_of_what_landed_is_named() {
     let l = Loop::new(&[]).await;
@@ -186,10 +209,10 @@ async fn only_the_newest_of_what_landed_is_named() {
     }
     let to = l.git.git(&["rev-parse", "HEAD"]);
     l.git.push(&to, "gate/landing");
-    let said = landed(&l.kit.ctx, (&from, &to)).await.unwrap();
+    let said = landed(&l.kit.ctx, "A", (&from, &to)).await.unwrap();
     assert!(said.contains("\"change 17\", 0 file(s)") && said.contains("- and 2 older ones\n"), "{said}");
     assert!(!said.contains("\"change 2\""), "{said}");
-    assert!(landed(&l.kit.ctx, ("--all", &to)).await.unwrap().contains("could not be read"));
+    assert!(landed(&l.kit.ctx, "A", ("--all", &to)).await.unwrap().contains("could not be read"));
 }
 
 #[tokio::test]

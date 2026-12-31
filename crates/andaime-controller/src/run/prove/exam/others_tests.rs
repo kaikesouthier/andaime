@@ -50,6 +50,19 @@ fn other(id: &str, minutes: i64) -> Other {
 
 /// What an exam finds out about `others`, where each of `places` is gone after so many calls.
 async fn try_all(bench: &Arc<Bench>, others: &[Other], places: &[(&str, usize)]) -> Exam {
+    let mut exam = Exam::default();
+    go_on(&mut exam, bench, others, places, &|_| Box::pin(async {})).await.unwrap();
+    exam
+}
+
+/// The same for an exam that knows something already, and keeps what it finds out with `keeps`.
+async fn go_on(
+    exam: &mut Exam,
+    bench: &Arc<Bench>,
+    others: &[Other],
+    places: &[(&str, usize)],
+    keeps: &(dyn Fn(BTreeMap<String, Past>) -> BoxFuture<'static, ()> + Send + Sync),
+) -> Result<(), GateError> {
     let on = |after: usize| Leaves { bench: Arc::clone(bench), after: AtomicUsize::new(after) };
     let recipe = Recipe { build: "make".into(), build_secs: 60, start_secs: 10, ..Recipe::default() };
     let (own, cancel) = (on(usize::MAX), CancellationToken::new());
@@ -64,10 +77,8 @@ async fn try_all(bench: &Arc<Bench>, others: &[Other], places: &[(&str, usize)])
         };
         places.iter().take(wanted).map(place).collect()
     };
-    let elsewhere = Elsewhere { project: "p", commit: "c0", places: &give };
-    let mut exam = Exam::default();
-    exam.all_go_on(&site, others, Recipes { new: &recipe, before: None }, &elsewhere).await.unwrap();
-    exam
+    let elsewhere = Elsewhere { project: "p", commit: "c0", places: &give, keeps };
+    exam.all_go_on(&site, others, Recipes { new: &recipe, before: None }, &elsewhere).await
 }
 
 /// The outcomes that the report names, in its order, and those whose test was run by `worker`.
@@ -84,7 +95,7 @@ async fn several_places_share_them_and_what_one_loses_another_tries() {
     let ids = ["A", "B", "C", "D", "E", "F"];
     let others: Vec<Other> = ids.iter().map(|id| other(id, 4)).collect();
     let bench = Arc::<Bench>::default();
-    *bench.green.lock().unwrap() = 3;
+    (*bench.green.lock().unwrap(), *bench.more.lock().unwrap()) = (3, &["w-2", "w-3", "w-4"]);
 
     // The second place never gets ready, and the third is gone before it is through with its first outcome.
     let exam = try_all(&bench, &others, &[("w-2", usize::MAX), ("w-3", 1), ("w-4", 3)]).await;
@@ -99,6 +110,45 @@ async fn several_places_share_them_and_what_one_loses_another_tries() {
     let exam = try_all(&bench, &others, &[("w-2", usize::MAX)]).await;
     assert_eq!((exam.bad, named(&exam)), (1, ids.to_vec()), "{}", exam.report);
     assert!(exam.report.contains("[NOT RIGHT] C (\"C works\"), which works today"), "{}", exam.report);
+}
+
+/// Seen live: two updates of workers moved an exam of an hour twice, and it began with nothing each time.
+#[tokio::test]
+async fn an_exam_that_ends_in_the_middle_goes_on_with_what_it_found_out() {
+    let ids = ["A", "B", "C", "D"];
+    let others: Vec<Other> = ids.iter().zip(1..).map(|(id, minutes)| other(id, minutes)).collect();
+    let (bench, kept) = (Arc::<Bench>::default(), Arc::<Mutex<BTreeMap<String, Past>>>::default());
+    *bench.green.lock().unwrap() = 3;
+    let keeps = |past: BTreeMap<String, Past>| -> BoxFuture<'static, ()> {
+        let kept = Arc::clone(&kept);
+        Box::pin(async move { kept.lock().unwrap().extend(past) })
+    };
+    *bench.stops_in.lock().unwrap() = "B.1";
+    let mut exam = Exam::default();
+    assert!(go_on(&mut exam, &bench, &others, &[], &keeps).await.is_ok(), "one that has no answer says nothing");
+    let known = || kept.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(known(), ["A", "C", "D"], "all but the one that was not tried");
+
+    // It begins again with what is known, and tries what is not.
+    (*bench.stops_in.lock().unwrap(), _) = ("", bench.calls());
+    let mut exam = Exam { past: kept.lock().unwrap().clone(), ..Exam::default() };
+    go_on(&mut exam, &bench, &others, &[], &keeps).await.unwrap();
+    assert_eq!((tried_by(&bench.calls(), "", &ids), known().len(), exam.bad), (1, 4, 0), "{}", exam.report);
+    assert!(exam.report.contains("A, C, D: tried with this same recipe"), "{}", exam.report);
+}
+
+/// A worker that is about to be updated holds every new call until it is back: nobody waits there for one that
+/// another place can do.
+#[tokio::test]
+async fn no_try_waits_for_a_worker_that_takes_no_new_work() {
+    let ids = ["A", "B", "C", "D"];
+    let others: Vec<Other> = ids.iter().map(|id| other(id, 9)).collect();
+    let bench = Arc::<Bench>::default();
+    *bench.green.lock().unwrap() = 3;
+    let exam = try_all(&bench, &others, &[("w-2", usize::MAX)]).await;
+    let calls = bench.calls();
+    assert_eq!((exam.bad, tried_by(&calls, "", &ids)), (0, 4), "{}", exam.report);
+    assert!(!calls.iter().any(|call| call.contains("w-2")), "{calls:?}");
 }
 
 /// A place costs a checkout and a build: little work goes on without one.
@@ -116,7 +166,7 @@ async fn short_ones_are_tried_in_one_place() {
 
     // The longest is begun first.
     let order = [other("A", 1), other("B", 5), other("C", 3)];
-    let line = Line::new(order.iter().collect());
+    let line = Line::new(order.iter().collect(), &Elsewhere::nowhere());
     let next = || line.next().map(|other| other.row.id.as_str());
     assert_eq!([next(), next(), next(), next()], [Some("B"), Some("C"), Some("A"), None]);
     assert_eq!(Elsewhere::nowhere().project, "");

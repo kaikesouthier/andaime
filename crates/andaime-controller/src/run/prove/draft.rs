@@ -19,7 +19,7 @@ pub(super) const MAX_BYTES: usize = 2 * 1024 * 1024;
 /// The most faults one proof is tried on: each is a run of its own.
 pub(super) const MAX_FAULTS: usize = 16;
 /// The files of each part, by the folder they are in.
-const TEST: &str = "test/";
+pub(super) const TEST: &str = "test/";
 pub(super) const STAND_INS: &str = "stand-ins/";
 const PRETEND: &str = "pretend/";
 /// What the machine lays there to read.
@@ -353,6 +353,13 @@ pub(super) fn given(
     if let Some(mend) = mend {
         as_files(&mut files, "", recipe, mend);
     }
+    files
+}
+
+/// The test that `row` has, as its writer's own files hold it beside the `recipe` that is there.
+pub(super) fn of_proof(recipe: Option<&Recipe>, test: (&OutcomeRow, &Proof)) -> BTreeMap<String, String> {
+    let mut files = BTreeMap::new();
+    as_files(&mut files, "", recipe.unwrap_or(&Recipe::default()), test);
     files
 }
 

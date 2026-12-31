@@ -84,7 +84,7 @@ pub fn detect(
         hostname: hostname(),
         cpus: std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX)),
         memory_mb: memory_mb().0,
-        disk_free_mb: disk_mb(workspace).0,
+        disk_free_mb: disk(workspace).free_mb,
         isolation: isolation(),
         tools,
         labels: labels.to_vec(),
@@ -109,14 +109,32 @@ pub fn detect(
 /// so far.
 #[must_use]
 pub fn load(running: u32, egress: EgressTotals, workspace: &Path) -> Load {
+    load_of(running, egress, disk(workspace))
+}
+
+/// As [`load`], reporting the tighter of the workspace's disk and `data_dir`'s: the worker's git
+/// directories, tool store, package mirror and journal live in the data directory.
+#[must_use]
+pub(crate) fn load_at(running: u32, egress: EgressTotals, workspace: &Path, data_dir: &Path) -> Load {
+    load_of(running, egress, crate::disk::worst(disk(workspace), disk(data_dir)))
+}
+
+fn load_of(running: u32, egress: EgressTotals, disk: Disk) -> Load {
     let load_avg_1m = std::fs::read_to_string("/proc/loadavg")
         .ok()
         .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
         .unwrap_or(0.0);
     let (total, available) = memory_mb();
-    let (disk_free_mb, disk_total_mb) = disk_mb(workspace);
-    let memory_used_mb = total.saturating_sub(available);
-    Load { running, load_avg_1m, memory_used_mb, egress, disk_free_mb, disk_total_mb }
+    Load {
+        running,
+        load_avg_1m,
+        memory_used_mb: total.saturating_sub(available),
+        egress,
+        disk_free_mb: disk.free_mb,
+        disk_total_mb: disk.total_mb,
+        disk_free_files: disk.free_files,
+        disk_total_files: disk.total_files,
+    }
 }
 
 /// A worker name from the host name: letters, digits, `-`, `_` and `.`, at most 64.
@@ -169,18 +187,32 @@ pub(crate) fn memory_mb() -> (u64, u64) {
     (field("MemTotal:"), field("MemAvailable:"))
 }
 
-/// What is free on the disk `path` is on, and all of it, in MiB; zeros where that cannot be told.
+/// A disk: how much is free and how much it has, in MiB and in files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Disk {
+    pub(crate) free_mb: u64,
+    pub(crate) total_mb: u64,
+    pub(crate) free_files: u64,
+    pub(crate) total_files: u64,
+}
+
+/// The disk `path` is on; zeros where that cannot be told.
 #[cfg(unix)]
 #[allow(clippy::useless_conversion)] // the statvfs field types differ between platforms
-pub(crate) fn disk_mb(path: &Path) -> (u64, u64) {
-    let Ok(st) = nix::sys::statvfs::statvfs(path) else { return (0, 0) };
+pub(crate) fn disk(path: &Path) -> Disk {
+    let Ok(st) = nix::sys::statvfs::statvfs(path) else { return Disk::default() };
     let mb = |blocks: u64| blocks.saturating_mul(u64::from(st.fragment_size())) / (1024 * 1024);
-    (mb(u64::from(st.blocks_available())), mb(u64::from(st.blocks())))
+    Disk {
+        free_mb: mb(u64::from(st.blocks_available())),
+        total_mb: mb(u64::from(st.blocks())),
+        free_files: u64::from(st.files_available()),
+        total_files: u64::from(st.files()),
+    }
 }
 
 #[cfg(not(unix))]
-pub(crate) fn disk_mb(_path: &Path) -> (u64, u64) {
-    (0, 0)
+pub(crate) fn disk(_path: &Path) -> Disk {
+    Disk::default()
 }
 
 #[cfg(test)]
@@ -208,9 +240,12 @@ mod tests {
         assert_eq!(boot.boot_id.len(), 32);
         assert_eq!(boot.shell_env_digest.len(), 16);
         assert!(c.checkout_commit && c.verify_checkout && c.gate_cleanup && c.services);
+        let both = load_at(2, EgressTotals::default(), dir.path(), dir.path());
+        assert_eq!((both.running, both.disk_free_mb), (2, load(2, EgressTotals::default(), dir.path()).disk_free_mb));
         let load = load(2, EgressTotals::default(), dir.path());
         assert_eq!(load.running, 2);
         assert!(load.disk_free_mb <= load.disk_total_mb && (cfg!(not(unix)) || load.disk_total_mb > 0), "{load:?}");
+        assert!(load.disk_free_files <= load.disk_total_files, "{load:?}");
         let name = default_name();
         assert!(!name.is_empty() && name.len() <= 64);
     }

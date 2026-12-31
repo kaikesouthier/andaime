@@ -6,28 +6,50 @@ use crate::overview::{
 use crate::run::flow::{FlowLimits, gate_is_full, says_agents_idle};
 use crate::run::{RunCtx, RunEvent};
 use andaime_store::{Level, NewEvent, now_ms};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+
+/// For how long an issue has to be gone before its episode is over.
+///
+/// Seen live: the room on a worker's disk moved around the limit, and each of six projects told eight times in an hour
+/// that the disk is nearly full, and as often that it is not. Of 2,623 such notices in 39 hours, 413 came within ten
+/// minutes of the last "over", and each one woke the overseer.
+const OVER_AFTER_MS: i64 = 10 * 60 * 1000;
+
+/// An issue that was told and is not over yet.
+pub(super) struct Episode {
+    /// The worst that was told of it. That it got better, and as bad again, is no news.
+    worst: IssueSeverity,
+    seen_at: i64,
+}
+
+/// By the id of the issue.
+pub(super) type Episodes = BTreeMap<String, Episode>;
 
 /// Runs the periodic run-level health check and records episode events.
-pub(super) async fn check_run_health(ctx: &RunCtx, active: &mut BTreeMap<String, IssueSeverity>) {
-    match health_now(ctx, now_ms()).await {
+pub(super) async fn check_run_health(ctx: &RunCtx, active: &mut Episodes) {
+    let now = now_ms();
+    match health_now(ctx, now).await {
         Ok(health) => {
-            record_health_episodes(ctx, active, &health).await;
+            record_health_episodes(ctx, active, &health, now).await;
         }
         Err(e) => tracing::warn!(error = %e, "the run-level health check failed"),
     }
 }
 
 /// What one health assessment changes in the episode memory: issues to announce (new or worse),
-/// and the ids that cleared.
-fn episode_changes<'a>(
-    active: &BTreeMap<String, IssueSeverity>,
-    health: &'a RunHealth,
-) -> (Vec<&'a HealthIssue>, Vec<String>) {
-    let enters: Vec<&HealthIssue> =
-        health.issues.iter().filter(|i| active.get(&i.id).copied() != Some(i.severity)).collect();
-    let current: HashSet<&str> = health.issues.iter().map(|i| i.id.as_str()).collect();
-    let clears: Vec<String> = active.keys().filter(|id| !current.contains(id.as_str())).cloned().collect();
+/// and the ids that have been gone for long enough.
+fn episode_changes<'a>(active: &mut Episodes, health: &'a RunHealth, now: i64) -> (Vec<&'a HealthIssue>, Vec<String>) {
+    let mut enters = Vec::new();
+    for issue in &health.issues {
+        match active.get_mut(&issue.id) {
+            Some(episode) if episode.worst >= issue.severity => episode.seen_at = now,
+            _ => enters.push(issue),
+        }
+    }
+    let over = active.iter().filter(|(id, episode)| {
+        now.saturating_sub(episode.seen_at) >= OVER_AFTER_MS && !health.issues.iter().any(|issue| issue.id == **id)
+    });
+    let clears = over.map(|(id, _)| id.clone()).collect();
     (enters, clears)
 }
 
@@ -52,14 +74,15 @@ async fn gate_full(ctx: &RunCtx, health: &RunHealth) -> bool {
 }
 
 /// Records one health event per episode: an enter event (and an escalation for warning or worse)
-/// when an issue appears or worsens, and a clear event when it goes away. Returns the entered and
+/// when an issue appears or worsens, and a clear event when it stays away. Returns the entered and
 /// cleared ids.
 async fn record_health_episodes(
     ctx: &RunCtx,
-    active: &mut BTreeMap<String, IssueSeverity>,
+    active: &mut Episodes,
     health: &RunHealth,
+    now: i64,
 ) -> (Vec<String>, Vec<String>) {
-    let (enters, clears) = episode_changes(active, health);
+    let (enters, clears) = episode_changes(active, health, now);
     let mut entered = Vec::with_capacity(enters.len());
     for issue in enters {
         let remediation = issue.remediation_line().map(|line| format!(" ({line})")).unwrap_or_default();
@@ -90,7 +113,7 @@ async fn record_health_episodes(
             });
         }
         tracing::info!(issue = %issue.id, severity = issue.severity.as_str(), "health issue entered: {}", issue.title);
-        active.insert(issue.id.clone(), issue.severity);
+        active.insert(issue.id.clone(), Episode { worst: issue.severity, seen_at: now });
         entered.push(issue.id.clone());
     }
     for id in &clears {

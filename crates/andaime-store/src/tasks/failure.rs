@@ -38,6 +38,10 @@ pub enum FailureClass {
     StaleBase,
     /// The audit ended without a verdict (lazy/truncated/timeout).
     AuditNoVerdict,
+    /// The audit asked for a change (task defect/rework).
+    Audit,
+    /// The task packet itself is invalid (for example a placeholder done-test).
+    PacketInvalid,
 }
 
 impl FailureClass {
@@ -53,6 +57,29 @@ impl FailureClass {
             Self::Conflict => "conflict",
             Self::StaleBase => "stale_base",
             Self::AuditNoVerdict => "audit_no_verdict",
+            Self::Audit => "audit",
+            Self::PacketInvalid => "packet_invalid",
+        }
+    }
+
+    /// The class of a stored gate attempt/task cause token, mirroring the controller's gate
+    /// failure classification (`run/gate/failure.rs`). Unlike [`Self::classify`], this reads the
+    /// stable cause token directly rather than guessing from free text.
+    #[must_use]
+    pub fn from_gate_cause(cause: &str) -> Self {
+        match cause {
+            "env_command_not_found" | "env_missing_module" | "env_toolchain" => Self::Environment,
+            c if c.starts_with("env_") => Self::Environment,
+            "baseline_red_main" | "everybodys_tests" => Self::BaselineRedMain,
+            c if c.starts_with("packet_") => Self::PacketInvalid,
+            "infra" | "worker_gone" | "worker_fault" | "worker_lost_checkout" | "worker_conflict" => Self::WorkerInfra,
+            "conflict" => Self::Conflict,
+            "conflict_stale_base_sibling" | "conflict_stale_base_external" => Self::StaleBase,
+            c if c.starts_with("main_moved") => Self::StaleBase,
+            "below_moved" | "below_fails" => Self::StaleBase,
+            "audit" => Self::Audit,
+            "audit_no_verdict" | "audit_unavailable" => Self::AuditNoVerdict,
+            _ => Self::TaskCode,
         }
     }
 

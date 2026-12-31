@@ -1,9 +1,9 @@
 //! Reading tasks: all of a run, the open ones, the merged ones, a single one.
 
 use super::{TASK_COLS, TaskRow, task_from_row};
-use crate::query::{query_all, query_one};
+use crate::query::{query_all, query_one, query_value};
 use crate::{Store, StoreError};
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 
 /// [`Store::merged_tasks`]. The page is picked by id first: a sort over the rows themselves would
@@ -68,6 +68,54 @@ impl Store {
         Ok(ids.into_iter().collect())
     }
 
+    /// The names of the project's tasks whose checkouts are no longer needed: tasks that ended
+    /// (merged or replaced) at `before` or earlier in any of its runs, and every task of a run
+    /// that was ended or done at `before` or earlier. A run never resumes once ended or done.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn project_tasks_over(&self, project: &str, before: i64) -> Result<HashSet<String>, StoreError> {
+        let project = project.to_owned();
+        let ids: Vec<String> = self
+            .db
+            .read(move |c| {
+                query_all(
+                    c,
+                    "SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+                     WHERE r.project = ?1
+                       AND ((t.state IN ('merged', 'replaced') AND t.updated_at <= ?2)
+                         OR (r.ended_at IS NOT NULL AND r.ended_at <= ?2)
+                         OR (r.done_at IS NOT NULL AND r.done_at <= ?2))",
+                    params![project, before],
+                    |r| r.get(0),
+                    ("prepare ended tasks of a project", "list ended tasks of a project"),
+                )
+            })
+            .await?;
+        Ok(ids.into_iter().collect())
+    }
+
+    /// Every task id the project ever had, in any of its runs.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn project_task_ids(&self, project: &str) -> Result<HashSet<String>, StoreError> {
+        let project = project.to_owned();
+        let ids: Vec<String> = self
+            .db
+            .read(move |c| {
+                query_all(
+                    c,
+                    "SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id WHERE r.project = ?1",
+                    [project],
+                    |r| r.get(0),
+                    ("prepare task ids of a project", "list task ids of a project"),
+                )
+            })
+            .await?;
+        Ok(ids.into_iter().collect())
+    }
+
     /// The run's tasks that are still open (neither merged nor replaced), in plan order, with
     /// their dependencies. A long run is nearly all closed tasks, so what runs on a timer or on
     /// each event reads these rather than [`Self::tasks`].
@@ -89,15 +137,7 @@ impl Store {
                     task_from_row,
                     ("prepare open tasks", "list open tasks"),
                 )?;
-                for t in &mut tasks {
-                    t.deps = query_all(
-                        c,
-                        "SELECT depends_on FROM task_deps WHERE task_id = ?1 ORDER BY depends_on",
-                        [&t.id],
-                        |r| r.get(0),
-                        ("prepare dependencies", "list dependencies"),
-                    )?;
-                }
+                attach_deps(c, &mut tasks)?;
                 Ok(tasks)
             })
             .await
@@ -118,15 +158,7 @@ impl Store {
                     task_from_row,
                     ("prepare merged tasks", "list merged tasks"),
                 )?;
-                for t in &mut tasks {
-                    t.deps = query_all(
-                        c,
-                        "SELECT depends_on FROM task_deps WHERE task_id = ?1 ORDER BY depends_on",
-                        [&t.id],
-                        |r| r.get(0),
-                        ("prepare dependencies", "list dependencies"),
-                    )?;
-                }
+                attach_deps(c, &mut tasks)?;
                 Ok(tasks)
             })
             .await
@@ -161,6 +193,154 @@ impl Store {
             })
             .await
     }
+
+    /// The titles of the tasks named by `ids`, by id. Ids with no task are absent.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn task_titles(&self, ids: &[String]) -> Result<HashMap<String, String>, StoreError> {
+        let ids = ids.to_vec();
+        self.db
+            .read(move |c| {
+                if ids.is_empty() {
+                    return Ok(HashMap::new());
+                }
+                let json = serde_json::to_string(&ids).map_err(|_| StoreError::Encode("task ids"))?;
+                let rows: Vec<(String, String)> = query_all(
+                    c,
+                    "SELECT id, title FROM tasks WHERE id IN (SELECT value FROM json_each(?1))",
+                    [json],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    ("prepare task titles", "read task titles"),
+                )?;
+                Ok(rows.into_iter().collect())
+            })
+            .await
+    }
+
+    /// The run's closed research tasks (merged or replaced) last changed at `since` or after, in
+    /// plan order, with their dependencies.
+    ///
+    /// # Errors
+    /// The read failed or a row is corrupt.
+    pub async fn closed_research_tasks_since(&self, run_id: i64, since: i64) -> Result<Vec<TaskRow>, StoreError> {
+        self.db
+            .read(move |c| {
+                let mut tasks: Vec<TaskRow> = query_all(
+                    c,
+                    &format!(
+                        "SELECT {TASK_COLS} FROM tasks WHERE run_id = ?1 AND state IN ('merged', 'replaced')
+                         AND kind = 'research' AND updated_at >= ?2"
+                    ),
+                    params![run_id, since],
+                    task_from_row,
+                    ("prepare closed research tasks", "list closed research tasks"),
+                )?;
+                tasks.sort_by_key(|t| t.seq);
+                attach_deps(c, &mut tasks)?;
+                Ok(tasks)
+            })
+            .await
+    }
+
+    /// The run's merged tasks last changed at `since` or after, latest first and ties in plan order,
+    /// with their dependencies.
+    ///
+    /// # Errors
+    /// The read failed or a row is corrupt.
+    pub async fn merged_tasks_since(&self, run_id: i64, since: i64) -> Result<Vec<TaskRow>, StoreError> {
+        self.db
+            .read(move |c| {
+                let mut tasks: Vec<TaskRow> = query_all(
+                    c,
+                    &format!(
+                        "SELECT {TASK_COLS} FROM tasks WHERE run_id = ?1 AND state = 'merged' AND updated_at >= ?2"
+                    ),
+                    params![run_id, since],
+                    task_from_row,
+                    ("prepare merged tasks since", "list merged tasks since"),
+                )?;
+                tasks.sort_by_key(|t| (std::cmp::Reverse(t.updated_at), t.seq));
+                attach_deps(c, &mut tasks)?;
+                Ok(tasks)
+            })
+            .await
+    }
+
+    /// How many tasks of the run wait for `task_id`, any state.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn count_task_dependents(&self, run_id: i64, task_id: &str) -> Result<u32, StoreError> {
+        let task_id = task_id.to_owned();
+        self.db
+            .read(move |c| {
+                let n: i64 = query_value(
+                    c,
+                    "SELECT COUNT(*) FROM task_deps d JOIN tasks t ON t.id = d.task_id
+                     WHERE t.run_id = ?1 AND d.depends_on = ?2",
+                    params![run_id, task_id],
+                    |r| r.get(0),
+                    "count a task's dependents",
+                )?;
+                Ok(u32::try_from(n.max(0)).unwrap_or(u32::MAX))
+            })
+            .await
+    }
+
+    /// Whether the run has an open task other than `except_id` that works on `outcome`.
+    ///
+    /// Reads the outcome from each open task's data, as the callers do, and only the run's open
+    /// tasks from the `tasks_by_run` index.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn has_other_open_outcome_task(
+        &self,
+        run_id: i64,
+        outcome: &str,
+        except_id: &str,
+    ) -> Result<bool, StoreError> {
+        let (outcome, except_id) = (outcome.to_owned(), except_id.to_owned());
+        self.db
+            .read(move |c| {
+                query_value(
+                    c,
+                    "SELECT EXISTS (SELECT 1 FROM tasks WHERE run_id = ?1
+                     AND state IN ('waiting', 'ready', 'running', 'gate', 'paused', 'sent_back')
+                     AND id <> ?2 AND json_valid(data) AND json_extract(data, '$.outcome') = ?3)",
+                    params![run_id, except_id, outcome],
+                    |r| r.get(0),
+                    "look for another open task of an outcome",
+                )
+            })
+            .await
+    }
+}
+
+/// Attaches each task's dependencies in ascending order, with one query for all of `tasks`.
+fn attach_deps(c: &Connection, tasks: &mut [TaskRow]) -> Result<(), StoreError> {
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    let json = serde_json::to_string(&ids).map_err(|_| StoreError::Encode("task ids"))?;
+    let deps: Vec<(String, String)> = query_all(
+        c,
+        "SELECT task_id, depends_on FROM task_deps WHERE task_id IN (SELECT value FROM json_each(?1))
+         ORDER BY task_id, depends_on",
+        [json],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+        ("prepare dependencies", "list dependencies"),
+    )?;
+    let mut by_id: HashMap<String, Vec<String>> = HashMap::new();
+    for (task_id, depends_on) in deps {
+        by_id.entry(task_id).or_default().push(depends_on);
+    }
+    for t in tasks {
+        t.deps = by_id.remove(&t.id).unwrap_or_default();
+    }
+    Ok(())
 }
 
 #[cfg(test)]

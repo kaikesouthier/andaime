@@ -3,7 +3,7 @@ use super::session::{FILES_READ, SESSION_CALLS};
 use super::*;
 use crate::testing::store;
 use crate::workers::tests::enrolled;
-use crate::{Sql, now_ms};
+use crate::{REVOKED_EXEC_REASON, Sql, now_ms};
 use andaime_core::Picture;
 use serde_json::json;
 
@@ -416,9 +416,75 @@ async fn an_exec_given_up_says_whether_it_can_have_run_and_is_never_sent() {
 }
 
 #[tokio::test]
-async fn an_exec_needs_a_real_worker() {
+async fn an_exec_needs_a_real_unrevoked_worker() {
     let (_d, s) = store().await;
-    assert!(s.create_exec(new_exec("w-99")).await.is_err());
+    assert!(matches!(s.create_exec(new_exec("w-99")).await, Err(StoreError::NoSuchWorker(_))));
+    assert!(matches!(s.create_sent_exec(new_exec("w-99"), None).await, Err(StoreError::NoSuchWorker(_))));
+    let w = enrolled(&s, "a").await;
+    assert!(s.revoke_worker(&w).await.unwrap());
+    assert!(matches!(s.create_exec(new_exec(&w)).await, Err(StoreError::WorkerRevoked(_))));
+    assert!(
+        matches!(s.create_sent_exec(new_exec(&w), None).await, Err(StoreError::WorkerRevoked(_))),
+        "a call that would go out at once is refused too"
+    );
+    assert!(s.open_execs(&w).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn revoking_a_worker_fails_its_open_execs_in_one_write() {
+    let (_d, s) = store().await;
+    let (a, b) = (enrolled(&s, "a").await, enrolled(&s, "b").await);
+    let (queued, _) = s.create_exec(new_exec(&a)).await.unwrap();
+    let (sent, _) = s.create_sent_exec(new_exec(&a), None).await.unwrap();
+    let (other, _) = s.create_exec(new_exec(&b)).await.unwrap();
+    let failed = s.revoke_worker_and_fail_execs(&a, "revoked by test").await.unwrap().expect("the worker exists");
+    let mut sorted = failed;
+    sorted.sort();
+    let mut want = vec![queued.id.clone(), sent.id.clone()];
+    want.sort();
+    assert_eq!(sorted, want);
+    assert!(s.worker(&a).await.unwrap().unwrap().revoked);
+    for id in [queued.id, sent.id] {
+        let row = s.exec(&id).await.unwrap().unwrap();
+        assert_eq!(row.state, ExecState::Failed);
+        assert!(row.output.unwrap().content.contains("revoked by test"));
+    }
+    assert!(s.exec(&other.id).await.unwrap().unwrap().is_open(), "another worker's call stays open");
+    assert!(s.revoke_worker_and_fail_execs("w-99", "x").await.unwrap().is_none());
+    // The plain revoke does the same for its own worker.
+    assert!(s.revoke_worker(&b).await.unwrap());
+    assert_eq!(s.exec(&other.id).await.unwrap().unwrap().state, ExecState::Failed);
+    assert!(s.open_execs(&b).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_exec_racing_a_revoke_never_stays_open() {
+    let (_d, s) = store().await;
+    for i in 0..8 {
+        let w = enrolled(&s, &format!("w{i}")).await;
+        let new = NewExec { id: None, worker_id: w.clone(), ..new_exec(&w) };
+        let (s1, s2) = (s.clone(), s.clone());
+        let create = tokio::spawn(async move { s1.create_sent_exec(new, None).await });
+        let w2 = w.clone();
+        let revoke = tokio::spawn(async move { s2.revoke_worker_and_fail_execs(&w2, REVOKED_EXEC_REASON).await });
+        let created = if i % 2 == 0 {
+            let created = create.await.unwrap();
+            revoke.await.unwrap().unwrap().unwrap();
+            created
+        } else {
+            revoke.await.unwrap().unwrap().unwrap();
+            create.await.unwrap()
+        };
+        match created {
+            Ok((row, true)) => {
+                let row = s.exec(&row.id).await.unwrap().unwrap();
+                assert!(!row.is_open(), "an exec created before the revoke is failed by it");
+            }
+            Err(StoreError::WorkerRevoked(id)) => assert_eq!(id, w),
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(s.open_execs(&w).await.unwrap().is_empty(), "iteration {i}");
+    }
 }
 
 #[tokio::test]

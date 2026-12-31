@@ -3,6 +3,7 @@
 use crate::run::api::owner_hold_reason;
 use crate::run::done::is_done;
 use crate::run::overseer::{AgentControl, PAUSE, PAUSED_BY};
+use crate::run::supervisor::{EVACUATION_PAUSED_PREFIX, WORKER_UNAVAILABLE_PREFIX};
 use crate::run::{RunCtx, run_paused};
 use andaime_store::{AgentState, now_ms};
 use std::collections::HashMap;
@@ -17,8 +18,9 @@ const AUTO_RETRY_MAX: Duration = Duration::from_secs(60 * 60);
 const AUTO_RETRY_RESET: Duration = Duration::from_secs(30 * 60);
 
 /// Automatic second chances for agents paused by a rule, the watchdogs or a parked session, and
-/// the end of the overseer's pauses. Owner holds and turn-limit parks are never lifted here:
-/// those need a person or the control agents. Each retry doubles the wait, capped, so a hopeless loop
+/// the end of the overseer's pauses. Owner holds, turn-limit parks and worker evacuation holds
+/// are never lifted here: those need a person, the control agents or the supervisor's own
+/// recovery. Each retry doubles the wait, capped, so a hopeless loop
 /// costs one attempt per hour rather than churning.
 #[derive(Default)]
 pub(super) struct AutoRetry {
@@ -48,12 +50,15 @@ fn auto_retry_eligible(reason: &str) -> bool {
     if reason.starts_with("Restarting from its checkpoint.") {
         return false;
     }
+    if reason.starts_with(EVACUATION_PAUSED_PREFIX) || reason.starts_with(WORKER_UNAVAILABLE_PREFIX) {
+        return false;
+    }
     true
 }
 
 /// Gives paused agents another try after their cooldown. It lifts pauses made by a rule, by
-/// the watchdogs, by a parked session or by the overseer, but never an owner hold or a restart
-/// marker. A successful retry also leaves a short hint in the agent's
+/// the watchdogs, by a parked session or by the overseer, but never an owner hold, a restart
+/// marker or a worker evacuation hold. A successful retry also leaves a short hint in the agent's
 /// inbox so it changes approach instead of repeating the loop that paused it.
 pub(super) async fn retry_paused(ctx: &RunCtx, control: &Arc<dyn AgentControl>, retry: &mut AutoRetry) {
     if run_paused(ctx).await || is_done(ctx).await {

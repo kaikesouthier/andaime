@@ -8,14 +8,14 @@
 //! the workers had most of their processors free. One of them was moved away in the middle twice, and began again.
 
 use super::{Exam, how};
-use crate::run::gate::{GateError, GateExec};
+use crate::run::gate::{GateError, GateExec, Helps};
 use crate::run::prove::kept::Room;
 use crate::run::prove::round::Site;
 use crate::run::prove::script::Seen;
 use crate::run::prove::{Proof, Recipe};
 use crate::run::repo;
 use andaime_store::OutcomeRow;
-use futures::future::join_all;
+use futures::future::{BoxFuture, join_all};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -74,13 +74,16 @@ pub(in crate::run::prove) struct Elsewhere<'a> {
     pub commit: &'a str,
     /// Gives so many places, or fewer.
     pub places: &'a (dyn Fn(usize) -> Vec<Place> + Send + Sync),
+    /// Keeps what came of one of them. An exam can take an hour, and begins again where its worker has to be left:
+    /// seen live, one did so twice within three minutes, for two workers got a new version.
+    pub keeps: &'a (dyn Fn(BTreeMap<String, Past>) -> BoxFuture<'static, ()> + Send + Sync),
 }
 
 #[cfg(test)]
 impl Elsewhere<'_> {
     /// There is only the exam's own checkout.
     pub(in crate::run::prove) fn nowhere() -> Self {
-        Self { project: "", commit: "", places: &|_| Vec::new() }
+        Self { project: "", commit: "", places: &|_| Vec::new(), keeps: &|_| Box::pin(async {}) }
     }
 }
 
@@ -99,14 +102,15 @@ fn worth(others: &[&Other]) -> usize {
 
 /// Those that wait for a try, the one that takes longest last, and what came of the others.
 struct Line<'a> {
+    keeps: &'a (dyn Fn(BTreeMap<String, Past>) -> BoxFuture<'static, ()> + Send + Sync),
     waits: Mutex<Vec<&'a Other>>,
     done: Mutex<BTreeMap<&'a str, Exam>>,
 }
 
 impl<'a> Line<'a> {
-    fn new(mut others: Vec<&'a Other>) -> Self {
+    fn new(mut others: Vec<&'a Other>, elsewhere: &Elsewhere<'a>) -> Self {
         others.sort_by_key(|other| (other.ms, Reverse(other.row.rank)));
-        Self { waits: Mutex::new(others), done: Mutex::default() }
+        Self { keeps: elsewhere.keeps, waits: Mutex::new(others), done: Mutex::default() }
     }
 
     fn next(&self) -> Option<&'a Other> {
@@ -117,7 +121,10 @@ impl<'a> Line<'a> {
         self.waits.lock().unwrap_or_else(PoisonError::into_inner).push(other);
     }
 
-    fn done(&self, other: &'a Other, exam: Exam) {
+    async fn done(&self, other: &'a Other, exam: Exam) {
+        if !exam.past.is_empty() {
+            (self.keeps)(exam.past.clone()).await;
+        }
         self.done.lock().unwrap_or_else(PoisonError::into_inner).insert(&other.row.id, exam);
     }
 
@@ -134,9 +141,9 @@ impl<'a> Line<'a> {
                     let mut exam = Exam::default();
                     let what = format!("{} could not be tried with your changes to the recipe", other.row.id);
                     exam.note(true, &what, &format!("that says nothing about them ({error})"));
-                    self.done(other, exam);
+                    self.done(other, exam).await;
                 }
-                done => self.done(other, done?),
+                done => self.done(other, done?).await,
             }
         }
         Ok(())
@@ -152,7 +159,8 @@ impl<'a> Line<'a> {
         past: &BTreeMap<String, Past>,
     ) {
         let Place { exec, worker, dir, ids, room: _seat } = place;
-        let site = Site { exec: exec.as_ref(), cancel, worker: &worker, dir: &dir, ids: &ids };
+        let exec = &Helps(exec.as_ref());
+        let site = Site { exec, cancel, worker: &worker, dir: &dir, ids: &ids };
         let ready = async {
             site.checkout(project, commit).await?;
             site.build(recipes.new).await
@@ -163,7 +171,7 @@ impl<'a> Line<'a> {
         }
         while let Some(other) = self.next() {
             match goes_on(&site, other, recipes, past).await {
-                Ok(exam) => self.done(other, exam),
+                Ok(exam) => self.done(other, exam).await,
                 Err(error) => {
                     tracing::info!(%worker, outcome = %other.row.id, %error, "an outcome is tried at another place");
                     self.back(other);
@@ -233,7 +241,7 @@ impl Exam {
         let went_on = |other: &Other| past.get(&other.row.id).is_some_and(|p| p.went_on == other.mark(recipes.new));
         let (known, new): (Vec<_>, Vec<_>) = others.iter().partition(|other| went_on(other));
         let places = (elsewhere.places)(worth(&new));
-        let (line, of) = (Line::new(new), (elsewhere.project, elsewhere.commit));
+        let (line, of) = (Line::new(new, elsewhere), (elsewhere.project, elsewhere.commit));
         let there = places.into_iter().map(|place| line.there(place, of, site.cancel, recipes, &past));
         let (here, _) = tokio::join!(line.here(site, recipes, &past), join_all(there));
         here?;

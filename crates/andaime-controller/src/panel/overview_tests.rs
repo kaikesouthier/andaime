@@ -62,7 +62,7 @@ async fn the_live_sockets_of_a_project_share_one_built_overview() {
         let via = if n == 0 { Via::Bearer } else { Via::Cookie };
         tabs.spawn(async move {
             let (at, data) =
-                cache.get(&state, "demo", false, (via, GlobalRole::Admin), None, OVERVIEW_LIFE).await.unwrap();
+                cache.get(&state, "demo", false, (via, GlobalRole::Admin, None), None, OVERVIEW_LIFE).await.unwrap();
             assert_eq!(data.controller.signed_in, signed_in(via), "each caller's own");
             at
         });
@@ -71,7 +71,7 @@ async fn the_live_sockets_of_a_project_share_one_built_overview() {
     assert_eq!(built.len(), 1, "one build for ten tabs");
 
     let asked = Instant::now();
-    let admin = (Via::Cookie, GlobalRole::Admin);
+    let admin = (Via::Cookie, GlobalRole::Admin, None);
     let (at, _) = cache.get(&rig.state, "demo", false, admin, Some(asked), OVERVIEW_LIFE).await.unwrap();
     assert!(at >= asked, "a change that does not wait is in the copy");
     tokio::time::sleep(OVERVIEW_LIFE).await;
@@ -101,9 +101,27 @@ async fn a_shared_overview_keeps_the_machines_events_from_a_projects_member() {
     let cache = OverviewCache::default();
     let mut seen = Vec::new();
     for role in [GlobalRole::Admin, GlobalRole::Member, GlobalRole::Admin] {
-        let (_, data) = cache.get(&rig.state, "demo", false, (Via::Cookie, role), None, OVERVIEW_LIFE).await.unwrap();
+        let (_, data) =
+            cache.get(&rig.state, "demo", false, (Via::Cookie, role, None), None, OVERVIEW_LIFE).await.unwrap();
         seen.push(serde_json::to_string(&data).unwrap().contains("192.0.2.7"));
     }
     assert_eq!(seen, [true, false, true]);
+    rig.shutdown.cancel();
+}
+
+/// One shared copy serves every caller: a project Viewer keeps the pages' shots, not the machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shared_overview_keeps_shots_for_a_project_viewer() {
+    let rig = Rig::start(true).await;
+    crate::run::live_rpc::tests::seed_shot(&rig.state.store).await;
+    let cache = OverviewCache::default();
+    for (caller, shots, why) in [
+        ((Via::Cookie, GlobalRole::Admin, None), 1, "the machine's own see everything"),
+        ((Via::Cookie, GlobalRole::Member, Some(ProjectRole::Viewer)), 1, "a project Viewer reads its agents"),
+        ((Via::Cookie, GlobalRole::Member, None), 0, "a Member outside the project reads no agent"),
+    ] {
+        let (_, data) = cache.get(&rig.state, "demo", false, caller, None, OVERVIEW_LIFE).await.unwrap();
+        assert_eq!(data.shots.len(), shots, "{why}");
+    }
     rig.shutdown.cancel();
 }

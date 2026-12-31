@@ -169,6 +169,42 @@ async fn what_is_mended_in_vain_comes_back() {
     assert_eq!(kit.ctx.store.tasks(kit.ctx.run_id).await.unwrap().len(), 2);
 }
 
+/// Two builders in a row landed their work and say that it has to be so: whoever finds such faults sees for
+/// themselves, with a script of their own.
+#[tokio::test]
+async fn what_the_builders_do_not_believe_is_looked_at_anew() {
+    let exec = Arc::new(Closed::default().plays(FAULT, &[SHOWS]));
+    let (kit, git, mut critic) = used_by(&["red-team"], &exec).await;
+    let store = &kit.ctx.store;
+    let says = "Ben reads the notes of Ana.";
+    let probe = Probe { says: says.into(), script: FAULT.into(), ..Probe::default() };
+    let was =
+        Judged { task: "T-000".into(), probes: vec![probe], named: vec![says.into()], rounds: 4, ..Judged::default() };
+    let name = "The project red-team";
+    let mut memory = critic.memory().await.unwrap();
+    memory.parts.insert(name.into(), was);
+    critic.keep(&memory).await.unwrap();
+    all_said(&mut critic).await;
+    let now = critic.memory().await.unwrap().parts.remove(name).unwrap();
+    assert_eq!((now.back, now.named.len()), (1, 1));
+
+    let key = format!("mend.{}.{}", kit.ctx.run_id, now.task);
+    store.set_meta(&key, &json!({"refused": true}).to_string()).await.unwrap();
+    let mut data = store.task(&now.task).await.unwrap().unwrap().data;
+    data.result = Some(json!({"outcome": "done", "done": "Her notes\nare public."}));
+    store.set_task_data(&now.task, &data).await.unwrap();
+    store.set_task_state(&now.task, TaskState::Merged, None).await.unwrap();
+    git.land("src/a.rs", "a = 1\n").await;
+    all_said(&mut critic).await;
+    let now = critic.memory().await.unwrap().parts.remove(name).unwrap();
+    assert_eq!((now.back, now.probes.len(), now.named.len()), (0, 0, 0), "it would be news again");
+    assert!(now.tried.contains(&format!("See for yourself: {says} (Her notes are public.)")), "{}", now.tried);
+    let events = store.recent_events(10).await.unwrap();
+    let told = events.iter().find(|e| e.title == "What the red team found still happens").unwrap();
+    assert!(told.detail.contains("2 tasks were to mend it") && told.detail.contains("are public"), "{told:?}");
+    assert_eq!(store.tasks(kit.ctx.run_id).await.unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn two_use_the_product_at_once_and_only_where_it_can_be_closed_off() {
     let exec = Arc::new(Closed::default());

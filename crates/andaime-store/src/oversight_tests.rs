@@ -2,7 +2,7 @@ use super::FAILED_EXECS;
 use crate::query::query_all;
 use crate::testing::store;
 use crate::workers::tests::enrolled;
-use crate::{BatchOptions, NewAgent, NewExec, NewTask, TaskData, TaskProblem, TaskState};
+use crate::{BatchOptions, NewAgent, NewExec, NewTask, Sql, TaskData, TaskProblem, TaskState};
 use andaime_core::ToolOutput;
 use serde_json::json;
 
@@ -220,6 +220,43 @@ async fn recent_turns_are_the_newest_oldest_first() {
     assert_eq!(got.turns.iter().map(|t| t.seq).collect::<Vec<_>>(), [3, 4, 5]);
     assert_eq!(got.turns[2].message, "m5");
     assert!(got.started_at > 0);
+}
+
+#[tokio::test]
+async fn last_turn_at_is_the_time_of_the_newest_turn_not_the_packet() {
+    let (_d, s) = store().await;
+    let run = s.current_run("demo").await.unwrap();
+    s.upsert_agent(NewAgent { id: "b-01".into(), run_id: run.id, cluster: "core".into(), role: "builder".into() })
+        .await
+        .unwrap();
+    assert_eq!(s.last_turn_at("b-01", 1).await.unwrap(), None);
+    let session = s.start_agent_session("b-01", "task", None, "packet").await.unwrap();
+    assert_eq!(s.last_turn_at("b-01", session).await.unwrap(), None, "the packet at seq 0 is not a turn");
+    for seq in 1..=3 {
+        s.put_message("b-01", session, seq, &format!("m{seq}"), None).await.unwrap();
+    }
+    s.db.write(move |c| {
+        c.execute("UPDATE agent_messages SET at = seq * 100 WHERE agent_id = 'b-01' AND session = ?1", [session])
+            .ctx("set turn times")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(s.last_turn_at("b-01", session).await.unwrap(), Some(300));
+    assert_eq!(s.last_turn_at("b-01", session + 1).await.unwrap(), None);
+    assert_eq!(s.last_turn_at("b-02", session).await.unwrap(), None);
+    // A high time on the packet does not hide the newest real turn.
+    s.db.write(move |c| {
+        c.execute(
+            "UPDATE agent_messages SET at = 9999 WHERE agent_id = 'b-01' AND session = ?1 AND seq = 0",
+            [session],
+        )
+        .ctx("set packet time")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(s.last_turn_at("b-01", session).await.unwrap(), Some(300));
 }
 
 #[tokio::test]

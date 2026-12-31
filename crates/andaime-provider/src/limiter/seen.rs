@@ -1,5 +1,6 @@
 //! What the limiter shows of itself: its rate, who waits for what, and the refusals of late.
 
+use super::state::Queued;
 use super::{Lane, Limiter};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -130,6 +131,17 @@ impl Limiter {
             overloaded_15m: count(LimitKind::Overloaded),
             last_limit_ago_ms,
         }
+    }
+
+    /// The agents that wait here for their turn, each with how long it does.
+    #[must_use]
+    pub fn in_line(&self) -> Vec<(String, Duration)> {
+        let now = Instant::now();
+        let waits = |queued: &Queued| {
+            let caller = queued.caller.as_ref()?;
+            Some((caller.agent().to_owned(), now.saturating_duration_since(queued.since)))
+        };
+        self.lock().queue.values().filter_map(waits).collect()
     }
 
     /// The limiter's state now.

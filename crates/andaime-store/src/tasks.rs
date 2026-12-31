@@ -31,7 +31,7 @@ pub(crate) use failure::record_failure;
 pub use failure::{FailureClass, FailureInfo};
 pub use finish::{FinishOutcome, FinishTo};
 pub(crate) use gate::{GATE_COLS, gate_from_row};
-pub use helper::{HelperLimits, MAX_HELPER_DEPTH};
+pub use helper::{HelperLimits, HelperTotals, MAX_HELPER_DEPTH};
 pub use lease::{LeaseChange, LeasePatch, LeaseProblem, LeaseRelease};
 pub use repair::{RecoveryAction, RecoveryLimits};
 pub use retire::RetireProblem;
@@ -152,8 +152,8 @@ pub struct TaskData {
     /// it and the task is not paused, so it is neither re-dispatched nor held before the
     /// replacement is accepted.
     pub repair_pending: bool,
-    /// A paused task whose automatic recovery was escalated once, so a repeated scan does not
-    /// emit the same escalation every tick.
+    /// A paused task whose automatic recovery was escalated once, or that the merge gate held
+    /// for the overseer, so a repeated scan leaves it alone instead of handing it out again.
     pub recovery_escalated: bool,
     /// The skills its agent was given, each as `name@version`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -233,6 +233,13 @@ impl TaskRow {
     #[must_use]
     pub fn own_piece(&self) -> bool {
         self.data.outcome.is_some() && self.kind != "research" && self.data.created_by == FOR_OUTCOMES
+    }
+
+    /// Whether the task is one part of a piece of work on an outcome that was split. The overseer decides about it when
+    /// it is stuck, and the machine sees to it when nothing comes of that.
+    #[must_use]
+    pub fn part_of_piece(&self) -> bool {
+        self.data.outcome.is_some() && self.kind != "research" && !self.data.replaces.is_empty()
     }
 
     /// Whether the machine made the task from what it saw on something finished. It may be mistaken, so

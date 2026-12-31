@@ -42,7 +42,11 @@ export function createAllNumbers(): AllNumbersView {
       el.classList.toggle('is-loading', page === null);
       setAttr(el, 'aria-hidden', page === null ? 'true' : null);
       if (page === null) {
-        for (const card of cards) card.update(plain('0,000', 'not known yet'));
+        el.classList.remove('few');
+        for (const card of cards) {
+          setHidden(card.el, false);
+          card.update(plain('0,000', 'not known yet'));
+        }
         return;
       }
       el.classList.toggle('few', page.numbers === null);

@@ -101,10 +101,66 @@
       "fast_model": null,
       "host": "api.deepseek.com",
       "id": "deepseek",
+      "keys": [
+        {
+          "api_key_env": "DEEPSEEK_API_KEY",
+          "billing_account": "deepseek",
+          "enabled": true,
+          "host": "api.deepseek.com",
+          "id": "k1",
+          "in_use": 2,
+          "limiter": {
+            "bound": "concurrency",
+            "in_use": 2,
+            "in_use_control": 1,
+            "last_cut": {
+              "from_rps": 8.0,
+              "secs_ago": 30.0,
+              "to_rps": 4.0
+            },
+            "max_concurrency": 4,
+            "max_rps": 8.0,
+            "max_tpm": 500000,
+            "paused_ms": 0,
+            "provider": "deepseek/k1",
+            "queued_bulk": 1,
+            "queued_control": 0,
+            "rate_limited": 2,
+            "requests": 120,
+            "reserve_for_control": 1,
+            "rps": 4.0,
+            "tokens_used": 90000,
+            "tpm_available": 50000.0
+          },
+          "quarantined": false,
+          "rate_scope": "key",
+          "ready": true,
+          "sends_reasoning": true,
+          "streams": 2,
+          "weight": 1
+        },
+        {
+          "api_key_env": "DEEPSEEK_API_KEY_2",
+          "billing_account": "deepseek",
+          "enabled": false,
+          "host": "api.deepseek.com",
+          "id": "k2",
+          "in_use": 0,
+          "limiter": null,
+          "quarantined": false,
+          "rate_scope": "key",
+          "ready": false,
+          "sends_reasoning": true,
+          "streams": 2,
+          "weight": 2
+        }
+      ],
       "lane": "bulk",
       "max_tokens": 4096,
       "model": "deepseek-chat",
-      "ready": true
+      "ready": true,
+      "send_reasoning": false,
+      "sends_reasoning": true
     }
   ],
   "roles": [

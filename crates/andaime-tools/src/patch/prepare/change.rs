@@ -53,6 +53,9 @@ fn write(guard: &PathGuard, change: &Change, path: PathBuf) -> Result<PreparedOp
     check_size(&shown, bytes.len())?;
     PathGuard::new_name(&path, &shown)?;
     let existing = read_existing(guard, &path, &shown)?;
+    if existing.as_ref().is_some_and(|(_, perms)| perms.readonly()) {
+        return Err(ToolError::ReadOnly(shown));
+    }
     let (original, permissions, existed) = match existing {
         Some((bytes, perms)) => (Some(bytes), Some(perms), true),
         None => (None, None, false),

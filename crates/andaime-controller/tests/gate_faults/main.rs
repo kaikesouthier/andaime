@@ -9,6 +9,7 @@
 
 mod audits;
 mod bare;
+mod batched;
 mod checks;
 mod landing;
 mod models;

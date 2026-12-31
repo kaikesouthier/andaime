@@ -24,16 +24,16 @@
 //! machines of its own, which takes minutes ([`super::apart`]). A project without such an outcome does
 //! nothing here.
 //!
-//! *Who is believed.* An outcome is broken if it fails twice on the batch and works on the main the batch was
-//! built on; four times, if main stopped at the same place within a day and works again. Such an outcome may
-//! work by chance only, and a third of what went back for a broken outcome did for one of those. To part a
-//! batch, the last round's word is enough if it tried that very commit; else main is tried in a second
-//! checkout, for another change may have broken the outcome since. Before a single change goes back, and
-//! where the product cannot even be built, main is always tried on the same worker: a full disk or a dead
-//! network looks just like a broken product. That costs a second build, and only where something failed. A
-//! test that fails by itself blames nobody. What main said is kept, so that the next batches on it need not
-//! ask again. And as all are tried one after another in one checkout, one that failed after others is tried
-//! once more in a checkout of its own: what those left there is nobody's fault here ([`left`]).
+//! *Who is believed.* An outcome is broken if it fails twice on the batch and works on the main the batch was built
+//! on; four times, if main stopped at the same place within a day and works again. Such an outcome may work by
+//! chance only, and a third of what went back for a broken outcome did for one of those. To part a batch, the last
+//! round's word is enough if it tried that very commit; else main is tried in a second checkout, for another change
+//! may have broken the outcome since. Before a single change goes back, and where the product cannot even be built,
+//! main is always tried on the same worker: a full disk or a dead network looks just like a broken product. That
+//! costs a second build, and only where something failed. A test that fails by itself blames nobody. What main said
+//! is kept, so that the next batches on it need not ask again, and that outcome is tried there again at once, beside
+//! the rounds. And as all are tried one after another in one checkout, one that failed after others is tried once
+//! more in a checkout of its own: what those left there is nobody's fault here ([`left`]).
 //!
 //! *What it hears.* All that it stops, as far as the time goes ([`MORE`]): the first in full, the others tried
 //! once each. A change to a form that every customer meets first stops most outcomes, and each time that it
@@ -44,8 +44,12 @@
 //!
 //! *How long.* What was not tried when the checks end gets [`GRACE`], [`LEAST`] in all, and then the batch lands
 //! without it. For a worker with room it waits twice as long, for one that lands untried may break what nobody sees then.
-//! Each batch begins with others, so all of them have their turn. Only where one failed, or failed in a batch
+//! Each batch begins with others, so all of them have their turn, and those that take long come last: seen live, one
+//! test of the product's speed had six of the ten minutes, and the two outcomes that the change broke would have
+//! taken nine seconds and thirty-five. Only where one failed, or failed in a batch
 //! lately, is the answer waited for: else the parts of a batch would land what the whole did not.
+//!
+//! *Who helps.* Where all of it takes many minutes, other workers try what is at the end of the line ([`beside`]).
 //!
 //! *What is carried.* Two batches are tried beside each other, one lands, and the other is merged onto the main
 //! that has it now. Both were tried, but not together. Seen live: three changes landed so within six minutes, each
@@ -70,6 +74,7 @@
 //! [`left`]: super::left
 
 mod base;
+mod beside;
 mod book;
 mod claims;
 mod place;
@@ -78,6 +83,7 @@ mod runner;
 mod words;
 mod works;
 
+pub(in crate::run::prove) use self::book::doubted;
 pub(in crate::run) use self::claims::{claims, tell_auditor};
 pub(in crate::run) use self::room::has_room;
 pub(in crate::run::prove) use self::room::{Room, Sort};

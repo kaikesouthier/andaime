@@ -57,7 +57,7 @@ impl Models for TestModels {
         self.routes.clone().ok_or(Unavailable::NotConfigured(role))
     }
 
-    fn usage(&self, role: UsageRole, _provider: &str, _model: &str, usage: &Usage) {
+    fn usage(&self, role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, usage: &Usage) {
         self.used.lock().unwrap().push((role, *usage));
     }
 

@@ -83,6 +83,9 @@ async fn a_check_that_ran_out_of_time_runs_once_more() {
     assert!(ran.len() == 2 && ran.last().unwrap().contains(".again0."), "{ran:?}");
     let titles = w.store.recent_events(50).await.unwrap();
     assert!(titles.iter().any(|e| e.title == "A check ran out of its time by chance"));
+    let book = w.store.meta(&format!("chance.{}", w.ctx.settings.project)).await.unwrap().unwrap();
+    let book: serde_json::Value = serde_json::from_str(&book).unwrap();
+    assert_eq!((&book["HANGS: build"]["passed"], &book["HANGS: build"]["said"]), (&json!(1), &json!("compiling")));
 
     w.fake.fails_twice.store(true, Ordering::SeqCst);
     let task = another_task(&w, "b").await;
@@ -183,7 +186,11 @@ async fn a_test_that_fails_with_everybodys_work_is_waited_for_and_not_blamed() {
     let row = w.store.task(&task).await.unwrap().unwrap();
     assert_eq!((row.state, row.data.send_backs), (TaskState::Gate, 0));
     let last = w.store.gate_attempts_for_run(w.ctx.run_id).await.unwrap().pop().unwrap();
-    assert_eq!((last.state, last.cause.as_str()), (AttemptState::Superseded, "everybodys_tests"));
+    assert_eq!(
+        (last.state, last.cause.as_str(), last.failures),
+        (AttemptState::Superseded, "everybodys_tests", 1),
+        "everybodys_tests counts toward the non-task bound, never as the task's fault"
+    );
     let mut asked = Vec::new();
     while let Ok(event) = events.try_recv() {
         if let andaime_controller::run::RunEvent::Escalation { reason, .. } = event {

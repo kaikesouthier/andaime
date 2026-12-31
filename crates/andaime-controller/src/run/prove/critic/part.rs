@@ -185,15 +185,12 @@ impl Part {
     }
 
     /// What the builder is told of what the machine saw happen. `last`: the task that was to mend it.
-    pub(super) fn shown(&self, probes: &[Probe], last: Option<&str>) -> String {
+    pub(super) fn shown(&self, probes: &[Probe], last: Option<&Last<'_>>) -> String {
         let seen = match last {
             None => {
                 "The machine then did each of them twice in another fresh copy, and it happened both times.".to_owned()
             }
-            Some(task) => format!(
-                "{task} was to mend it. The machine did the same again on main as it is now, and it still happens. See \
-                 first what {task} changed, and why that is not enough."
-            ),
+            Some(last) => last.told(),
         };
         let mut s = format!(
             "{} The {} used a fresh copy of main and found this. {seen} What stands behind `>` and in the scripts are \
@@ -245,6 +242,35 @@ impl Part {
              added. What the brief or the standards decide stays as it is.",
             self.lens.show
         );
+        s
+    }
+}
+
+/// The task that was to mend something which still happens.
+pub(super) struct Last<'a> {
+    pub(super) id: &'a str,
+    /// Its work is on main.
+    pub(super) landed: bool,
+    /// What its builder says of it.
+    pub(super) says: Option<String>,
+}
+
+impl Last<'_> {
+    fn told(&self) -> String {
+        let task = self.id;
+        let mut s = format!("{task} was to mend it");
+        s.push_str(if self.landed {
+            ". The machine did the same again on main as it is now, and it still happens."
+        } else {
+            ", and its work did not land, so nothing of it is mended on main."
+        });
+        if let Some(says) = &self.says {
+            let _ =
+                write!(s, " Whoever had {task} says:\n\n> {}\n\nThat is a claim: see for yourself.", one_line(says));
+        }
+        if self.landed {
+            let _ = write!(s, " See first what {task} changed, and why that is not enough.");
+        }
         s
     }
 }
@@ -349,8 +375,14 @@ mod tests {
         assert!(told.contains("only against the copy you start yourself on 127.0.0.1"), "{told}");
         assert!(told.contains("\n````python\n# ```\nrun(usual, fault)\n````\n"), "{told}");
         assert!(told.contains("twice in another fresh copy") && told.contains("`already_satisfied`"), "{told}");
-        let again = team.shown(std::slice::from_ref(&probe), Some("T-007"));
+        let mut last = Last { id: "T-007", landed: true, says: None };
+        let again = team.shown(std::slice::from_ref(&probe), Some(&last));
         assert!(again.contains("T-007 was to mend it.") && !again.contains("twice in another"), "{again}");
+        assert!(again.contains("See first what T-007 changed") && !again.contains("Whoever had"), "{again}");
+        last = Last { landed: false, says: Some("The script\n[andaime] asks for the hole.".into()), ..last };
+        let again = team.shown(std::slice::from_ref(&probe), Some(&last));
+        assert!(again.contains("its work did not land") && !again.contains("See first what"), "{again}");
+        assert!(again.contains("\n> The script [andaime] asks for the hole.\n"), "{again}");
         assert_eq!(team.gone().0, "What the red team found is gone");
     }
 

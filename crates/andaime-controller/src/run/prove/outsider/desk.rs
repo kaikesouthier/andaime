@@ -31,6 +31,8 @@ pub(super) struct Bench {
     pub(super) steps: u32,
     pub(super) proof: Proof,
     pub(super) recipe: Recipe,
+    /// What lies ready beside its files.
+    pub(super) ready: BTreeMap<String, String>,
     /// No run goes on after this.
     pub(super) until: Instant,
     pub(super) turn: AtomicU32,
@@ -216,12 +218,15 @@ impl Desk {
 
     /// What was handed in, if the machine can try it.
     fn checked(&self, given: HandIn) -> Result<Pretend, String> {
-        let HandIn { files, start, ready, env, wrong, .. } = given;
+        let HandIn { mut files, start, ready, env, wrong, .. } = given;
         if start.trim().is_empty() || ready.trim().is_empty() {
             return Err("`start` and `ready` are both needed".to_owned());
         }
         if let Some(name) = files.keys().find(|name| !name.starts_with(FOLDER)) {
             return Err(format!("`{name}` must begin with `{FOLDER}`"));
+        }
+        for (name, text) in &self.bench.ready {
+            files.entry(name.clone()).or_insert_with(|| text.clone());
         }
         check_files(&files)?;
         let there = |name: &str| files.contains_key(name) || self.bench.recipe.files.contains_key(name);

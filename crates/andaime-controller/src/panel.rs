@@ -41,7 +41,7 @@ use audit::{global_audit, project_audit};
 use axum::extract::{Path, Query, State};
 use axum::http::{Extensions, HeaderMap};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{MethodRouter, delete, get, patch, post};
 use axum::{Extension, Json, Router, middleware};
 use invitations::{
     accept_invitation, create_project_invitation, create_user_invitation, list_user_invitations, project_invitations,
@@ -111,79 +111,189 @@ pub(crate) struct DemoQuery {
     pub(crate) demo: Option<String>,
 }
 
-/// The panel's routes.
-pub fn router(state: PanelState) -> Router {
-    let mut r = Router::new();
-    for page in assets::PAGES {
-        r = r.route(page, get(page_shell));
+/// A router being assembled that remembers every API route registered on it, so the test
+/// `the_router_matches_the_route_policy_table` can compare the panel's routes with
+/// [`ROUTE_POLICY`](crate::auth::ROUTE_POLICY).
+pub(crate) struct ApiRoutes<S> {
+    router: Router<S>,
+    registered: Vec<(&'static str, &'static str)>,
+}
+
+impl<S> Default for ApiRoutes<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    fn default() -> Self {
+        Self::new()
     }
-    r = r
+}
+
+impl<S> ApiRoutes<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    pub(crate) fn new() -> Self {
+        Self { router: Router::new(), registered: Vec::new() }
+    }
+
+    /// Registers a `GET` handler for `path`.
+    pub(crate) fn get<H, T>(self, path: &'static str, handler: H) -> Self
+    where
+        H: axum::handler::Handler<T, S>,
+        T: 'static,
+    {
+        self.on("GET", path, get(handler))
+    }
+
+    /// Registers a `POST` handler for `path`.
+    pub(crate) fn post<H, T>(self, path: &'static str, handler: H) -> Self
+    where
+        H: axum::handler::Handler<T, S>,
+        T: 'static,
+    {
+        self.on("POST", path, post(handler))
+    }
+
+    /// Registers a `PATCH` handler for `path`.
+    pub(crate) fn patch<H, T>(self, path: &'static str, handler: H) -> Self
+    where
+        H: axum::handler::Handler<T, S>,
+        T: 'static,
+    {
+        self.on("PATCH", path, patch(handler))
+    }
+
+    /// Registers a `DELETE` handler for `path`.
+    pub(crate) fn delete<H, T>(self, path: &'static str, handler: H) -> Self
+    where
+        H: axum::handler::Handler<T, S>,
+        T: 'static,
+    {
+        self.on("DELETE", path, delete(handler))
+    }
+
+    /// Registers one method's handler for `path` and records its `(method, path)` pair.
+    pub(crate) fn on(mut self, method: &'static str, path: &'static str, route: MethodRouter<S>) -> Self {
+        self.registered.push((method, path));
+        self.router = self.router.route(path, route);
+        self
+    }
+
+    /// Joins the routes registered by `other`.
+    pub(crate) fn merge(mut self, other: Self) -> Self {
+        self.router = self.router.merge(other.router);
+        self.registered.extend(other.registered);
+        self
+    }
+
+    pub(crate) fn into_router(self) -> Router<S> {
+        self.router
+    }
+
+    pub(crate) fn registered(&self) -> &[(&'static str, &'static str)] {
+        &self.registered
+    }
+}
+
+/// The panel's routes, before the shared layers and the state are added, with the API routes
+/// they registered as `(method, path)` pairs.
+fn routes() -> (Router<PanelState>, Vec<(&'static str, &'static str)>) {
+    let mut pages = Router::new();
+    for page in assets::PAGES {
+        pages = pages.route(page, get(page_shell));
+    }
+    pages = pages
         .route("/p/{project}", get(page_shell))
         .route("/p/{project}/", get(page_shell))
         .route("/p/{project}/{*page}", get(page_shell))
         .route("/invite", get(|h: HeaderMap| async move { assets::response(&assets::INDEX_HTML, &h) }))
-        .route("/invite/{*token}", get(|h: HeaderMap| async move { assets::response(&assets::INDEX_HTML, &h) }));
-    r.route("/login", get(|h: HeaderMap| async move { assets::response(&assets::LOGIN_HTML, &h) }))
+        .route("/invite/{*token}", get(|h: HeaderMap| async move { assets::response(&assets::INDEX_HTML, &h) }))
+        .route("/login", get(|h: HeaderMap| async move { assets::response(&assets::LOGIN_HTML, &h) }))
         .route("/favicon.svg", get(|h: HeaderMap| async move { assets::response(&assets::FAVICON, &h) }))
-        .route("/assets/{*file}", get(asset))
-        .route("/api/health", get(|| async { Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})) }))
-        .route("/api/login", post(login))
-        .route("/api/logout", post(logout))
-        .route("/api/overview", get(overview))
-        .route("/api/live", get(live))
-        .route("/api/workers", get(workers))
-        .route("/api/workers/{id}/exec", post(exec))
-        .route("/api/workers/{id}/drain", post(drain))
-        .route("/api/workers/{id}/doctor", post(doctor_worker))
-        .route("/api/workers/{id}/repair", post(repair_worker))
-        .route("/api/workers/{id}/undrain", post(undrain_worker))
-        .route("/api/workers/{id}/operations", get(worker_operations))
-        .route("/api/workers/{id}/revoke", post(revoke_worker))
-        .route("/api/workers/{id}/rekey", post(rekey_worker))
-        .route("/api/updates", get(updates).post(start_update))
-        .route("/api/updates/stop", post(stop_update))
-        .route("/api/execs", get(execs))
-        .route("/api/execs/{id}", get(exec_one))
-        .route("/api/tokens", get(tokens).post(create_token))
-        .route("/api/tokens/{id}", axum::routing::delete(revoke_token))
-        .route("/api/run/pause", post(pause_run))
-        .route("/api/repo/import", post(import_repo))
-        .route("/api/events", get(events))
-        .route("/api/auth/me", get(auth_me))
-        .route("/api/auth/password", post(auth_password))
-        .route("/api/users", get(list_users).post(create_user))
-        .route("/api/users/invitations", get(list_user_invitations).post(create_user_invitation))
-        .route("/api/users/{id}", patch(update_user))
-        .route("/api/users/{id}/disable", post(disable_user))
-        .route("/api/users/{id}/enable", post(enable_user))
-        .route("/api/users/{id}/reset-password", post(reset_user_password))
-        .route("/api/users/{id}/sessions", get(list_user_sessions).delete(revoke_user_sessions))
-        .route("/api/audit", get(global_audit))
-        .route("/api/invitations/accept", post(accept_invitation))
-        .route("/api/invitations/{id}", delete(revoke_invitation))
-        .route("/api/projects", get(list_projects).post(create_project))
-        .route("/api/projects/{project}", get(get_project).patch(patch_project))
-        .route("/api/projects/{project}/start", post(start_project))
-        .route("/api/projects/{project}/pause", post(pause_project))
-        .route("/api/projects/{project}/run/new", post(run_new_project))
-        .route("/api/projects/{project}/archive", post(archive_project))
-        .route("/api/projects/{project}/unarchive", post(unarchive_project))
-        .route("/api/projects/{project}/delete", post(delete_project))
-        .route("/api/projects/{project}/import", post(import_repo))
-        .route("/api/projects/{project}/repo/import", post(import_repo))
-        .route("/api/projects/{project}/overview", get(overview))
-        .route("/api/projects/{project}/run/pause", post(pause_run))
-        .route("/api/projects/{project}/gate/parallel", post(set_gate_parallel))
-        .route("/api/projects/{project}/members", get(project_members).post(add_project_member))
-        .route("/api/projects/{project}/members/{user}", patch(update_project_member).delete(remove_project_member))
-        .route("/api/projects/{project}/invitations", get(project_invitations).post(create_project_invitation))
-        .route("/api/projects/{project}/audit", get(project_audit))
-        .merge(crate::run::api::routes())
-        .merge(crate::run::window::routes())
-        .merge(crate::pages::routes())
-        .layer(middleware::from_fn(security_headers))
+        .route("/assets/{*file}", get(asset));
+    let api = ApiRoutes::new()
+        .get("/api/health", || async { Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})) })
+        .post("/api/login", login)
+        .post("/api/logout", logout)
+        .get("/api/overview", overview)
+        .get("/api/live", live)
+        .get("/api/workers", workers)
+        .post("/api/workers/{id}/exec", exec)
+        .post("/api/workers/{id}/drain", drain)
+        .post("/api/workers/{id}/doctor", doctor_worker)
+        .post("/api/workers/{id}/repair", repair_worker)
+        .post("/api/workers/{id}/undrain", undrain_worker)
+        .get("/api/workers/{id}/operations", worker_operations)
+        .post("/api/workers/{id}/revoke", revoke_worker)
+        .post("/api/workers/{id}/rekey", rekey_worker)
+        .get("/api/updates", updates)
+        .post("/api/updates", start_update)
+        .post("/api/updates/stop", stop_update)
+        .get("/api/execs", execs)
+        .get("/api/execs/{id}", exec_one)
+        .get("/api/tokens", tokens)
+        .post("/api/tokens", create_token)
+        .delete("/api/tokens/{id}", revoke_token)
+        .post("/api/run/pause", pause_run)
+        .post("/api/repo/import", import_repo)
+        .get("/api/events", events)
+        .get("/api/auth/me", auth_me)
+        .post("/api/auth/password", auth_password)
+        .get("/api/users", list_users)
+        .post("/api/users", create_user)
+        .get("/api/users/invitations", list_user_invitations)
+        .post("/api/users/invitations", create_user_invitation)
+        .patch("/api/users/{id}", update_user)
+        .post("/api/users/{id}/disable", disable_user)
+        .post("/api/users/{id}/enable", enable_user)
+        .post("/api/users/{id}/reset-password", reset_user_password)
+        .get("/api/users/{id}/sessions", list_user_sessions)
+        .delete("/api/users/{id}/sessions", revoke_user_sessions)
+        .get("/api/audit", global_audit)
+        .post("/api/invitations/accept", accept_invitation)
+        .delete("/api/invitations/{id}", revoke_invitation)
+        .get("/api/projects", list_projects)
+        .post("/api/projects", create_project)
+        .get("/api/projects/{project}", get_project)
+        .patch("/api/projects/{project}", patch_project)
+        .post("/api/projects/{project}/start", start_project)
+        .post("/api/projects/{project}/pause", pause_project)
+        .post("/api/projects/{project}/run/new", run_new_project)
+        .post("/api/projects/{project}/archive", archive_project)
+        .post("/api/projects/{project}/unarchive", unarchive_project)
+        .post("/api/projects/{project}/delete", delete_project)
+        .post("/api/projects/{project}/import", import_repo)
+        .post("/api/projects/{project}/repo/import", import_repo)
+        .get("/api/projects/{project}/overview", overview)
+        .post("/api/projects/{project}/run/pause", pause_run)
+        .post("/api/projects/{project}/gate/parallel", set_gate_parallel)
+        .get("/api/projects/{project}/members", project_members)
+        .post("/api/projects/{project}/members", add_project_member)
+        .patch("/api/projects/{project}/members/{user}", update_project_member)
+        .delete("/api/projects/{project}/members/{user}", remove_project_member)
+        .get("/api/projects/{project}/invitations", project_invitations)
+        .post("/api/projects/{project}/invitations", create_project_invitation)
+        .get("/api/projects/{project}/audit", project_audit)
+        .merge(crate::run::api::api_routes())
+        .merge(crate::run::window::api_routes())
+        .merge(crate::pages::api_routes());
+    let registered = api.registered().to_vec();
+    (pages.merge(api.into_router()), registered)
+}
+
+/// The panel's routes.
+pub fn router(state: PanelState) -> Router {
+    let (r, _) = routes();
+    r.layer(middleware::from_fn(security_headers))
         .layer(Extension(Arc::new(OverviewCache::default())))
         .with_state(state)
+}
+
+/// The `(method, path)` pairs of the API routes the assembled panel registers; the test
+/// `the_router_matches_the_route_policy_table` compares them with `ROUTE_POLICY`.
+#[cfg(test)]
+pub(crate) fn registered_api_routes() -> Vec<(&'static str, &'static str)> {
+    routes().1
 }
 
 async fn page_shell(

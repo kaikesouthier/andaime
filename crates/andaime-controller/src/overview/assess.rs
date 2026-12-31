@@ -6,7 +6,7 @@ mod provider;
 mod work;
 
 use super::inputs::HealthInputs;
-use super::issue::{HealthIssue, HealthOverall, IssueSeverity, RunHealth, how_long_ms};
+use super::issue::{HealthIssue, HealthOverall, RunHealth, how_long_ms};
 use agents::{idle_issues, state_issues};
 use gate::gate_issues;
 use provider::{answer_issues, limit_issues, queue_issues};
@@ -62,11 +62,7 @@ pub fn assess(inputs: &HealthInputs) -> RunHealth {
     limit_issues(inputs, &mut issues);
     queue_issues(inputs, &mut issues);
     issues.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.id.cmp(&b.id)));
-    let overall = issues.first().map_or(HealthOverall::Ok, |i| match i.severity {
-        IssueSeverity::Constrained => HealthOverall::Constrained,
-        IssueSeverity::Warn => HealthOverall::Warn,
-        IssueSeverity::Bad => HealthOverall::Bad,
-    });
+    let overall = HealthOverall::of(&issues);
     let mut gate = inputs.gate;
     gate.stalled = issues.iter().any(|i| matches!(i.id.as_str(), "gate_starved" | "gate_no_worker"));
     RunHealth { overall, issues, gate, agents: inputs.agents, work: inputs.work }

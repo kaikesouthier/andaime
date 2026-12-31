@@ -97,7 +97,7 @@ impl Live {
 
     /// Sends the Overview. When its build began, or `None` when none could be built and the panel was told so.
     async fn send_overview(&mut self) -> Result<Option<Instant>, Gone> {
-        let caller = (self.principal.via, self.principal.global_role);
+        let caller = (self.principal.via, self.principal.global_role, self.principal.role_in(&self.selected));
         let (urgent, life) = (self.overview.urgent, self.overview.life());
         match self.overviews.get(&self.st, &self.selected, self.demo_mode, caller, urgent, life).await {
             Ok((at, data)) => {

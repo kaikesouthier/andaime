@@ -1,7 +1,7 @@
 //! How the gate's calls reach a worker: sealed or in a sandbox, waited for while it is away, and given up with it.
 
 use super::*;
-use crate::run::host::{HubLink, WorkerLink};
+use crate::run::host::{HubLink, LinkError, WorkerLink};
 use crate::run::preflight::LinkExec;
 use crate::run::{Caller, RunSettings};
 use andaime_core::ToolOutput;
@@ -72,7 +72,9 @@ async fn a_revoked_workers_error_result_is_worker_gone_not_a_tool_error() {
 }
 
 /// With sandboxes on, what the gate runs in a checkout runs in that checkout's sandbox; the repo
-/// tool works on it from outside, and a worker of an older build runs it as before.
+/// tool works on it from outside. A worker whose sandboxes are not ready, or an older worker that
+/// cannot run gate checkouts in sandboxes, is no gate worker and never gets the check as the
+/// worker itself.
 #[tokio::test]
 async fn a_check_runs_in_the_sandbox_of_its_checkout_on_workers_that_can() {
     let dir = tempfile::tempdir().unwrap();
@@ -116,14 +118,57 @@ async fn a_check_runs_in_the_sandbox_of_its_checkout_on_workers_that_can() {
     assert!(sent("look", caps(true, true)).await.is_some());
     assert_eq!(sent("repo", caps(true, true)).await, None);
     assert!(gate.sandboxed(&worker, checkout) && gate.worker_info(&worker).unwrap().look);
-    assert_eq!(sent("shell", caps(true, false)).await, None, "an older worker cannot");
-    assert!(!gate.sandboxed(&worker, checkout));
+    assert_eq!(gate.tidied(), std::slice::from_ref(&worker), "its finished tasks are still cleared away");
 
-    // A worker that should run them in sandboxes and cannot now is no gate worker.
-    let _rx = hub.attach(&worker, caps(false, true));
-    assert_eq!(gate.workers(), Vec::<String>::new());
-    let _rx = hub.attach(&worker, caps(false, false));
+    // A worker that cannot run them now, and an older one that never could, is no gate worker:
+    // nothing is sent to it as the worker itself, where the tools a repository declares are not brought.
+    for (ready, gate_cap, why) in
+        [(false, true, "cannot run a checkout in a sandbox"), (true, false, "older than gate sandboxes")]
+    {
+        let mut rx = hub.attach(&worker, caps(ready, gate_cap));
+        assert_eq!(gate.workers(), Vec::<String>::new(), "ready={ready} gate={gate_cap}");
+        assert!(!gate.sandboxed(&worker, checkout));
+        assert!(!gate.worker_info(&worker).unwrap().look);
+        assert_eq!(gate.tidied(), std::slice::from_ref(&worker), "cleanup needs no sandbox");
+        let id = format!("gate.T-001.deny.{ready}.{gate_cap}");
+        let call = ExecCall {
+            worker: worker.clone(),
+            id: id.clone(),
+            tool: "shell".into(),
+            input: json!({"command": "make check"}),
+            cwd: Some(checkout.into()),
+            timeout: Duration::from_secs(60),
+        };
+        let out = gate.exec(call, &CancellationToken::new()).await;
+        assert!(matches!(&out, Err(GateError::Worker(message)) if message.contains(why)), "{out:?}");
+        assert!(rx.try_recv().is_err(), "nothing ran as the worker itself");
+        assert!(hub.open_gate_execs(&worker, &id).await.unwrap().is_empty(), "no exec row was left");
+    }
+    let _rx = hub.attach(&worker, caps(true, true));
     assert_eq!(gate.workers(), std::slice::from_ref(&worker));
+}
+
+#[tokio::test]
+async fn tidying_continues_on_a_draining_or_quarantined_worker_that_can_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, worker) = crate::hub::testing::hub_with_worker(dir.path()).await;
+    let caps = andaime_proto::Capabilities {
+        tools: vec!["repo".into()],
+        task_cleanup: true,
+        task_cleanup_draining: true,
+        ..Default::default()
+    };
+    let full = andaime_proto::Load { disk_free_mb: 512, disk_total_mb: 200 * 1024, ..Default::default() };
+    let _rx = hub.attach_with_load(&worker, caps, full);
+    hub.drain(&worker, true).await.unwrap();
+    let gate = HubExec::new(Arc::clone(&hub));
+    assert!(gate.workers().is_empty(), "a short worker takes no gate work");
+    assert_eq!(gate.tidied(), std::slice::from_ref(&worker), "a short draining worker still gives back room");
+    hub.record_worker_fault(&worker, "git_unreadable", true, "gate", "broken reflog").await;
+    hub.record_worker_fault(&worker, "checkout_corrupt", true, "builder-01", "no usable git directory").await;
+    assert!(hub.worker_quarantined(&worker).await);
+    assert_eq!(gate.tidied(), std::slice::from_ref(&worker), "a quarantined worker still gives back room");
+    hub.store().close().await;
 }
 
 /// Seen live: tests that began just after a restart of the controller, before the workers were back, ran for an
@@ -162,6 +207,90 @@ async fn a_call_for_a_worker_that_is_not_back_yet_waits_with_its_sandbox() {
         row = asked => row,
     };
     assert_eq!(row.sandbox.map(|s| s.dir), Some(checkout.to_owned()));
+}
+
+/// A worker that reports no gate sandboxes when the link is made, and gains them while a preflight
+/// or prove runs: from then on its calls carry the checkout's sandbox, never run as the worker.
+#[tokio::test]
+async fn a_worker_that_gains_gate_sandboxes_mid_run_runs_sandboxed() {
+    struct FlipLink {
+        worker: String,
+        gate: std::sync::Mutex<bool>,
+        sent: std::sync::Mutex<Vec<Option<andaime_proto::Sandbox>>>,
+    }
+
+    #[async_trait]
+    impl WorkerLink for FlipLink {
+        fn online(&self) -> Vec<String> {
+            vec![self.worker.clone()]
+        }
+
+        fn worker_caps(&self, worker: &str) -> Option<andaime_proto::Capabilities> {
+            (worker == self.worker).then(|| andaime_proto::Capabilities {
+                sandbox: andaime_proto::SandboxCaps {
+                    ready: true,
+                    image: crate::sandbox::DEFAULT_IMAGE.into(),
+                    gate: *self.gate.lock().unwrap(),
+                    ..Default::default()
+                },
+                tools: vec!["shell".into()],
+                ..Default::default()
+            })
+        }
+
+        async fn run(
+            &self,
+            _exec: andaime_store::NewExec,
+            sandbox: Option<andaime_proto::Sandbox>,
+            _cancel: &CancellationToken,
+        ) -> Result<ToolOutput, LinkError> {
+            self.sent.lock().unwrap().push(sandbox);
+            Ok(ToolOutput::ok("ok"))
+        }
+
+        fn changes(&self) -> futures::stream::BoxStream<'static, ()> {
+            Box::pin(futures::stream::pending())
+        }
+    }
+
+    let kit = crate::run::testkit::Kit::new().await;
+    let settings = RunSettings { sandbox: Some(sandbox_plan()), ..(*kit.ctx.settings).clone() };
+    let ctx = RunCtx { settings: Arc::new(settings), ..kit.ctx.clone() };
+    let worker = "w-gains".to_owned();
+    let link = Arc::new(FlipLink {
+        worker: worker.clone(),
+        gate: std::sync::Mutex::new(false),
+        sent: std::sync::Mutex::new(Vec::new()),
+    });
+    let dyn_link: Arc<dyn WorkerLink> = link.clone();
+    let caller = Caller { agent: "builder-01".into(), session: 1, role: andaime_agent::Role::Builder, task: None };
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    let exec = LinkExec::new(&ctx, &dyn_link, &caller, &worker, until);
+    let checkout = "preflight/demo/T-1/abc-def";
+    assert!(!exec.sandboxed(&worker, checkout), "it cannot run gate sandboxes yet");
+    let call = ExecCall {
+        worker: worker.clone(),
+        id: "builder-01.1.1.0.exam.A.1".into(),
+        tool: "shell".into(),
+        input: json!({"command": "sh test.sh"}),
+        cwd: Some(checkout.into()),
+        timeout: Duration::from_secs(30),
+    };
+    let refused = exec.exec(call.clone(), &CancellationToken::new()).await;
+    assert!(
+        matches!(&refused, Err(GateError::Worker(why)) if why.contains("older than gate sandboxes")),
+        "{refused:?}"
+    );
+    assert!(link.sent.lock().unwrap().is_empty(), "a call that needs a checkout's sandbox never runs as the worker");
+    *link.gate.lock().unwrap() = true;
+    assert!(exec.sandboxed(&worker, checkout), "its gate sandboxes came after the link was made");
+    let out = exec.exec(call, &CancellationToken::new()).await.unwrap();
+    assert_eq!(out.content, "ok");
+    let sent = link.sent.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    let plan = sent[0].as_ref().expect("the call carries the checkout's sandbox");
+    assert_eq!(plan.dir, checkout);
+    assert_eq!(Some(plan.name.clone()), andaime_proto::gate_sandbox_name(checkout));
 }
 
 const TRIED: &str = "preflight/demo/red-team/0123456789ab-01abc";
@@ -450,6 +579,30 @@ async fn a_call_on_a_worker_that_went_silent_is_waited_for() {
     assert!(gate.away(&worker));
     hub.drain(&worker, true).await.unwrap();
     assert!(!gate.away(&worker));
+}
+
+/// A worker whose disk is full takes no gate work until its heartbeat reports room again, and a
+/// full-disk failure holds it out before the next heartbeat.
+#[tokio::test]
+async fn a_full_worker_takes_no_gate_work_until_its_disk_has_room_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, worker) = crate::hub::testing::hub_with_worker(dir.path()).await;
+    let caps = andaime_proto::Capabilities { tools: vec!["repo".into()], ..Default::default() };
+    let full = andaime_proto::Load { disk_free_mb: 512, disk_total_mb: 200 * 1024, ..Default::default() };
+    let room = andaime_proto::Load { disk_free_mb: 120 * 1024, disk_total_mb: 200 * 1024, ..Default::default() };
+    let _rx = hub.attach_with_load(&worker, caps, full);
+    let gate = HubExec::new(Arc::clone(&hub));
+    assert!(gate.workers().is_empty(), "a worker with a full disk is not gate-capable");
+    assert!(gate.worker_info(&worker).is_some_and(|w| w.short_of_disk));
+    hub.beat(&worker, room.clone());
+    assert_eq!(gate.workers(), [worker.clone()], "room on its disk makes it eligible again");
+    assert!(gate.worker_info(&worker).is_some_and(|w| !w.short_of_disk));
+    // A failed write says the disk is full at once, before the next heartbeat.
+    hub.record_worker_fault(&worker, "fs_full", true, "gate", "No space left on device").await;
+    assert!(gate.workers().is_empty(), "a full-disk failure holds it out at once");
+    hub.beat(&worker, room);
+    assert_eq!(gate.workers(), [worker.clone()], "the heartbeat clears the hold");
+    hub.store().close().await;
 }
 
 #[tokio::test]

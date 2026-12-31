@@ -49,7 +49,7 @@ impl Class {
             BadKind::Failed => Self::Failed,
             BadKind::Refused => Self::Refused,
             BadKind::Overflow | BadKind::Cut => Self::Overflow,
-            BadKind::Dropped => Self::Dropped,
+            BadKind::Dropped | BadKind::LongLost => Self::Dropped,
             BadKind::Empty => Self::Empty,
             BadKind::Lazy => Self::Lazy,
             BadKind::Filtered => Self::Filtered,

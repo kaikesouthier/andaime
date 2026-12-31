@@ -112,6 +112,56 @@ fn compaction_keeps_results_known_ids_and_running_calls() {
     assert!(o.content.contains("stopped before"));
 }
 
+#[test]
+fn shrinking_keeps_the_newest_results_and_ids_and_forgets_the_oldest() {
+    let mut st = State::new(Keep { results: 10, bytes: 1 << 20, pictures: 0, known: 10 });
+    for i in 1..=8 {
+        st.remember(format!("x_{i}"), out("ok"), 1);
+    }
+    st.shrink(Keep { results: 2, bytes: 1 << 20, pictures: 0, known: 2 });
+    assert_eq!(st.done.len(), 2);
+    assert!(st.finished("x_8").is_some_and(|(o, _)| !o.is_error));
+    assert!(st.finished("x_7").is_some_and(|(o, _)| !o.is_error));
+    assert!(st.finished("x_1").is_none(), "beyond the new known limit");
+    assert!(st.finished("x_6").is_some_and(|(o, _)| o.is_error && o.content.contains("already ran")));
+    assert_eq!(st.known.len(), 2, "the newest forgotten ids stay known");
+}
+
+#[test]
+fn a_small_journal_is_not_compacted_under_pressure() {
+    let dir = tempfile::tempdir().unwrap();
+    let ex = executor(dir.path());
+    assert!(!ex.compact_pressure().unwrap(), "below the pressure floor");
+}
+
+#[test]
+fn pressure_compaction_shrinks_the_journal_and_keeps_recent_calls_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let ex = executor(dir.path());
+    let Start::New(_) = ex.begin("running").unwrap() else { panic!() };
+    let big = "y".repeat(100_000);
+    for i in 0..100 {
+        let id = format!("x_{i:03}");
+        let Start::New(_) = ex.begin(&id).unwrap() else { panic!() };
+        ex.record_done(&id, out(&big), 1).unwrap();
+    }
+    let journal = dir.path().join("data/execs.jsonl");
+    let before = std::fs::metadata(&journal).unwrap().len();
+    assert!(before > 8 << 20, "{before} bytes");
+    assert!(ex.compact_pressure().unwrap(), "big enough to compact");
+    let after = std::fs::metadata(&journal).unwrap().len();
+    assert!(after < before / 2, "compacted from {before} to {after} bytes");
+    drop(ex);
+    let ex = executor(dir.path());
+    assert!(matches!(ex.begin("x_099"), Ok(Start::AlreadyDone(o, _)) if !o.is_error), "the newest result stays");
+    assert!(
+        matches!(ex.begin("x_000"), Ok(Start::AlreadyDone(o, _)) if o.is_error && o.content.contains("already ran")),
+        "an older id stays known and is never run again"
+    );
+    let Start::AlreadyDone(o, _) = ex.begin("running").unwrap() else { panic!("running must not rerun") };
+    assert!(o.content.contains("stopped before"));
+}
+
 #[tokio::test]
 async fn a_torn_journal_line_is_skipped() {
     let dir = tempfile::tempdir().unwrap();

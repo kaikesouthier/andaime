@@ -2,6 +2,7 @@
 
 _talks = []  # the last ones, oldest first
 _makers = set()  # where machines are made, which is no talk with the product
+_aside = []  # what the robot says of the next talk
 _asked = []  # the settings whose service was asked for a place
 TALKS = 5
 HEARD = 20_000  # so many bytes of an answer are looked at
@@ -14,12 +15,13 @@ class _Talk:
         host = f"{link.host}:{link.port}"
         self.what = f"{method} {'' if host == urlsplit(SITE).netloc else host}{path}"
         self.sent, self.status, self.kind, self.heard = body, "no answer", "", b""
+        self.aside = _aside.pop() if _aside else ""
 
     def told(self):
         sent = _parts(self.sent) if isinstance(self.sent, bytes) else self.sent
         sent = _gist(sent.decode("utf-8", "replace") if isinstance(sent, bytes) else sent or "")
         back = _gist(self.heard.decode("utf-8", "replace"), "html" in self.kind)
-        return f"{self.what}{' with ' + sent if sent else ''} -> {self.status}{': ' + back if back else ''}"
+        return f"{self.what}{' with ' + sent if sent else ''}{self.aside} -> {self.status}{': ' + back if back else ''}"
 
 
 def _parts(body):
@@ -36,7 +38,7 @@ def _parts(body):
     return b"&".join(told)
 
 
-def _gist(text, page=False):
+def _gist(text, page=False, keys=14, most=420):
     """The shape of what was sent or answered, short, without what opens a door."""
     if not isinstance(text, str) or not text.strip():
         return ""
@@ -44,17 +46,17 @@ def _gist(text, page=False):
         html = _Html(text)
         return f"a page that says '{(_line(html.main) or _line(html.texts))[:400]}'"
     try:
-        return json.dumps(_small(json.loads(text)), ensure_ascii=False)[:420]
+        return json.dumps(_small(json.loads(text), keys=keys), ensure_ascii=False)[:most]
     except ValueError:
         text = re.sub(r"([\w-]*(?:pass|secret|token|code)[\w-]*=)[^&\s]*", r"\1...", text, flags=re.I)
         return " ".join(text.split())[:200]
 
 
-def _small(value, name=""):
+def _small(value, name="", keys=14):
     if isinstance(value, dict):
-        return {k: _small(v, str(k)) for k, v in list(value.items())[:14]}
+        return {k: _small(v, str(k), keys) for k, v in list(value.items())[:keys]}
     if isinstance(value, list):
-        return [_small(v, name) for v in value[:2]] + ([f"and {len(value) - 2} more"] if len(value) > 2 else [])
+        return [_small(v, name, keys) for v in value[:2]] + ([f"and {len(value) - 2} more"] if len(value) > 2 else [])
     if isinstance(value, str) and (SECRET.search(name) or CODE.search(name) and re.search(r"\d", value)):
         return "..." if value else ""
     return value[:40] + "..." if isinstance(value, str) and len(value) > 48 else value
@@ -67,6 +69,8 @@ def _listen():
 
     def request(self, method, url, body=None, headers=None, **more):
         self.talk = _Talk(self, method, url, body)
+        if f"{self.host}:{self.port}" != urlsplit(SITE).netloc:
+            _mine.append((time.time(), method, url))
         # What is asked again and again counts once, with its last answer.
         if f"{self.host}:{self.port}" not in _makers:
             _talks[:] = [t for t in _talks if t.what != self.talk.what][1 - TALKS :] + [self.talk]
@@ -76,7 +80,11 @@ def _listen():
         got, talk = hear(self), getattr(self, "talk", None)
         if talk is None:
             return got
-        talk.status, talk.kind = got.status, got.headers.get("Content-Type", "")
+        to = _gist(got.headers.get("Location"))
+        # The names alone of the cookies: that one of them did not come is the answer to many a question.
+        sets = [cookie.partition("=")[0].strip() for cookie in got.headers.get_all("Set-Cookie") or []]
+        sets = f", sets {'the cookie' if len(sets) == 1 else 'the cookies'} {', '.join(sets[:4])}" if sets else ""
+        talk.status, talk.kind = f"{got.status}{' to ' + to if to else ''}{sets}", got.headers.get("Content-Type", "")
 
         def keeping(read):
             def reads(*size):

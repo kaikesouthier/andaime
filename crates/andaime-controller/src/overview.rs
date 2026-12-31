@@ -19,7 +19,7 @@ mod thresholds;
 pub use assess::assess;
 pub use demo::demo;
 pub(crate) use desk::questions;
-pub use health::{health_now, load_run_health, status_contradicts_health};
+pub use health::{health_now, health_with_rows, load_run_health, status_contradicts_health};
 pub use inputs::{AgentStats, GateSetup, GateStats, HealthInputs, PassedOver, Standstill, WorkStats, WorkerCapacity};
 pub use issue::{HealthIssue, HealthOverall, IssueSeverity, Remediation, RunHealth, how_long_ms};
 pub use pressure::{ProviderPressure, in_line, pressure_from_limiters, pressure_from_schedulers};

@@ -107,7 +107,12 @@ pub(super) fn health_attention(i: &HealthIssue) -> Attention {
 
 /// The most severe health issue as a limit banner, when one is worth showing.
 pub(super) fn health_limit(health: &RunHealth) -> Option<Limit> {
-    let issue = health.issues.iter().find(|i| i.id != IDLE_NO_WORK)?;
+    health_limit_of(health.issues.iter())
+}
+
+/// The most severe of `issues` as a limit banner, when one is worth showing.
+pub(super) fn health_limit_of<'a>(issues: impl IntoIterator<Item = &'a HealthIssue>) -> Option<Limit> {
+    let issue = issues.into_iter().find(|i| i.id != IDLE_NO_WORK)?;
     let mut detail = issue.detail.clone();
     if let Some(line) = issue.remediation_line() {
         detail.push_str(&format!(" — {line}"));

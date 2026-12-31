@@ -1,5 +1,5 @@
 // Words broken over two lines.
-({ doc, style, box, path }, { add, words, inside }) => {
+({ doc, up, style, box, path, name }, { add, words, inside, block }) => {
   // A word, a name or an address that is torn apart because its box is too narrow for it.
   const torn = [];
   const piece = doc.createRange();
@@ -34,6 +34,21 @@
       box(o.entry).top < middle && middle < box(o.entry).bottom);
     if (new Set(beside.map((o) => o.entry)).size > 1) torn.push({ el: t.entry, word: said.replace(/\s+/g, " "), rows: t.rows, bar });
   }
+  // A few words in a column so narrow that they fill four lines, because another text stands beside them.
+  const squeezed = [];
+  for (const el of new Set(words.map((t) => block(t.el)))) {
+    if (el.closest("table, pre, code, nav, [aria-hidden=true]") || el.querySelector("br") || style(el).writingMode !== "horizontal-tb") continue;
+    const mine = words.filter((t) => block(t.el) === el);
+    const said = mine.map((t) => t.words).join(" ").replace(/\s+/g, " ").trim();
+    const rows = levels(mine.flatMap((t) => t.boxes), parseFloat(style(el).fontSize));
+    if (rows < 3 || said.split(" ").length < 4 || said.length / rows > 11) continue;
+    const [row, b] = [up(el), box(el)];
+    if (!row || !/flex|grid/.test(style(row).display) || b.width > box(row).width * 0.4) continue;
+    const beside = [...row.children].find((k) => k !== el && k.innerText?.trim().length > 20 && box(k).top < b.bottom - 1 && box(k).bottom > b.top + 1);
+    if (beside) squeezed.push({ el, said, rows, beside });
+  }
+  add("broken_word", squeezed, (s) => `${name(s.el)} is squeezed into ${s.rows} lines of a word or two, because ${name(s.beside)} stands ` +
+    "beside it: put the one below the other");
   add("broken_word", torn, (w) => `"${w.word}" in \`${path(w.el)}\` is broken over ${w.rows} lines: ` + (w.bar
     ? `\`${path(w.bar)}\` has more in one row than fits. Keep its entries on one line (\`white-space: nowrap\`) and make room: fewer entries, or the short menu up to a wider screen`
     : "its box is too narrow for it"));

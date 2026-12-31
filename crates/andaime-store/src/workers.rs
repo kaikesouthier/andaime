@@ -31,6 +31,10 @@ pub struct WorkerRow {
 
 const WORKER_COLS: &str = "id, name, cert_fingerprint, token_id, enrolled_at, last_seen_at, state, address, capabilities, load, revoked, draining, renewed_at";
 
+/// What an open exec's result says when its worker is revoked before it answered.
+pub const REVOKED_EXEC_REASON: &str =
+    "Error: the worker was revoked before it answered this call; if it had started, it may have run in part.";
+
 /// Why a renewed certificate was not recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenewProblem {
@@ -214,19 +218,51 @@ impl Store {
             .await
     }
 
-    /// Revokes a worker: its certificate is refused from now on. Returns whether it exists.
+    /// Revokes a worker and fails every open exec of it, in one write: an exec stored before the
+    /// revocation is failed, and one asked for after it is refused ([`Store::create_exec`]).
+    /// Returns the failed exec ids, or `None` when there is no such worker.
+    ///
+    /// # Errors
+    /// The write failed.
+    pub async fn revoke_worker_and_fail_execs(
+        &self,
+        id: &str,
+        reason: &str,
+    ) -> Result<Option<Vec<String>>, StoreError> {
+        let (id, reason) = (id.to_owned(), reason.to_owned());
+        let output = serde_json::to_string(&andaime_core::ToolOutput::error(reason))
+            .map_err(|_| StoreError::Encode("an output"))?;
+        self.db
+            .write(move |c| {
+                let n = c
+                    .execute(
+                        "UPDATE workers SET revoked = 1, state = ?2 WHERE id = ?1",
+                        params![id, WorkerState::Offline],
+                    )
+                    .ctx("revoke a worker")?;
+                if n == 0 {
+                    return Ok(None);
+                }
+                let failed = query_all(
+                    c,
+                    "UPDATE execs SET state = 'failed', output = ?2, done_at = ?3
+                     WHERE worker_id = ?1 AND state IN ('queued', 'sent') RETURNING id",
+                    params![id, output, now_ms()],
+                    |r| r.get(0),
+                    ("prepare failing execs", "fail open execs"),
+                )?;
+                Ok(Some(failed))
+            })
+            .await
+    }
+
+    /// Revokes a worker: its certificate is refused from now on and its open execs fail.
+    /// Returns whether it exists.
     ///
     /// # Errors
     /// The write failed.
     pub async fn revoke_worker(&self, id: &str) -> Result<bool, StoreError> {
-        let id = id.to_owned();
-        self.db
-            .write(move |c| {
-                c.execute("UPDATE workers SET revoked = 1, state = ?2 WHERE id = ?1", params![id, WorkerState::Offline])
-                    .ctx("revoke a worker")
-                    .map(|n| n > 0)
-            })
-            .await
+        Ok(self.revoke_worker_and_fail_execs(id, REVOKED_EXEC_REASON).await?.is_some())
     }
 
     /// Records a renewed certificate (`next`) for a worker whose session uses `current`: from now

@@ -1,5 +1,5 @@
-//! Search requests over reqwest: a plain, truthful client name, no cookies, a timeout, a few
-//! redirects at most, and a cap on what is read.
+//! Search requests over reqwest: a plain, truthful client name, no cookies, a timeout, no
+//! redirect followed (a key must not travel to another origin), and a cap on what is read.
 
 use super::{Http, Request, Response};
 use async_trait::async_trait;
@@ -26,7 +26,10 @@ impl ReqwestHttp {
             .user_agent(crate::SEARCH_AGENT)
             .timeout(TIMEOUT)
             .connect_timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::limited(3))
+            // No redirect is followed: reqwest keeps custom headers such as `X-API-Key` and
+            // `X-Subscription-Token` on a cross-origin redirect, and the target would go
+            // unchecked. A backend that answers one fails with its status.
+            .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self { client })
     }

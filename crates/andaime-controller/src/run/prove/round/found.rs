@@ -90,6 +90,7 @@ fn news(case: &Case, result: ProofResult, green: u32) -> Option<(Level, String)>
         ProofResult::Green => None,
         ProofResult::Broken if case.last.as_ref().is_some_and(|l| l.run.result == ProofResult::Broken) => None,
         ProofResult::Broken => Some((Level::Warn, format!("The test of {} failed by itself", row.id))),
+        ProofResult::TimedOut => None,
         _ if was == Standing::Works => {
             Some((Level::Warn, format!("{} does not work any more: step {} of {steps}", row.id, green + 1)))
         }

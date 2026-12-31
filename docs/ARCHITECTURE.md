@@ -125,9 +125,14 @@ to run `npm run build`.
   429 without `Retry-After` backs off by doubling (1 s up to 8 s). A per-model limit
   (`provider_usage_limit_exceeded`) is its own error kind: it waits as long as the provider says
   (20 s when it names no time), or the caller switches model, and it does not slow the account down. Empty replies, Cloudflare 502s and
-  cut connections are retried; nothing is retried once the answer has started. An account or key without money
-  (HTTP 402) is left alone for an hour at a time, for every project, and the owner hears of it once until it answers
-  again (`run/unpaid.rs`).
+  cut connections are retried; nothing is retried once the answer has started. Each key or account has one health
+  state (`run/unpaid.rs`): a 402 marks only that key unpaid and left alone while sibling keys serve, with probes
+  backing off 1 m, 5 m, 15 m, 30 m and 60 m; the owner hears once per episode (naming the provider, key, scrubbed
+  server message and next check), a failed probe stays silent, and a successful answer announces recovery once. A
+  401/403 refuses that key until a balance check or restart, a long quota 429 or model-scoped limit cools only
+  that key, and a due probe is preferred once ahead of healthy siblings so it is not starved. Run starts never
+  reset key health; when no key can serve, the error names the provider and the earliest retry. Role capacity
+  follows the healthy keys' streams and counts limiter queues as waiting, so autoscaling sees a pool shrink.
 
 ## Conventions (enforced, not aspirational)
 
@@ -176,7 +181,11 @@ The binary owns one `CancellationToken`, cancelled on SIGINT or SIGTERM.
   record is not waited for: when a power cut takes it, the call counts as interrupted. An id it
   has started is never started again; a finished one is answered from the journal. An exec that was running when the worker died
   is answered with an error saying so: a half-run command may have changed files, so running
-  it twice is the worse failure. A torn last line is skipped.
+  it twice is the worse failure. A torn last line is skipped. The journal is compacted when it
+  grows past 32 MiB (or twice its compacted size), keeping the newest results and 200,000 finished
+  ids, so it stays bounded at about 60 MiB. While the disk is short it is compacted to a much
+  smaller set (newest 2 MiB of results and 20,000 ids, `compact_pressure`), enough to answer calls
+  re-sent after a reconnect without ever running one again.
 - Results wait in the worker's outbound queue across reconnects, so a call that finishes while
   the channel is down is reported when it is back.
 - Redeeming an enrollment token is one SQL statement, so two workers cannot share a
@@ -456,11 +465,15 @@ them goals.
     wants it so, the builder says so and changes nothing.
   - **Whoever mends it** has `prove`, eight times: the machine runs the same scripts on their branch, built and closed off in
     the same way (`prove/mend.rs`). `finish` does so once more, unless they were gone on this very commit, and refuses once
-    while one of them still shows its fault. What cannot be tried, or no longer tells, holds nobody up.
+    while one of them still shows its fault. What cannot be tried, or no longer tells, holds nobody up. Who has mended
+    some of it and gives the rest back is asked once to hand in what works, with why the rest cannot be done: three
+    builders in a row had closed the same hole, and none of it reached main. Where something still happens, `prove` says
+    how the machine builds and starts the product, for a project may hold two copies of the same program.
   - **Whether it is gone** the machine sees for itself (`trial/again.rs`): once the task is closed and main moved, the same
-    scripts run in a new closed copy, and no model is asked. What still happens goes back to the builders, twice at most, and
-    then to the owner, who also hears of it when the builder says that it is meant so. What a script no longer tells is left
-    to the next hunt.
+    scripts run in a new closed copy, and no model is asked. What still happens goes back to the builders with the words of
+    the last one, twice at most, or once if that one knew of it. Then it is looked at anew, and the owner is told.
+    They also hear of it when the builder says that it is meant so. What a script no longer tells is left to the next
+    hunt.
   - **How often:** the red team and the breaker are done after two hunts in a row without a finding or four with one, the
     others after one without, or two (inspector), three (newcomer) and one (speed tester) with. How much each claimed, how much of it was
     seen and how much of that is gone is kept (`Judged::claims`, `shown`, `gone`), and `GET /api/specialists` tells it for
@@ -482,11 +495,15 @@ them goals.
   reaches the gate or main: the machine reads the draft from `outcome-test/<id>/` on the task's branch
   (`prove/draft.rs`). It finds there the proofs and the recipe that hold, a long goal whole, and `robot.py`, which
   reads pages, fills in forms and makes values that are new in every run (one file there; its parts lie in
-  `prove/robot/`, and `prove/robot.rs` joins them). A draft that passed its exam and was still
-  not kept (the auditor sent it back too often, or its writer gave up) is kept with its task (`test.<task>` in
-  `meta`): the next writer finds it in its folder with the reason, and the auditor what was asked for before. Three
-  writers without a proof: the outcome is *stuck* for a while. The builder is always shown the recipe, the auditor as
-  long as nothing is built, or it does not start.
+  `prove/robot/`, and `prove/robot.rs` joins them). What is hard to play in the pretend product it makes for the exam
+  lies there ready to use where its outcome speaks of it (`prove/ready.rs`: an SFTP server, and a certificate authority
+  that speaks the real protocol, so that `certbot` or a product's own client gets a certificate from it; the outsider has
+  them too). A draft that passed its exam and was still not kept (the auditor sent it back too often, or its writer gave
+  up) is kept with its task (`test.<task>` in `meta`): the next writer finds it in its folder with the reason, also where
+  it was to take the place of an older test, and the auditor what was asked for before. A writer who wants to give such a
+  draft back is told once what that means: that the product lacks something yet is no fault of a test, and where the
+  auditor is mistaken, what the writer says in `done` reaches the next one. Three writers without a proof: the outcome is *stuck* for a while. The builder is
+  always shown the recipe, the auditor as long as nothing is built, or it does not start.
 - **With a plan all proofs are written at the same time** (`prove/beside.rs`), also those of outcomes that need each
   other. Without one there is nothing to agree on, so only the test of the first outcome is written at first (its
   writer decides how the product is built and started), and each waits for the tests of what its outcome needs.
@@ -502,14 +519,17 @@ them goals.
 - **A proof counts only once it was seen failing** (`prove/exam.rs`, the tool `try_test`, and `finish`). The writer
   also makes a small pretend product. The proof must pass on it, and at each of its faults the step that is about it
   must say so. An earlier step may notice the fault too: the robot then goes on up to the one that has to (`GO_ON_TO`), or
-  writers would make the earlier step weaker to pass. It must fail without each stand-in in `through`; those that work, whole or in part, must come as far as before with the
+  writers would make the earlier step weaker to pass. Faults that a step notices in the same words are named in the report
+  (`prove/exam/twins.rs`): they show one look of the test, and what else the step promises nobody has seen it notice. It must fail without each stand-in in `through`; those that work, whole or in part, must come as far as before with the
   changed recipe (unless main does not build with the old one either); and on main it must give an answer. An exam runs on
   a worker that reaches the machines which any of these tests makes, and one that could not be tried says nothing. What
   went on with a recipe is not asked again in the same writer's next exam with that recipe: seen live, one writer paid
   25 times for three other outcomes, and each time one of them got no server where the exam ran. What is left is shared
   among up to four more checkouts, each on another worker, one for every four minutes of work (`prove/exam/others.rs`):
   each takes the next outcome, the longest first, and what one of them loses is tried in the exam's own. These places have
-  seats of their own (`prove/kept/room.rs`), so no batch waits for them. After a restart of the
+  seats of their own (`prove/kept/room.rs`), so no batch waits for them, and none tries anything on a worker that takes
+  no new work (`gate/helps.rs`). What came of each is kept at once: an exam that begins again, because its writer had to
+  leave its worker, asks for the rest only. After a restart of the
   controller an exam goes on with the main, the recipe and the `robot.py` it began with, on the same worker, for some take
   more than an hour; what others changed in the recipe since is fitted to it afterwards. Then the auditor reads it, with
   all its files laid beside the project in its checkout, and with the recipe and the stand-ins as they are with that test,
@@ -556,10 +576,13 @@ them goals.
   after 25 minutes. Where that work was on an outcome that worked once and broke, all others that worked once come right
   after it: what broke several is mended by one change. What does not start, a program or a stand-in, is waited for by two outcomes in a row, and the others
   take that answer.
-- **What somebody waits for is tried at once** (`prove/apart.rs`): an outcome on which work landed, or whose test is
-  new, in a checkout of its own beside the round, three at a time, and the round leaves it out. A round took 11 to 30
+- **What somebody waits for is tried at once** (`prove/apart.rs`): an outcome on which work landed, whose test is
+  new, or that failed on main while a batch was tried, in a checkout of its own beside the round, three at a time, and the round leaves it out. A round took 11 to 30
   minutes in every project looked at, and until its end, and then for its turn in the next, nobody could go on with
-  that outcome. What a round finds on an older main than such a try is not kept. While one test of a round runs,
+  that outcome. What a round finds on an older main than such a try is not kept.
+- **Workers with room help a round** (`prove/apart/now.rs`). While nobody waits, two others take those of its outcomes
+  that need a minute or more, each in a checkout of its own. One worker alone needed 48 minutes for 22 outcomes. So the
+  round broke off after 25, and one outcome in ten was looked at only every two hours. While one test of a round runs,
   tests are begun and work is handed out as between two of them.
 - **All tests share the stand-ins.** The recipe says how each is started and holds its program, so a test that brings a
   file of the same name gets the recipe's all the same, and a new test with such a file is not taken. What a stand-in has
@@ -658,7 +681,9 @@ them goals.
   tried on another main. The outcomes that take the least, a minute of them together, are tried on it once more, and
   it waits three minutes for that at most, six where no worker had room: each of two changes can work alone and leave a
   dead product together. Such short trials have six places of their own beside the long ones, for nobody else lands
-  meanwhile. If a task demands that something goes another way, its
+  meanwhile. The quick outcomes are tried first, for a batch may have to land before all of it was. Where what is left
+  takes many minutes, up to two other workers help (`kept/beside.rs`), each with a checkout of its own, and begin at the
+  other end of the line. If a task demands that something goes another way, its
   builder says so in `done` ("The test of A4 has to change: …"), the auditor of the change judges that, it lands, and
   then the test is looked at and mended.
 - **What works only sometimes is repaired** (`prove/shaky.rs`). A step that fails and passes on the same files right
@@ -681,12 +706,39 @@ them goals.
   steps green that were not before, the agents at work on that outcome are told at once: a builder ends with
   `already_satisfied`, and who writes the test decides whether it has to change all the same. Before that, 37 agents in
   three days went on for about an hour each.
+- **What the product asked outside services is told where a step fails** (`prove/heard/sitecustomize.py`,
+  `prove/robot/heard.py`). No builder sees a stand-in, so none could know what it answers. Python reads a small file before
+  each stand-in, which notes every request that `http.server` gets and what it answers; the product is started without
+  it. `robot.py` tells those of the failed step, or that the product asked nobody. What the test asked itself and all below
+  `/_test/` is left out: how a step is checked stays unknown to who builds. Seen live: a panel looked for
+  `dependency_type: "loader"`, which its mod shop never says, and nobody found that in twelve tries. Where every step works
+  although a service is switched off, `prove` says what that service was asked while it was on: a pretend certificate
+  authority answered at one address that no real one has, so every honest product went past it, and eleven builders were
+  told that theirs only pretends.
+- **Of several like buttons, a test says which it means** (`of=` of `send` and `press` in `robot.py`; `prove/write/which_form.rs`
+  tells a writer whose test chooses a form and does not say so). Without that the robot presses the first, and what is told
+  of a failed step says that there were others. Seen live: a test removed the mod above the one it meant.
+- **Days go by when a test says so** (`robot.later(days=15)`; `prove/clock.rs`, `prove/clock/clock.c`). Every program of
+  such a try reads a small library before the C library, which maps the machine's clock to a later one: the product, its
+  stand-ins and the test see the same time, also those that go on running, and what was written before a move is that much
+  older. How long a program sleeps stays as it is. Programs that ask the kernel past the C library, as Go's do, are not
+  reached; then the step is `Stuck`, which is no fault of the product. Seen live: "after 14 days" was tested through an
+  address that made a payment older, which no real product has, so builders took it out and the test asked for it again.
+- **Time and memory are measured by the robot** (`measure` and `holds_mb` in `robot.py`; `prove/write/measures.rs` tells a
+  writer who does it by hand). Memory that could not be seen is `Stuck`, never little. Seen live: four versions of one test
+  got it wrong, and the last read `/proc` after the program had ended, saw 0 and was content with every product.
 - **A stand-in that answers one connection after the other is named** (`prove/write/one_by_one.rs`) to who writes the
   test: the product that holds one open looks stuck, and five tasks looked for the fault there.
 - **A product has no door for tests, and asks for none** (`prove/doors.rs`). What a stand-in has under `/_test/` no real
   service has. Whoever hands in a product that asks for such an address or answers there is asked once; the writer and the
   auditor of a test are told when only its pretend product has an address that the test wants. Seen live: a panel ran shell
   commands for the test of its goal, and all letters of a shop went to an address that only the stand-in had.
+- **Code that is only there to please a test says so itself** (`prove/pleasing.rs`): "so the test finds it", "the harness
+  reads this". Of 778 changes in 36 hours, 61 brought such a line into a product. Whoever hands one in is asked once, and
+  the auditor of the change is asked too: is something done, written down or shown only for the test, or is it other than
+  what happened? The words are a sign and no proof, so nothing is refused for them. Seen live: a game panel ran a script of
+  its own under the game's name, wrote down for the test how it had ended, and five steps of six were fine. The lines that a
+  change brings are found in one place (`prove/brought.rs`), also for the doors above.
 - **A page is searched as a whole and told in short** (`prove/robot/page.py`, `Words`). `page.words()` gave its first 160 characters,
   made for messages, and nine tests searched in them: one looked for a certificate that stood further down, and ten pieces
   of work went into a product that showed it. What a test gets now is all of the text, which only a message cuts.
@@ -705,7 +757,9 @@ them goals.
   product would get the same result, a writer mends the test, is told why, and the tries begin anew; its outcome waits
   so long, as one does whose proof failed by itself. The writer may say that the test is right: then the product is
   worked on again. While one approach goes on, a test is found wrong at most twice at one and the same step; but no
-  approach is given up, and no work begun again after the owner said so, before the test was looked at once more. A
+  approach is given up, and no work begun again after the owner said so, before the test was looked at once more. An
+  auditor who calls the test wrong but names none of its files is asked once whether the product is meant
+  (`VerdictTool::about`): one had listed three faults of the product, and a right test was handed on to be mended. A
   builder who wants to end its task as `blocked` because of the test is answered while it waits (`prove/claim.rs`), twice
   for a task at most: the auditor compares the test with the builder's own work, as the test and the recipe of now saw
   it. Where they did not see it yet, the builder is told to try it first, and where the try passed, that the test is not
@@ -805,11 +859,12 @@ agents, gate and desk, and starts, pauses, stops, is archived, finishes and fail
   out. The controller's own store sees everything: `/api/events` and `/api/execs` are the whole
   controller's.
 - **The workers are shared.** A worker's load, the choice of one for an agent, the pool's room and
-  the provider's ceiling count the agents of every run at work, and the runs place their agents, and
-  grow, one after another, so two do not take the same room. A repair, an update or an evacuation of
-  a worker reaches the agents of all of them, through the hub, which knows the supervisor of each
-  run at work. One doctor looks after the workers, not one per run. A project that is stopped keeps
-  its agents' places and folders but weighs on no worker.
+  the provider's ceiling count the agents of every run at work, and the runs place their agents, grow
+  and evacuate a worker one after another under the shared placement lock, so two do not take the
+  same room. A repair, an update or an evacuation of a worker reaches the agents of all of them,
+  through the hub, which knows the supervisor of each run at work. One doctor looks after the workers,
+  not one per run. A project that is stopped keeps its agents' places and folders but weighs on no
+  worker.
 - **Folders** are an agent's (`agents/<agent>/<task>`) or name their project
   (`gate-attempts/<project>/…`, and so on). A worker deletes only what it is told to, by name; it
   never clears folders of agents it does not know.
@@ -1062,7 +1117,7 @@ half-received tool call is never run. Every retry takes a fresh start from the l
 | --- | --- |
 | Error before any output (429, 502, transport, empty reply) | `LimitedProvider` retries: exactly `retry-after` plus at most 250 ms after a 429. |
 | Stream dropped after output; empty reply; content-filter stop | Retry the same request. |
-| Lazy: text without a tool call | Retry the same request with `tool_choice: required`. The second time, add the fixed reminder "Continue: act now with a tool call…". The record quotes the start of the text. A session whose turns all end in a call goes on, however often one was redone; three such turns in a row only make it prefer another route. |
+| Lazy: text without a tool call | Retry the same request with `tool_choice: required`. A model whose thinking mode refuses a forced choice is noticed at the first refusal and has `tool_choice` left out from then on. The second time, add the fixed reminder "Continue: act now with a tool call…". The record quotes the start of the text. A session whose turns all end in a call goes on, however often one was redone; three such turns in a row only make it prefer another route. |
 | The model was given only part of the prompt | Thrown away, whatever it says, and redone with a shorter request (see "A route's reach"). At the lowest limit there is, the session compacts first. |
 | Fewer tokens than the answer before, though more was sent | Thrown away and asked for once more, since a provider may lose a part of a prompt that is too small to show in one request alone. The same count again is taken for its way of counting, unless a quarter or more is missing: then the session compacts (`talk.rs`) |
 | Cut off by the output limit | Retry with the reminder to split large writes, and a larger `max_tokens`. |
@@ -1083,7 +1138,8 @@ probe closes it.
 
 ### Compaction
 
-When the live turns pass 60 % of the model's context window, the agent's older turns are
+When the live turns pass 60 % of the model's context window (stored reasoning counted on a route
+that sends it back, not on one that does not), the agent's older turns are
 summarized on the bulk provider into a checkpoint (goal, done, files changed, decisions, open
 problems, next step). The newest turns stay verbatim: up to 20 % of the window after the
 first compaction, 10 % after the second, and none after that, so a long task keeps fitting.
@@ -1108,15 +1164,18 @@ builder's requests were cut from about 77,000 bytes on, a test with one small to
   arrived whole, 90,000 bytes when none is known, always below what was cut and never under
   60,000, for with less an agent has no room to work.
 - **Staying within it.** Every request on the route, a summary's too, is within the limit as it is
-  sent, the lines of its pictures included. One that is longer is shortened for that route alone
-  (`shorten.rs`), what the agent misses least first: results that later calls replaced (a file part
+  sent, the lines of its pictures included. Stored assistant reasoning counts in that size on a
+  route that sends it back (`send_reasoning` with tools), as it does in the token estimates and
+  the compaction split; on other routes it does not, since the wire omits it. One that is longer
+  is shortened for that route alone (`shorten.rs`), what the agent misses least first: results that later calls replaced (a file part
   it read again or wrote anew, a command it ran again); the texts of its `write`, `edit` and
   `apply_patch` calls, which are on the disk; other tools' output from more than three answers ago;
   then all earlier results, the oldest first, so the files it read stay longest; and only then the
   middle of its long texts and of the newest results. A file leaves an outline, what it defines and
   on which lines (`outline.rs`), while there is room for that; anything else leaves a short line.
   Every call keeps its result and valid arguments, and the stored conversation keeps everything. A call that repeats
-  such a line as the text of a file is refused.
+  such a line as the text of a file is refused. Replayed reasoning is never cut: all of it is needed back, so if it
+  cannot fit under the route's limit the request does not fit that route.
 - **The prompt cache.** A request over the limit is taken a quarter of the turns' room below it (at
   most a fifth of the limit), so the next ones only grow and their start stays the same. The cuts
   are worked out anew each time from the conversation alone: each answer was given to the messages
@@ -1174,16 +1233,23 @@ one budget with its balance check. A run *joins* the hub and gets `ProviderModel
   counts. So nothing waits for ever, and sixty waiting agents do not outrank four. A turn gains one rank a
   minute, and stands beside the control turns only after five.
 - **Starts.** The limiter does the same with the starts per second: control turns of all projects first, in
-  the order they came, and they cost their project no turn. Then the projects take turns by weight, and in a
-  project's line the more urgent one goes first (work that others wait for or that the gate sent back, then the
-  rest). Each rank counts like five minutes: a small wish goes before a repair only when it came ten minutes
-  earlier. After ten minutes a request stands with the control turns, a lower rank after five more, so none is
-  starved. With 30 seconds for a rank, as it was, priority said nothing in a line of minutes: repairs waited 212 s and
+  the order they came, and they cost their project no turn. Then the projects take turns by weight. A turn is worth as
+  much as the project's requests usually take (`limiter/held.rs`, a running mean of each): what an account that allows 15
+  requests at once has to share is the time of its places. When every turn was worth the same, a project whose answers
+  took a minute held 25 of 32 places beside one of the same weight whose answers took twelve seconds. In a
+  project's line the more urgent one goes first (the pieces of a goal that does not work, then work that others wait
+  for or that the gate sent back, then the rest). Each rank counts like five minutes: a small wish goes before a repair
+  only when it came ten minutes earlier. After ten minutes a request stands with the control turns, each rank below
+  urgent work after five more, so none is starved. With 30 seconds for a rank, as it was, priority said nothing in a line of minutes: repairs waited 212 s and
   small wishes 174 s. An audit of a project of weight 1 waited 25 s for each answer before audits went first, behind
   the builders of projects of weight 10, and held its place at the gate for as long.
 - **A priority that changes** counts from the agent's next answer on (`andaime-agent/src/urgency.rs`): whoever works on
   a task goes on as urgent as the task is now. Ordinary work counts as urgent when others wait for it, when the gate
-  sent it back, and when it repairs what broke for everybody.
+  sent it back, and when it repairs what broke for everybody. Work for a goal that does not work on main, its test
+  included, goes one rank earlier until that goal works (`prove::is_missing`), and its last open piece counts as one
+  that others wait for: of 117 goals 111 worked, and the pieces of the last six had waited three and a half minutes for
+  each answer, in one line with four times as many others. This order holds within a project and takes nothing from the
+  others.
 - **An auditor's time** (450 s, 900 s where it looks at pages; `gate/audit/clock.rs`) is counted from the first word of
   an answer to the next question: what it waits in a line costs it nothing. After four times as long it ends all the
   same. The clock is the same for all who judge and for the agents who try the product.
@@ -1191,18 +1257,32 @@ one budget with its balance check. A run *joins* the hub and gets `ProviderModel
   running") sets that many streams at once and leaves the start rate alone. Refused again there, somebody else has
   a place: one stream less, for some seconds. Every half minute one more than stated is tried, so a limit that
   was raised is found out.
-- **Money.** The cap is the account's, for all projects together.
+- **Money.** The cap is the account's, for all projects together. When a provider's keys bill
+  different accounts (`billing_account` on a key), each key's usage is charged to its own
+  account's budget and reservation, so a capped account skips only its keys; a provider without
+  explicit keys keeps its one account as before.
 - **The end of a run.** Closing its view takes its requests out of every line and ends the answers
   still under way, so streams, permits and reservations are back at once, even from a session that
   hangs. The breaker does not count such an answer as the provider's fault.
 - **A paused run** lets the answers under way end, and takes nothing more: a turn that still waits
   for a stream when its time comes passes it on, and waits for the run to go on.
 - **A bad configuration stays with its project.** A provider that cannot be built (a malformed
-  endpoint, a key no header can carry) stops only the projects whose roles name it. A key the
-  provider refused is skipped by all, and tried again when a run starts.
+  endpoint, a key no header can carry) stops only the projects whose roles name it. Key health is
+  shared by all projects and is not reset when a run starts: a refused (401/403) or unpaid (402)
+  key stays skipped for every project until the controller restarts, a balance check re-enables it
+  (`ModelHub::retry_unpaid_for_account`), or an unpaid key's capped probe succeeds. A due probe is
+  preferred once ahead of healthy siblings; a model-scoped 429 cools only the key that hit it and
+  another eligible key serves; when every key is unavailable the error names the provider and the
+  earliest retry without opening the provider breaker.
 
 The Providers page and the Overview's spend read the hub, so they show the accounts when nothing
 runs, too. A project's own Agents page shows the streams in use by all, and only its own line.
+An account whose keys have per-key limiters (`provider/key` under `rate_scope = "key"`) shows as
+their sum: streams in use and concurrency, waiting calls, start rate, requests and 429s of each
+distinct limiter added up (`pages/providers.rs`, `run/models/accounts.rs`), and its rate history
+adds the key limiters' minute points together (`pages/history.rs::points_of`). A legacy or
+account-scope limiter keeps its own name and series; each key remains a row of its own with its
+limiter, in-flight count and billing account.
 
 ### Task graph
 
@@ -1294,7 +1374,8 @@ waiting ──(every dependency merged)──▶ ready ──(claimed)──▶ 
   not about the agent. The next session goes on from what was pushed. The third session of one task that
   ends so holds the task, and recovery decides what becomes of it.
 - **An agent that leaves a worker** (an update, a repair) has its work committed and pushed first,
-  and its checkout is made again elsewhere: it is told that installed packages, build results and
+  and its checkout is made again elsewhere, where it goes on at once. Up to eight of a project leave together, for saving
+  the work of one can take a minute. It is told that installed packages, build results and
   files outside the checkout stayed behind. A call the move cut off is answered from its row if it
   ended, asked again if it only reads, and otherwise reported as cut off. While there is room, an
   agent at work goes to a worker with the newest version, so an update moves it once; among those,
@@ -1526,9 +1607,13 @@ upper one is void (`below_moved`), and it is checked again when the lower one is
 check that fails on the lower work by itself blames nobody (`below_fails`): the upper one waits until
 that changed. A conflict with the lower work goes back at once.
 
-How many attempts are checked at once is the smaller of `gate_parallelism` and what the workers
-have room for: each checks up to `gate_per_worker` (1 to 16, 1 by default) at a time, each in a
-checkout of its own. The free worker with the fewest attempts gets the next one, and of these the one
+How many attempts are checked at once is the smaller of `gate_parallelism` and what the eligible
+workers have room for: each connected, non-draining worker with the `repo` tool (and ready gate
+sandboxes when `[sandbox] enabled`), minus `exclude_workers`, checks up to `gate_per_worker` (1 to
+16, 1 by default) at a time, each in a checkout of its own. That same count of gate-capable
+workers caps the gate's effective concurrency in flow and saturation (feeder, pool, planner
+packet), the Overview's `cap_effective` and gate health (`gate_no_worker`). The free worker with
+the fewest attempts gets the next one, and of these the one
 whose processors have the least to do. One with more than one and a half times as much to run as it can
 gets nothing new, and one that just got a check gets no other for a minute and a half, unless it has
 little to do: that is how long a check needs to show in its load. Checks that share too few processors
@@ -1602,6 +1687,9 @@ at the latest when the repair cannot pass them: its own check has to, and there 
 Twenty minutes after it landed, when no check runs the old tests any more, what was known of them is
 forgotten. A test that fails by chance again gets another task, three in all; then, and for tests that
 fail with everybody's work but were never seen to pass, the overseer is asked, once a day for each.
+A whole check that ran out of its time with nothing failed and then passed on the same files stands in the same book, as
+`HANGS: <check>` with its last lines, which say what still ran. The second time it gets a task too: to find the test that
+waits, and to give each test a limit of its own.
 
 **What main fails too.** When a check fails with a change and on main by itself, the tests that main failed
 are noted with what they said. A change that fails nothing else, and in the same words or in the same case of that test (a check
@@ -1715,6 +1803,12 @@ ones nearly always have somebody at fault in them.
   failed wait.
 - When main moves under a batch (someone pushed), it is built again; after several such moves in
   a row the overseer is told.
+- A batch that ends for a non-task fault (`worker_gone`, `infra`, `worker_fault`,
+  `worker_lost_checkout`, `everybodys_tests`, or an environment fault classified as `infra`) counts
+  once toward each member attempt's consecutive non-task failure streak, never charging the task's
+  send-backs. Below `HOLD_AFTER` (five) the members stay ready and are checked together again after
+  the backoff; at five each member's entry is held for the overseer like any other bounded fault.
+  A pooled single attempt whose landing is superseded for a bounded fault gets the same bound.
 - What is ready lands by priority, then by how long it is ready. Files may overlap: git and the
   combined checks decide. A declared exclusive resource keeps two members apart.
 
@@ -1766,9 +1860,13 @@ the verdict for that exact commit.
 A task sent back goes to its owner with the reason, which continues on the same branch. The
 newest reason is told whole if it is short, else by its telling lines; each earlier one is a line. An
 entry that cannot get through is **held** so the queue moves on: a send-back that reaches
-`max_send_backs` (3), five failures in a row that are not the task's (the gate worker fails, a
-merge fails without conflicts), five external moves of main (sibling gate landings do not
-count), or two audits without a verdict. The entry ends unmerged with its true cause, its task is
+`max_send_backs` (3), five non-task gate faults in a row (any of `infra`, `env_*`,
+`worker_fault`, `worker_lost_checkout`, `worker_gone`, `audit_unavailable` or
+`everybodys_tests`; never charged to the task's send-backs), five external moves of main (sibling
+gate landings do not count), or two audits without a verdict. A configured check that fails on main
+itself (`baseline_red_main`) is never held or charged as the task's: the entry keeps waiting on
+main with a doubling backoff, and after five tries on the same main the owner is told again that
+main itself needs repair. The entry ends unmerged with its true cause, its task is
 paused with the reason, which stays in its record (`TaskData::held_for`) when it is handed out again,
 and the overseer is told why; the owner hands the task on (reassign) or splits it (the
 overseer splits it through `split_task`), and it comes back to the gate when it is finished
@@ -1855,6 +1953,15 @@ tasks.
   write: the share a request was made on names it (a Tokio task-local as well, so attempts nobody
   saw count too). A request no project made is in no row of it. `/api/providers` shows today's sums
   as `usage_by_project`, and each account's streams per project as `shares`. No cap reads it.
+- **Usage per key.** And under the provider key that served it, with that key's billing account,
+  in `usage_by_key`, in the same write as the other tables (so their sums stay identical). A
+  provider's pool names the key on the session's `Caller` when an attempt succeeds, and the
+  limiter's usage sink carries the key of every failed or dropped attempt; a provider without
+  explicit keys books with no key. The budget charges each key's usage to that key's
+  `billing_account` (prices from its provider) and records the account in `usage_by_key`; a key
+  on an unbudgeted account is stored there and never charged to another key's budget. On a
+  restart the budget reads today's spend per account from `usage_by_key`, falling back to the
+  provider's account for empty-key rows (legacy providers and rows counted before V25).
 
 ### The Overview
 
@@ -1866,7 +1973,9 @@ what the machine handled by itself) is under "Details", folded until it is opene
 it. A cluster shows under the mesh once it is picked there.
 
 All of it is of the page's own project, but for what concerns every project: a worker, a token, an
-update, the spend of the accounts.
+update, the spend of the accounts. An event about a worker is the machine's, never a project's own,
+even when a project has the worker's id (`w-01` is valid in both): worker ids are left unclassified
+by the store's subject lookup and stay out of a project member's own lists.
 
 "Newest pages" are the pictures the agents' own page check took (`look`; `run::shots`): each page of the
 project once, as it looked when an agent last looked at it, at most six. They are read from the run's
@@ -1989,8 +2098,9 @@ unknown option 400. The choice runs through the panel's own code (the overseer's
 the run's pause, the cluster pause, the restart); if that fails the card reopens. Answers to the
 overseer's questions, and the option's message, reach the overseer together as one escalation
 from the owner, so its next review acts on them. An event records "Owner decided: <question> →
-<label>". Cards live in `desk_cards` (schema version 8). `[desk] enabled = false` turns the desk
-agent off; the rules still sort the list.
+<label>". Cards live in `desk_cards` (schema version 8). A done run keeps only the owner's look at
+an outcome, also when paused; its other cards leave the desk with the reason. `[desk] enabled =
+false` turns the desk agent off; the rules still sort the list.
 
 ### Watching an agent or a worker
 
@@ -2196,8 +2306,15 @@ With `[sandbox] enabled`, everything the gate runs *in* a checkout (checks, done
 toolchain probe, the audit's reads and looks, the preflight's checks) carries
 `SandboxPlan::gate_sandbox(dir)`: a container named after the checkout, which sees only it, with the
 limits of `[sandbox.gate]`. Repo actions work on the checkout from outside and carry none. Only
-workers that report `SandboxCaps.gate` get it; older ones run the checks as before. A worker that
-reports it while its sandboxes do not work is no gate worker until they do.
+workers that report `SandboxCaps.gate` and `SandboxCaps.ready` are gate workers while
+`[sandbox] enabled`: one whose sandboxes are not ready (Docker missing or failing, the image not
+built, the worker running as root), or an older worker that does not run gate checkouts in
+sandboxes, gets none of the gate's, preflight's or proof's calls in a checkout, and never runs
+them as the worker itself, where the tools a repository declares are not brought. Without
+`[sandbox] enabled` the checks run as the worker as before. Gate-capable workers are counted by the
+same predicate everywhere (the scheduler, `WorkerCapacity`, flow limits for the feeder/pool and the
+planner packet, and the Overview's gate health): live, not draining, with `repo`, not excluded,
+and with ready gate sandboxes when sandboxes are on.
 
 Some calls must have no way out, whatever a project's settings are: an agent that attacks the product runs its own scripts.
 `GateExec::exec_sealed` runs them in the same checkout's container without any network, so without the services of the
@@ -2231,7 +2348,9 @@ anything runs. Without a sandbox an exec runs as before.
   removed (`docker rm --force --volumes`) when the worker drains and on `RemoveSandbox`; when
   the worker starts and when it stops, every container it made is removed, with whatever still
   ran in them, and at start the egress folders an earlier run left too. A worker keeps at most
-  128; past that the least recently used idle one goes. Containers are named
+  128; past that the least recently used idle one goes. An agent's container also goes after an
+  hour from its last call's end, when nothing holds it and no cleanup is pending; its folder stays,
+  and the next call makes a new one. Containers are named
   `andaime-<worker>-<agent>` and labelled `andaime.agent` and `andaime.worker`. The worker
   drives Docker through its CLI, with a timeout on every command and a cap on the output it
   keeps.
@@ -2256,8 +2375,8 @@ anything runs. Without a sandbox an exec runs as before.
   (`gate_sandbox_name`), with that checkout alone at `/work`. Its `.git` file names its git
   directory by the worker's path, so that one directory, found by the checkout's path and never by
   what the file says, is mounted read-only at the same path. The container goes with the checkout
-  (`clean_gate`, `sweep_gates`), or after 10 minutes without a call. Checkouts do not wait for each
-  other. One made again at the same path gets a new container.
+  (`clean_gate`, `sweep_gates`), or after 10 minutes from its last call's end. Checkouts do not wait
+  for each other. One made again at the same path gets a new container.
 - **A container that stops under a command** is told apart by who did it (`sandbox::Stopped`). When
   the command used up the memory (Docker's `OOMKilled`), it fails by itself, with its exit code and
   a line that says so. When someone or something on the machine stopped it, the result starts with
@@ -2271,7 +2390,9 @@ anything runs. Without a sandbox an exec runs as before.
   have run in it the way the worker runs it. A failed build is tried again, after 1 minute and then
   later each time, up to 30. Meanwhile the worker reports `sandbox.preparing` and what it is at.
   Afterwards it removes older images of ours that nothing uses, but keeps the one before, which a
-  worker put back to its previous version needs. `deploy/build-sandbox-image.sh` builds the same
+  worker put back to its previous version needs; the worker's periodic disk hygiene also prunes
+  stopped containers of its own labels, dangling images and unused Docker build cache (a build
+  running now is left alone). `deploy/build-sandbox-image.sh` builds the same
   image by hand.
 - **Networks**: `default` is Docker's bridge, unfiltered; `none` has only
   loopback; `proxy` has only loopback too, plus a relay to the worker's egress proxy, which
@@ -2325,14 +2446,16 @@ anything runs. Without a sandbox an exec runs as before.
   whether the image and the container are there, go straight to Docker's socket
   (`docker_api.rs`), since a `docker` process for each took longer than most commands. What the
   socket does not plainly answer is asked again through the CLI.
-- **The file tools** (`read`, `write`, `edit`, `grep`, `glob`, `list`) run in the worker,
+- **The file tools** (`read`, `write`, `edit`, `apply_patch`, `grep`, `glob`, `list`) run in the worker,
   confined to the agent's folder (`PathGuard::confined`): every path must stay inside it once
   symbolic links are followed, so a link the agent's shell makes to the worker's key, to `/`
   or to another agent's folder is refused. `/work/...` names the folder, as in the container.
   On Linux they then open the path from the folder down, one name at a time, following no link
   (`O_NOFOLLOW`), and write by a new file renamed into place: a link swapped in after the check
   is refused, never followed. Walks never follow links and leave out what is not reached that
-  way. A call's `cwd` must be inside the folder too; it defaults to it.
+  way. A call's `cwd` must be inside the folder too; it defaults to it. `apply_patch` changes files
+  through the same guard: a unified diff keeps each line's own LF or CRLF ending (the final newline
+  follows the resulting last line), and its `write` refuses a read-only file as `write` and `edit` do.
 - **No race with the agent's own processes.** An agent's shell calls run one at a time and
   never while its file tools run (a lock per agent: shared by file tools, exclusive for
   `shell`, `web_fetch`, `browse` and `look`, given back only once the check has confirmed the
@@ -2351,7 +2474,8 @@ anything runs. Without a sandbox an exec runs as before.
   four looks. Workers
   from before there were sandboxes report not ready, and those from before network profiles no egress. The
   controller places sandboxed agents only on ready workers, `proxy` agents only on workers
-  with egress, and sends `RemoveSandbox` only to ready ones: an older worker cannot read that
+  with egress, runs the gate's checkout calls only on workers with `sandbox.gate` and
+  `sandbox.ready`, and sends `RemoveSandbox` only to ready ones: an older worker cannot read that
   message. Each worker process also reports a random `boot_id`, a digest of its
   `PATH`/`SHELL`/`LANG`/`LC_ALL`/`TMPDIR` (`shell_env_digest`), and whether it understands the
   guarded repo actions (`checkout_commit`, `verify_checkout`, `gate_cleanup`); older workers send
@@ -2398,27 +2522,80 @@ runs as before.
   value) with every such call, `metadata.tools` and `metadata.packages` when some are declared. The
   `env` tool lists them and says how to declare more.
 - **Disk:** the store keeps to 20 GiB and the images with packages to 10 GiB; the least recently
-  used go first, never one in use.
+  used go first, never one in use. The limits are enforced both after an install and by the
+  worker's periodic hygiene, which lowers them fourfold while the disk is short. The package mirror
+  keeps its own 8 GiB cap (a fifth of free space, at most) and is swept again by the same hygiene.
 
 ### Room on the workers
 
 Each task has a checkout of its own on the worker of its agent, with the packages it installed and
 what it built. It stays while the task is open.
 
-- **Finished tasks go** (`run/tidy.rs`). Once a minute the controller asks each worker which tasks'
-  checkouts it keeps (`task_checkouts`) and names those whose task was merged or replaced an hour
-  ago or longer (`tidy_checkouts`), of its own project only. A worker with nothing left is asked
-  again after ten minutes. Older workers do not say `task_cleanup` and are not asked, nor are those
-  the project excludes.
+- **Giving back room** (`run/tidy.rs`, `repo/tidy.rs`, `repo/hygiene.rs`). Once a minute the
+  controller asks each worker which tasks' checkouts it keeps (`task_checkouts`) and names those it
+  can give back (`tidy_checkouts`), of its own project only. It uses every run of the project, not
+  only the current one: a task merged or replaced an hour ago (five minutes on a short disk), and
+  every task of a run that was ended or done that long ago, is over. Checkouts whose agent is no
+  longer on this worker (moved, evacuated, retired or gone) are cleaned while their task is open
+  too, and folders of tasks the store no longer knows go when the worker reports them in `older`
+  (untouched for a day, an hour on a short disk). A checkout of a paused or stopped agent that is
+  still on this worker with its task is never named. A worker with nothing left is asked again
+  after ten minutes, unless it is short of disk: then it is asked again next minute, and the
+  `tidy_checkouts` answer's free-space fields are checked so a still-short worker is not put to
+  rest. A draining or quarantined worker that says `task_cleanup_draining` is still tidied (and
+  its old gate checkouts still guarded-cleaned), because a disk-full worker must be able to give
+  back room before and during its repair. Older workers do not say `task_cleanup` and are not
+  asked, nor are those the project excludes.
 - **Nothing is lost.** The worker removes a checkout and its git directory only when no call uses
   it, nothing in it is uncommitted, and its head is in its pushed branch or main. Any other
   finished checkout keeps its files and loses only what the project ignores: installed packages,
-  builds and caches. It is tried again after six hours.
-- **A disk that is nearly full** has under 10 GiB and under a tenth free; heartbeats carry both
-  numbers. Checks and new work then go to other workers while there are any, idle agents move
-  away, finished tasks go after five minutes, and the panel says so (`worker_disk_low`).
+  builds and caches, and untracked ELF crash dumps (removed as disposable). The removal is retried
+  at once after stripping, so a checkout kept only by a crash dump goes in the same round. One
+  that still holds other uncommitted work is tried again after six hours.
+- **The worker cleans by itself** (`disk_care.rs`, `executor/hygiene.rs`, `repo/hygiene.rs`).
+  Every five minutes, and aggressively when the disk is below its headroom, it removes git
+  directories whose work tree no longer exists (named by the work tree path's hash, protecting
+  live calls, claimed checkouts and those held in `.andaime-held`), half-made `.git.partial`
+  directories, empty agent or task folders, unused project stores, stopped containers of its own
+  labels, dangling images and unused build cache, tools and package images over their limits, and
+  old files in the worker's own `.npm`, pip, uv, Go and Cargo caches under its data directory. It
+  also compacts the exec journal on a short disk. `deploy/install-worker.sh` caps the systemd
+  journal at 1 GiB (256 MiB runtime).
+- **A disk that is nearly full** has under 10 GiB and under a tenth free, or takes under 1.5 million
+  more files and under an eighth of all it can: a disk formatted as ext4 takes only so many, however
+  small they are. Heartbeats carry these numbers for the tighter of the workspace and data
+  directories. New sessions, checkouts, master reads and gate work never start on such a worker,
+  autoscaling and the pool count no room on it, and its idle agents move to a worker with room
+  while there is one; the panel says so and of which of the two it runs out (`worker_disk_low`).
+  With every worker short of disk, agents wait (no checkout is tried and no task is paused for it)
+  and go on by themselves once a heartbeat reports room again. Checks go to other workers, finished
+  tasks are cleared after five minutes, and a write that fails because the disk is full (`fs_full`)
+  holds the worker out of new work at once (until a heartbeat reports room, at most five minutes)
+  and is kept as one fault episode per minute, however many queued calls hit it: a full disk never
+  quarantines a worker by itself.
+- **Before a heavy call** (`executor/hygiene.rs`) — a checkout, merge, sandbox, shell, test, look
+  or tool install — the worker checks that its disk has at least 10 GiB and 1.5 million files free
+  (or the fractional floor for smaller disks). A small write needs only the critical floor (1 GiB
+  and 200,000 files); reads and cleanup always run. Below the headroom it runs its hygiene pass
+  first; if room is still short, the call is refused before anything is created for it, with a
+  typed `fs_full` result marked `worker_fault = false` so the controller does not quarantine and
+  evacuate the worker for refusing safely. The heartbeat's `short_of_disk` keeps new work away in
+  the meantime.
+- **Worker faults and quarantine** (`hub/faults.rs`). Hard worker faults (unreadable or corrupt git
+  data, disk, permissions, lost checkout) go into a bounded per-worker ledger; reports of one failure
+  from the same source within five seconds are one fault, and a stream of repeats stays one until it
+  pauses. Two distinct hard faults inside ten minutes quarantine the worker: it is stored so the
+  quarantine survives a restart, excluded from every role's worker selection like a draining worker
+  (placement, dispatch, master reads and gate capacity all skip it), and an automatic repair is
+  queued (drain, evacuate, `repair_workspace`, doctor verify, clear quarantine, undrain) with a few
+  paused retries. First quarantine lasts 15 minutes and doubles per strike up to six hours. The faults
+  ledger is a fresh window after every verified repair or owner undrain: old faults are cleared, and a
+  quarantine that ended by time ignores faults reported while it lasted, so one new fault does not
+  quarantine the worker again. Finished-task cleanup (`tidy`, including `clean_checkout`) and guarded
+  old gate cleanup are allowed on a draining or quarantined capable worker so a full disk can be freed
+  before and during the repair finishes.
 - **A worker the owner drains** gets no new calls, and its agents go on elsewhere at once
-  (`Hub::free_drained`), as before an update. With no other worker connected they wait there.
+  (`Hub::free_drained`), as before an update. With no other healthy worker with room they wait there.
 - **A worker that stays away** keeps its agents for 10 minutes (`hub/gone.rs`). After a restart, an
   update or a short cut they go on there with everything they have. After that each goes on on
   another worker from what it last pushed: its task branch, or where that starts from. Nothing is
@@ -2430,8 +2607,19 @@ what it built. It stays while the task is open.
   - The time counts from when the controller first saw the worker to be away, so from its own start
     at the earliest. Held agents and paused runs stay; they leave once they go on.
   - A worker that is drained, updated or repaired, or waits for that, is left alone.
+  - An agent of a worker being drained, updated or repaired that has no healthy alternative (or
+    whose worker is short of disk or quarantined) waits paused on it with its task and checkout, and
+    the owner gets one warning per worker and run in ten minutes. It resumes or moves on by itself
+    when any worker is repaired, undrained, connects or has room on its disk again: in place when
+    its own worker is healthy, or after a checkpoint commit and push to the healthy worker. A
+    session that could not start a fresh checkout for a full disk requeues its task and stays free;
+    a resumed or sent-back session waits with a resumable capacity hold (`Worker capacity paused
+    this agent: …`) lifted the same way. One whose work could not be checkpointed stays paused for
+    the owner, and the automatic retry never lifts an evacuation or capacity hold.
   - Back again, it is told to cancel what it still runs of theirs and to remove their sandboxes; a
-    late result changes nothing. The old checkouts stay until their tasks are over. A push from one
+    late result changes nothing. Checkouts a moved agent left for tasks still open go on the next
+    tidy round if clean and pushed (guarded cleanup; uncommitted work stays); those of tasks still
+    on that worker stay until their tasks are over. A push from one
     could not replace newer work: the repository takes no push that drops commits.
 
 ### Sandboxes from the controller
@@ -2596,14 +2784,19 @@ container can reach the debugger.
   process limits, its network profile, and the separate user. So `browse` runs only in an
   agent's sandbox: without sandboxes (`[sandbox] enabled = false`) it refuses and points to
   `web_fetch`, which then runs curl as the worker.
-- **The driver** opens one tab (`Target.createTarget`, flat sessions) and pauses every
-  document request of the main frame (`Fetch.enable`): before it leaves, the gate checks the
-  URL rules, the pace and the page cap (10 per call); a refusal fails it in the
-  browser (`BlockedByClient`) and the call says why. Its response's status and headers are kept
-  for the block check. It reads messages while it waits for any answer, so a paused request
-  never deadlocks a navigation. It also auto-attaches the page's out-of-process iframes
-  (`Target.setAutoAttach`, not waiting at start), so their contents can be read; nested out-of-process
-  frames are not chased. A page counts as loaded at
+- **The driver** opens one tab (`Target.createTarget`, flat sessions) and pauses every request
+  the tab makes (`Fetch.enable`, every resource type at the request stage): before a main-frame
+  document leaves, the gate checks the URL rules, the pace and the page cap (10 per call); a
+  refusal fails it in the browser (`BlockedByClient`) and the call says why. Every other request
+  (a sub-frame's document, a script, an image, an XHR/fetch) is held to the URL rules and the
+  address checks without the page's pace or count, and a refused one fails just that request.
+  Documents are also paused at the response stage, so the main frame's status and headers are
+  kept for the block check. It reads messages while it waits for any answer, so a paused request
+  never deadlocks a navigation. It also auto-attaches the page's out-of-process iframes and
+  workers (`Target.setAutoAttach`, paused until `Fetch` is on for them too; enabling it is
+  awaited and fails the call rather than resuming them ungated), so their contents can be read
+  and their requests are checked as well. Nested out-of-process frames are not chased, and a
+  pop-up is closed only once announced, so its first request may go out before that. A page counts as loaded at
   `networkIdle` (lifecycle events), or 3 s after `load`, or after 20 s, saying so. Then
   `wait_for` (a CSS selector, at most 10 s), then up to 20 actions: `click` (scrolled into view, a real mouse press at
   its centre, `target` attributes removed so links stay in the tab), `type` (focus,
@@ -2685,7 +2878,7 @@ sandbox and no network: the browser gets no proxy and only opens the call's own 
   a header with more in its column than fits), a control that looks like plain text, "create your first server" with nothing on the page
   that does it, two fields of one form with more than 96 px of nothing between them, two sizes ("4 GB", "40 GB") that do not say of what, a side
   menu whose groups are a little larger than their entries, no bolder and with no room above them, bars at the top taller than a quarter of a phone's screen, broken pictures
-  and links (up to 60 of the page's own), placeholder text (also what a program answered, `{"error": …}`, and an address of the site written out as text), text in another language than the page says it is in (told by
+  and links (up to 60 of the page's own), placeholder text (also what a program answered, `{"error": …}`, an address of the site written out as text, and the raw key of a text that is missing, such as `schedules.time_unknown`), text in another language than the page says it is in (told by
   the small words of seven languages), no styles or a style lost (a button in the browser's own font, a heading like
   plain text, a font nobody brings), low contrast, controls without a name, small targets on a
   phone, no visible focus, layout that jumps, missing `alt`, headings out of order, small text (in a drawing
@@ -2737,7 +2930,8 @@ the answer, tested against recorded answers.
   controller's environment (read by name, sent only in its header, never logged).
 - A later tier is asked only while the merged list is short of the results asked for or no
   general web engine answered. Each backend has its own pace, a 10 s timeout and a 2 MB cap;
-  one that refuses or answers with a bot check rests 10 minutes, one that rate-limits rests
+  redirects are not followed (a key never travels to another origin, and a backend that
+  answers one fails with its status); one that refuses or answers with a bot check rests 10 minutes, one that rate-limits rests
   for the time it names (`Retry-After`, GitHub's reset time; an hour when Stack Exchange's quota
   is spent), and the others carry on. The output names which backends answered and which were skipped and why.
 - **Merged** by reciprocal rank fusion (k = 60; general engines weigh 1, specialised APIs 0.6),
@@ -2956,11 +3150,12 @@ project is under one limit at most. Where two limits read the same site, they sh
   is served first. A `Crawl-delay` in the site's `robots.txt` counts where it is longer. Sites do not wait for each other.
 - **A page is fetched once.** A 200 is given from the store for `keep_days`, to every project of the limit. One that
   moved, or that is not there (404, 410), is kept for a day at most. Whoever asks for a page that is on its way gets the same.
-- **A site that refuses is left alone.** After a 429, a 403, a bot check, or when it does not connect, nothing more goes to
+- **A site that refuses is left alone.** When a page answers a 429, a 403, a bot check, or when the site does not connect, nothing more goes to
   it, for none of the projects, until the owner releases it. So it is after three requests in a row without a whole
   answer. Pages read before are still given. A 5xx with `Retry-After` is a pause of that length, an hour at most.
 - **`robots.txt` is kept to.** It is read before a site's first page, by the same turn, and again after a day. While a site
-  answers its `robots.txt` with a 5xx, nothing of it is read.
+  answers its `robots.txt` with a 5xx, nothing of it is read. A 4xx `robots.txt` (401 and 403 included) is
+  unavailable, which RFC 9309 takes as allowing access: it is kept as none, and the site is not refused for it.
 - **One name.** Every request has the `user_agent` above, and no header, cookie or key of who asked.
 - **It outlives the controller.** What is stopped stays so, and the first request after a restart waits the whole pause.
 
@@ -3079,11 +3274,15 @@ roll-out, from the Fleet page or with `andaime update-workers`. Nothing is ever 
 - **A bad release undoes itself.** Root restarts the worker and waits, 3 minutes at most, until the
   new process says the controller welcomed it. If it does not, the version before comes back. The
   updater is a copy of the last version that proved itself, so a version that does not even start
-  is undone too. A journal lets an update cut short by a power loss be finished or undone.
+  is undone too. A journal lets an update cut short by a power loss be finished or undone. If the
+  version before cannot be put back, the update ends `Failed` and keeps its journal: the next runs
+  try the undo again and leave any newly staged release alone. After 6 such runs the journal is set
+  aside as `journal.abandoned.json` for a person; a newer release can still be installed then.
 - **What a worker goes through.** The checks of changes and of main it runs get 30 minutes to end,
   for on another worker they would start over, and it gets no new ones. Then the worker is drained
   and its calls get 15 minutes to end. Agents that run none of them move to other workers at once,
-  for their next calls would wait as long, and the rest when theirs have ended. Then it installs the
+  for their next calls would wait as long, and the rest when theirs have ended. This goes on beside
+  the look at the other workers, for it can take minutes. Then it installs the
   release, its doctor must find nothing that it did not find before, its sandboxes must work if they
   did before, and it takes work again (unless it was drained before). While it builds the sandbox
   image of the new version, which can take 30 minutes at most, it keeps its place in the roll-out
@@ -3211,7 +3410,9 @@ roll-out, from the Fleet page or with `andaime update-workers`. Nothing is ever 
       workers should hold nothing else of value.
     - *Disk.* `/work` has no quota, so an agent can fill the workspace's disk (new work then goes to
       other workers, see "Room on the workers"); `/tmp` counts
-      against its memory limit. `git add` copies what the agent wrote into the worker's git
+      against its memory limit. The worker cleans stale folders and caches every five minutes and
+      refuses heavy calls before it reaches zero, but an agent writing inside its own checkout can
+      still use what room it has. `git add` copies what the agent wrote into the worker's git
       directory and pushes it, with no size limit either.
     - *Folders inside a held checkout.* Holding a checkout keeps its own name out of the
       agent's reach, not the folders in it: a process of the agent's that outlived its call

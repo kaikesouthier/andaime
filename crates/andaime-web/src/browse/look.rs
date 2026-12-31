@@ -197,7 +197,7 @@ impl<T: Transport> Driver<'_, T> {
         ] {
             let _ = self.page(method, params).await;
         }
-        self.pause_documents().await?;
+        self.pause_requests().await?;
         self.ready = true;
         let mut once = Once::default();
         let mut n = 0;

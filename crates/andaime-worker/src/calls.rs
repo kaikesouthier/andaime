@@ -36,7 +36,17 @@ pub(crate) fn handle(shared: &Arc<Shared>, msg: ControllerMsg) -> Result<Option<
                 let maintenance = tool == "repo"
                     && matches!(
                         input.get("action").and_then(serde_json::Value::as_str),
-                        Some("doctor" | "repair_workspace" | "commit" | "task_checkouts" | "tidy_checkouts" | "forget")
+                        Some(
+                            "doctor"
+                                | "repair_workspace"
+                                | "commit"
+                                | "task_checkouts"
+                                | "tidy_checkouts"
+                                | "clean_checkout"
+                                | "clean_gate"
+                                | "sweep_gates"
+                                | "forget"
+                        )
                     );
                 if !maintenance {
                     tracing::info!(%exec_id, "not taking an exec while draining");
@@ -74,6 +84,14 @@ pub(crate) fn handle(shared: &Arc<Shared>, msg: ControllerMsg) -> Result<Option<
         }
         ControllerMsg::Drain => {
             shared.draining.store(true, Ordering::Relaxed);
+            // A drain comes before an update or a repair, and a quarantined worker is drained when
+            // its disk is full: give back room in the background before anything is checkpointed.
+            let house = Arc::clone(&shared.executor);
+            let inside = Arc::clone(&house);
+            house.spawn(async move {
+                let aggressive = inside.pressure() != crate::disk::Pressure::Ok;
+                let _ = inside.hygiene(aggressive).await;
+            });
             Ok((executor.running_count() == 0).then(|| drained(shared)))
         }
         ControllerMsg::Undrain => {

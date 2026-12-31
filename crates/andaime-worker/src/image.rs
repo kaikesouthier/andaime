@@ -5,16 +5,20 @@
 //! worker is preparing. The image gets its name only once it passed the checks below, so whatever
 //! has the name works. A build that fails is tried again, later each time.
 //!
+//! A new version of Andaime with the same Dockerfile builds nothing: the image gets the new name too. It keeps its id, and
+//! the images with a project's packages on top are made from that one. Seen live: with each new version every worker made
+//! all of them anew, some gigabytes each, while their agents waited.
+//!
 //! [`Sandboxes::probe`]: crate::sandbox::Sandboxes::probe
 
 use crate::docker::Docker;
 use crate::sandbox::{SandboxError, lock};
 use crate::tools::LABEL_PACKAGES;
-use andaime_proto::{IMAGE_FILES, sandbox_image_version};
+use andaime_proto::{IMAGE_FILES, sandbox_image_recipe, sandbox_image_version};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
 /// How long a build may take: most of it is downloading Debian packages.
@@ -24,6 +28,8 @@ const CHECK: Duration = Duration::from_secs(120);
 /// The wait after the first failed build; it doubles with each, up to the longest.
 const FIRST_RETRY: Duration = Duration::from_secs(60);
 const LONGEST_RETRY: Duration = Duration::from_secs(1800);
+/// An image as old as this is built anew for a new version, for what Debian mended since.
+const FRESH_DAYS: i64 = 30;
 /// The label with the image's title, which its Dockerfile sets.
 const LABEL_TITLE: &str = "org.opencontainers.image.title";
 
@@ -93,17 +99,28 @@ impl ImageBuilder {
         }
     }
 
+    /// Whether a build is running now; its build cache must not be pruned then.
+    pub(crate) fn is_building(&self) -> bool {
+        matches!(*lock(&self.progress), Progress::Building)
+    }
+
     /// Marks a build as started: [`ImageBuilder::status`] says so from now on.
     pub(crate) fn begin(&self) {
         *lock(&self.progress) = Progress::Building;
     }
 
-    /// Builds and checks the image, names it, and removes the older ones. Whether it worked.
+    /// Builds and checks the image, names it, and removes the older ones; or gives the name to one of another version
+    /// that is the same. Whether it worked.
     pub(crate) async fn build(&self) -> bool {
         self.begin();
         let started = Instant::now();
-        tracing::info!(image = %self.image, "the sandbox image is not on this machine: building it");
-        match self.try_build().await {
+        let made = if self.carry_over().await {
+            Ok(())
+        } else {
+            tracing::info!(image = %self.image, "the sandbox image is not on this machine: building it");
+            self.try_build().await
+        };
+        match made {
             Ok(()) => {
                 tracing::info!(image = %self.image, secs = started.elapsed().as_secs(), "the sandbox image is ready");
                 *lock(&self.progress) = Progress::NotNeeded;
@@ -123,6 +140,18 @@ impl ImageBuilder {
                 false
             }
         }
+    }
+
+    /// Gives this image's name to one that was built from the same files for another version. Whether there was one.
+    async fn carry_over(&self) -> bool {
+        let Ok(found) = self.images().await else { return false };
+        let Some(same) = built_before(&self.image, &found, today()) else { return false };
+        let named = self.docker.run_ok("tag", &["tag".to_owned(), same.clone(), self.image.clone()]).await;
+        match &named {
+            Ok(_) => tracing::info!(image = %self.image, %same, "the sandbox image is the same as before"),
+            Err(e) => tracing::warn!(%same, error = %e, "could not carry the sandbox image over"),
+        }
+        named.is_ok()
     }
 
     async fn try_build(&self) -> Result<(), SandboxError> {
@@ -280,6 +309,33 @@ fn retry_after(failures: u32) -> Duration {
     FIRST_RETRY.saturating_mul(1 << failures.saturating_sub(1).min(10)).min(LONGEST_RETRY)
 }
 
+/// The day today, counted from 1970.
+fn today() -> i64 {
+    let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    i64::try_from(secs / 86_400).unwrap_or(i64::MAX)
+}
+
+/// The day of a time such as `2026-02-01T00:00:00Z`, counted from 1970 (Howard Hinnant's `days_from_civil`).
+fn day_of(time: &str) -> Option<i64> {
+    let mut parts = time.split('T').next()?.splitn(3, '-').map(str::parse::<i64>);
+    let (year, month, day) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
+    let year = if month <= 2 { year - 1 } else { year };
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    Some(year.div_euclid(400) * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468)
+}
+
+/// The name of the newest image in `found` that was built from the same files as `current`, and not long before `today`.
+fn built_before(current: &str, found: &[Value], today: i64) -> Option<String> {
+    let recipe = sandbox_image_recipe(current)?;
+    let same = |image: &Value| {
+        let day = day_of(image.get("Created")?.as_str()?).filter(|day| today.saturating_sub(*day) < FRESH_DAYS)?;
+        let mut names = image.get("RepoTags")?.as_array()?.iter().filter_map(Value::as_str);
+        Some((day, names.find(|name| sandbox_image_recipe(name) == Some(recipe))?.to_owned()))
+    };
+    found.iter().filter_map(same).max().map(|(_, name)| name)
+}
+
 /// The names (ids for those without one) of the images in `found` to remove: every one of
 /// `current`'s repository, or once in it and now without a name, but `current` and the newest of
 /// the others that have a name. Images with a repository's packages on top are not older ones.
@@ -321,6 +377,34 @@ mod tests {
 
     fn image(id: &str, names: &[&str], created: &str) -> Value {
         json!({"Id": id, "RepoTags": names, "Created": created, "Config": {"Labels": {LABEL_TITLE: "andaime-sandbox"}}})
+    }
+
+    /// Seen live: with each new version every worker made the images of all projects anew.
+    #[test]
+    fn an_image_of_another_version_that_is_built_from_the_same_is_taken_over() {
+        let now = "andaime-sandbox:0.3.0-0123456789ab";
+        let today = day_of("2026-03-01T12:00:00Z").unwrap();
+        let of = |found: &[Value]| built_before(now, found, today);
+        let old = |name: &str, created: &str| image("sha256:x", &[name], created);
+        let same = "andaime-sandbox:0.2.0-0123456789ab";
+        let found = [
+            old("andaime-sandbox:0.1.0-0123456789ab", "2026-02-10T00:00:00.5Z"),
+            old(same, "2026-02-20T00:00:00Z"),
+            old("andaime-sandbox:0.2.1-ffffffffffff", "2026-02-28T00:00:00Z"),
+            old("andaime-sandbox:0.2.2-0123456789ab-unchecked", "2026-02-28T00:00:00Z"),
+            image("sha256:n", &[], "2026-02-28T00:00:00Z"),
+        ];
+        assert_eq!(of(&found).as_deref(), Some(same), "the newest that has its name");
+        assert_eq!(of(&found[2..]), None, "another recipe, one that nobody checked, and one without a name");
+        assert_eq!(of(&[old(same, "2026-01-30T00:00:00Z")]), None, "it lacks what was mended in a month");
+        assert_eq!(built_before("mine:1", &found, today), None);
+    }
+
+    #[test]
+    fn a_day_is_counted_by_the_calendar() {
+        let days = ["1970-01-01T00:00:00Z", "2000-02-29T23:59:59Z", "2000-03-01", "2026-12-29T06:30:00.123456789Z"];
+        assert_eq!(days.map(|time| day_of(time).unwrap()), [0, 11_016, 11_017, 20_816]);
+        assert_eq!((day_of(""), day_of("yesterday"), day_of("2026-12")), (None, None, None));
     }
 
     #[test]

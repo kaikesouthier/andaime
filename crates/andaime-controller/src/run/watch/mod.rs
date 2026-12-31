@@ -23,11 +23,10 @@ pub use votes::{VOTES_TO_PAUSE, lens_names};
 use super::done::is_done;
 use super::overseer::AgentControl;
 use super::{RunCtx, RunEvent, run_paused};
-use crate::overview::IssueSeverity;
 use agent::{Checked, all_agents, check_agent};
-use health::check_run_health;
+use health::{Episodes, check_run_health};
 use retry::{AutoRetry, retry_paused};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -68,7 +67,7 @@ async fn watch_loop(ctx: RunCtx, control: Arc<dyn AgentControl>, mut events: bro
     // Stalled-helper signatures by child id, separate from the agent rule marks.
     let mut helper_marks: HashMap<String, String> = HashMap::new();
     // Active health episodes, so each issue is announced and escalated once per episode.
-    let mut health_active: BTreeMap<String, IssueSeverity> = BTreeMap::new();
+    let mut health_active = Episodes::new();
     let mut tick = tokio::time::interval(CHECK_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {

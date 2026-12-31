@@ -164,7 +164,7 @@ impl Session<'_> {
 
     async fn send_heartbeat(&mut self) -> Result<(), WorkerError> {
         let egress = self.shared.executor.sandboxes().egress().totals();
-        let load = caps::load(self.shared.executor.running_count(), egress, &self.cfg.workspace);
+        let load = caps::load_at(self.shared.executor.running_count(), egress, &self.cfg.workspace, &self.cfg.data_dir);
         send(&mut self.ws, &WorkerMsg::Heartbeat { load }).await
     }
 

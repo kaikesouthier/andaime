@@ -31,7 +31,7 @@ mod session;
 mod update;
 
 pub use faults::{
-    Fault, classify_fault, classify_text, informative_line, is_hard_fault, is_worker_attributable, typed_fault,
+    FS_FULL, Fault, classify_fault, classify_text, informative_line, is_hard_fault, is_worker_attributable, typed_fault,
 };
 pub(crate) use gone::gone_loop;
 pub use ops::WorkerOpError;
@@ -45,7 +45,7 @@ use crate::pictures::Pictures;
 use crate::services::Services;
 use andaime_pki::Ca;
 use andaime_proto::{Capabilities, ControllerMsg, EgressTotals, Load};
-use andaime_store::{ExecRow, Level, NewEvent, Store, StoreError, WorkerState};
+use andaime_store::{ExecRow, Level, NewEvent, REVOKED_EXEC_REASON, Store, StoreError, WorkerState};
 use enroll::Refusals;
 use output::LiveOutput;
 use result::COMES_BACK;
@@ -106,12 +106,27 @@ pub struct LiveWorker {
     pub draining: bool,
     pub capabilities: Capabilities,
     pub load: Load,
+    /// A recent call found its disk full, before the next heartbeat confirms room again.
+    #[serde(skip)]
+    pub disk_low: bool,
+}
+
+impl LiveWorker {
+    /// Whether the worker is short of disk: its last heartbeat says so, or a recent write found
+    /// the disk full and no heartbeat has confirmed room since.
+    #[must_use]
+    pub fn short_of_disk(&self) -> bool {
+        self.disk_low || self.load.short_of_disk()
+    }
 }
 
 struct Conn {
     conn_id: u64,
     /// `None` once the hub dropped the connection; its writer then closes the socket.
     tx: Option<mpsc::Sender<ControllerMsg>>,
+    /// Cancelled when the hub drops or replaces the connection: its writer stops at once and a
+    /// send that has not reached the queue yet never goes out.
+    cancel: CancellationToken,
     name: String,
     address: String,
     connected: Instant,
@@ -159,6 +174,8 @@ pub struct Hub {
     services: OnceLock<Arc<Services>>,
     /// Workers quarantined after repeated faults, by id: the time their quarantine ends.
     quarantine: Mutex<HashMap<String, i64>>,
+    /// Workers whose disk a recent call found full, by id: when that report was made.
+    disk_full: Mutex<HashMap<String, i64>>,
     /// Wakes the worker-operations pass when an operation is requested.
     ops_wake: tokio::sync::Notify,
     /// The supervisor of each run at work, by run: what reaches the agents on a worker, whichever
@@ -196,6 +213,7 @@ impl Hub {
             pictures: OnceLock::new(),
             services: OnceLock::new(),
             quarantine: Mutex::new(HashMap::new()),
+            disk_full: Mutex::new(HashMap::new()),
             ops_wake: tokio::sync::Notify::new(),
             supervisors: Mutex::new(BTreeMap::new()),
             placing: tokio::sync::Mutex::new(()),
@@ -324,6 +342,7 @@ impl Hub {
                 draining: c.draining || quarantine.get(id).is_some_and(|until| *until > now_ms),
                 capabilities: c.capabilities.clone(),
                 load: c.load,
+                disk_low: self.worker_disk_low(id),
             })
             .collect();
         workers.sort_by(|a, b| a.id.cmp(&b.id));
@@ -352,6 +371,7 @@ impl Hub {
         for (id, c) in conns.iter_mut().filter(|(_, c)| c.tx.is_some() && c.last_seen.elapsed() > offline_after) {
             tracing::warn!(worker = %id, "no heartbeat; dropping the connection");
             c.tx = None;
+            c.cancel.cancel();
             c.silent = true;
         }
     }
@@ -385,6 +405,7 @@ impl Hub {
     fn drop_connection(&self, worker_id: &str) {
         if let Some(c) = self.conns().get_mut(worker_id) {
             c.tx = None;
+            c.cancel.cancel();
         }
     }
 
@@ -400,22 +421,10 @@ impl Hub {
         if !self.store.set_worker_drain(worker_id, on).await? {
             return Err(HubError::NoSuchWorker(worker_id.to_owned()));
         }
-        // An explicit owner undrain is the recorded override for a quarantine; a verified
-        // repair/undrain clears it first, so this only fires for the panel/API toggle.
-        if !on && self.worker_quarantined(worker_id).await {
-            self.quarantine_map().remove(worker_id);
-            if let Err(e) = self.store.set_worker_quarantine(worker_id, None).await {
-                tracing::warn!(worker = %worker_id, error = %e, "could not clear a worker quarantine");
-            }
-            self.event(NewEvent {
-                level: Level::Info,
-                kind: "worker",
-                subject: worker_id.to_owned(),
-                title: format!("Worker {worker_id} quarantine cleared"),
-                detail: "The owner undrained the worker.".into(),
-                link: "fleet",
-            })
-            .await;
+        // An explicit owner undrain is the recorded override for a quarantine: it clears both the
+        // quarantine and the old faults, so the worker starts with a fresh window.
+        if !on {
+            self.clear_worker_quarantine(worker_id, "The owner undrained the worker.").await;
         }
         let connected = {
             let mut conns = self.conns();
@@ -444,6 +453,11 @@ impl Hub {
             // What waited while it drained goes out now.
             self.resend_open(worker_id, &[], false).await;
         }
+        if !on {
+            // Agents held on any worker for want of a healthy alternative, or for its full disk,
+            // may go on or move here now.
+            self.resume_evacuated(worker_id).await;
+        }
         self.emit(HubEvent::Workers);
         Ok(connected.is_some())
     }
@@ -454,13 +468,16 @@ impl Hub {
     /// # Errors
     /// The store failed.
     pub async fn revoke(&self, worker_id: &str) -> Result<bool, HubError> {
-        if !self.store.revoke_worker(worker_id).await? {
-            return Ok(false);
-        }
+        // Stop delivery through any connection first: a send racing the revocation sees the
+        // cancelled token and stops, and a revoked worker cannot keep a stalled socket open.
         self.drop_connection(worker_id);
-        for exec_id in
-            self.store.fail_open_execs(worker_id, "Error: the worker was revoked before it answered this call; if it had started, it may have run in part.").await?
-        {
+        let Some(failed) = self.store.revoke_worker_and_fail_execs(worker_id, REVOKED_EXEC_REASON).await? else {
+            return Ok(false);
+        };
+        // A connection that entered between the drop above and the commit is dropped too: a
+        // revoked worker must not stay connected through that window.
+        self.drop_connection(worker_id);
+        for exec_id in failed {
             self.ended(&exec_id, |_| None);
         }
         tracing::warn!(worker = %worker_id, "worker revoked");
@@ -481,7 +498,13 @@ impl Hub {
 /// Whether a call only gives back the room of finished tasks ([`crate::run::tidy`]).
 pub(crate) fn clears_tasks(tool: &str, input: &serde_json::Value) -> bool {
     let action = input.get("action").and_then(serde_json::Value::as_str);
-    tool == "repo" && matches!(action, Some("task_checkouts" | "tidy_checkouts"))
+    tool == "repo" && matches!(action, Some("task_checkouts" | "tidy_checkouts" | "clean_checkout"))
+}
+
+/// Whether a call only gives back disk room: finished tasks or old gate checkouts.
+pub(crate) fn clears_space(tool: &str, input: &serde_json::Value) -> bool {
+    let action = input.get("action").and_then(serde_json::Value::as_str);
+    clears_tasks(tool, input) || (tool == "repo" && matches!(action, Some("clean_gate" | "sweep_gates")))
 }
 
 /// The name a worker gave, trimmed and cut, or its host name.

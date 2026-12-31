@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Machines whose cards do not match</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="good.css">
+<style>
+.offers { display: grid; gap: 16px; margin: 48px 0; } .offers h3, .offers p, .offers dl, .offers dd { margin: 0; }
+@media (min-width: 768px) { .offers { grid-template-columns: repeat(3, 1fr); } }
+.offer { padding: 16px; border: 1px solid #c9d1db; border-radius: 6px; } .offer .price { font-size: 1.5rem; }
+.offer dl { margin: 12px 0; } .offer dl div { display: flex; gap: 8px; } .offer dt { flex: 0 0 72px; }
+.offer dd { flex: 1; } .offer dd.card-name { flex: 0 0 64px; } .offer .end { display: block; }
+.even { grid-auto-rows: 1fr; } .even .offer { display: flex; flex-direction: column; } .even .end { margin-top: auto; }
+</style>
+</head>
+<body>
+<header><a href="good">Rackworks</a></header>
+<main>
+<h1>Whole machines</h1>
+<div class="offers rough">
+<article class="offer"><h3>Small</h3><dl><div><dt>Memory</dt><dd>32 GB</dd></div></dl><div class="end"><p class="price">€49</p><a class="button" href="good">Order Small</a></div></article>
+<article class="offer"><h3>Middle</h3><dl><div><dt>Memory</dt><dd>64 GB</dd></div><div><dt>Network</dt><dd class="card-name">Intel X520, 10 Gbps unmetered</dd><dd>This port is for this machine alone, day and night.</dd></div></dl><div class="end"><p class="price">€99</p><a class="button" href="good">Order Middle</a></div></article>
+<article class="offer"><h3>Large</h3><dl><div><dt>Memory</dt><dd>128 GB</dd></div></dl><div class="end"><p class="price">€149</p><a class="button" href="good">Order Large</a></div></article>
+<article class="offer"><h3>Huge</h3><dl><div><dt>Memory</dt><dd>256 GB</dd></div></dl><div class="end"><p class="price">€249</p><a class="button" href="good">Order Huge</a></div></article>
+</div>
+<div class="offers even">
+<article class="offer"><h3>One</h3><dl><div><dt>Memory</dt><dd>32 GB</dd></div></dl><div class="end"><p class="price">€49</p><a class="button" href="good">Order One</a></div></article>
+<article class="offer"><h3>Two</h3><dl><div><dt>Memory</dt><dd>64 GB</dd></div><div><dt>Network</dt><dd>Intel X520, 10 Gbps, for this machine alone, day and night</dd></div></dl><div class="end"><p class="price">€99</p><a class="button" href="good">Order Two</a></div></article>
+<article class="offer"><h3>Three</h3><dl><div><dt>Memory</dt><dd>128 GB</dd></div></dl><div class="end"><p class="price">€149</p><a class="button" href="good">Order Three</a></div></article>
+<article class="offer"><h3>Four</h3><dl><div><dt>Memory</dt><dd>256 GB</dd></div></dl><div class="end"><p class="price">€249</p><button type="button">Tell me when it is back</button></div></article>
+</div>
+</main>
+<footer>Made for people who rent a rack.</footer>
+</body>
+</html>

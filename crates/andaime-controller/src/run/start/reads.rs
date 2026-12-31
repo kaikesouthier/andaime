@@ -142,10 +142,10 @@ struct MasterReads {
 
 impl MasterReads {
     /// Whether `worker` is still a healthy choice for read work.
-    fn eligible(&self, worker: &str, live: &HashMap<String, (bool, u32)>) -> bool {
+    fn eligible(&self, worker: &str, live: &HashMap<String, (bool, bool, u32)>) -> bool {
         !self.ctx.settings.exclude_workers.contains(&worker.to_owned())
             && !self.ctx.hub.cached_quarantined(worker)
-            && live.get(worker).is_none_or(|(draining, _)| !draining)
+            && live.get(worker).is_none_or(|(draining, short, _)| !draining && !short)
             && self
                 .link
                 .worker_caps(worker)
@@ -306,12 +306,21 @@ impl MasterReads {
             Err(e) => return Err(format!("Error: the repository cannot be read now: {e}. Try again later.")),
         };
         let tree = self.ctx.repos.tree(&project, &main).await.ok();
-        // Candidate workers: online, not excluded, not quarantined/draining, with the repo tool.
-        let live: HashMap<String, (bool, u32)> =
-            self.ctx.hub.live_workers().into_iter().map(|w| (w.id, (w.draining, w.load.running))).collect();
+        // Candidate workers: online, not excluded, not quarantined/draining or out of disk room,
+        // with the repo tool.
+        let live: HashMap<String, (bool, bool, u32)> = self
+            .ctx
+            .hub
+            .live_workers()
+            .into_iter()
+            .map(|w| {
+                let short = w.short_of_disk();
+                (w.id, (w.draining, short, w.load.running))
+            })
+            .collect();
         let mut candidates: Vec<String> = self.link.online().into_iter().filter(|w| self.eligible(w, &live)).collect();
         // Prefer the least loaded worker (hub heartbeat); keep the link order for ties/legacy.
-        candidates.sort_by_key(|w| live.get(w).map_or(0, |(_, running)| *running));
+        candidates.sort_by_key(|w| live.get(w).map_or(0, |(_, _, running)| *running));
         let mut ready = self.ready.lock().await;
         if let Some((worker, ready_project, at)) = ready.as_ref()
             && ready_project == &project

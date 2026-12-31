@@ -3,7 +3,7 @@
 use super::{Beside, LEFT_OUT, REPORT_CHARS, changed_files};
 use crate::run::gate::{fetches, rounds, sources};
 use crate::run::pages::named;
-use crate::run::prove::doors;
+use crate::run::prove::{doors, pleasing};
 use crate::run::undone;
 use andaime_store::TaskRow;
 use std::fmt::Write as _;
@@ -133,6 +133,7 @@ fn questions(patch: &str, beside: &Beside) -> String {
         undone::question(&beside.undone),
         fetches::question(patch, &beside.brief),
         doors::of_the_change(patch),
+        pleasing::of_the_change(patch),
         (!beside.rounds.is_empty()).then(|| rounds::question(beside.rounds.len())),
     ];
     asked.into_iter().flatten().collect()

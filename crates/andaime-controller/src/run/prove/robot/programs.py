@@ -92,6 +92,7 @@ def _nearest(printed, why):
 
 
 def _tell_talks(why=""):
+    _helps(_tell_heard)
     for talk in _talks:
         try:
             print("WENT " + _clean(talk.told()), flush=True)

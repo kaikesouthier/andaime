@@ -17,6 +17,8 @@ use tokio_util::sync::CancellationToken;
 struct MergingWorker {
     git: TestGit,
     exit_code: i64,
+    /// What the worker says of its sandboxes.
+    sandbox: Mutex<SandboxCaps>,
     /// A file that fails the check wherever it is, and whether the output names it.
     bad: Mutex<Option<(&'static str, bool)>>,
     /// What the check's environment is missing, as the worker says it.
@@ -35,8 +37,7 @@ impl WorkerLink for MergingWorker {
     }
 
     fn worker_caps(&self, _worker: &str) -> Option<Capabilities> {
-        let sandbox = SandboxCaps { ready: true, gate: true, ..SandboxCaps::default() };
-        Some(Capabilities { sandbox, ..Capabilities::default() })
+        Some(Capabilities { sandbox: self.sandbox.lock().unwrap().clone(), ..Capabilities::default() })
     }
 
     async fn run(
@@ -96,6 +97,7 @@ impl World {
         let worker = Arc::new(MergingWorker {
             git,
             exit_code,
+            sandbox: Mutex::new(SandboxCaps { ready: true, gate: true, ..SandboxCaps::default() }),
             bad: Mutex::default(),
             no_tools: Mutex::default(),
             checked: Mutex::default(),
@@ -121,6 +123,7 @@ impl World {
     async fn ended(&self, n: usize, file: &str, content: &str) -> String {
         let store = &self.kit.ctx.store;
         let run = self.kit.ctx.run_id;
+        let policy = self.kit.ctx.settings.lease_policy;
         let agent = format!("builder-0{n}");
         self.kit.add_agent(&agent).await;
         let data = TaskData { files: vec![file.into()], ..TaskData::default() };
@@ -137,7 +140,7 @@ impl World {
         assert!(store.dispatch_task(&id, &agent, "w-1", data).await.unwrap());
         let main = self.main();
         let head = self.worker.git.commit_on(&main, &format!("task/{id}"), file, content);
-        store.hold_research(run, &id, &agent, &json!({ COMMIT: head }), &[file.to_owned()]).await.unwrap();
+        store.hold_research(run, &id, &agent, &json!({ COMMIT: head }), &[file.to_owned()], policy).await.unwrap();
         id
     }
 
@@ -266,6 +269,33 @@ async fn a_worker_without_the_declared_tools_is_not_the_documents_fault() {
     assert_eq!((w.queued().await.len(), w.to_clean().await.len()), (0, 1), "it waits, and its folder goes");
     w.lander.pass(now_ms() + GIVE_UP_MS).await.unwrap();
     assert_eq!(w.queued().await, [a], "but not for ever");
+}
+
+/// A worker whose gate sandboxes are not ready, or an older one that cannot run them, never gets the
+/// project's checks as the worker itself: the documents wait for the gate instead.
+#[tokio::test]
+async fn documents_do_not_land_when_no_worker_can_run_the_checks_in_a_sandbox() {
+    let mut w = World::new(0).await;
+    let a = w.ended(1, "docs/a.md", "# A\n").await;
+    for caps in [
+        SandboxCaps::default(),
+        SandboxCaps {
+            ready: false,
+            gate: true,
+            problem: Some("Docker does not answer: daemon down".into()),
+            ..SandboxCaps::default()
+        },
+    ] {
+        *w.worker.sandbox.lock().unwrap() = caps.clone();
+        let e = w.lander.pass(now_ms()).await.unwrap_err();
+        assert!(matches!(&e, LandError::Worker(why) if why.contains("run a checkout in a sandbox")), "{e}");
+        assert!(w.worker.checked.lock().unwrap().is_empty(), "no check ran bare: {caps:?}");
+        assert_eq!(w.state(&a).await, TaskState::Gate, "it waits for the gate: {caps:?}");
+        assert!(w.to_clean().await.is_empty(), "nothing was checked in, so nothing was made: {caps:?}");
+    }
+    *w.worker.sandbox.lock().unwrap() = SandboxCaps { ready: true, gate: true, ..SandboxCaps::default() };
+    w.lander.pass(now_ms()).await.unwrap();
+    assert_eq!(w.state(&a).await, TaskState::Merged, "a ready worker checks and lands it");
 }
 
 /// One bad document among many used to send all of them through the gate, one by one. Lands four

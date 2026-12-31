@@ -187,7 +187,7 @@ impl Models for BenchModels {
         Ok(self.routes.clone())
     }
 
-    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {}
+    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {}
 
     fn spend(&self) -> Vec<Spend> {
         Vec::new()

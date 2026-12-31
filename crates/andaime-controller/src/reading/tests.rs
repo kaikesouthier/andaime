@@ -17,6 +17,7 @@ use tokio::net::TcpListener;
 mod agents;
 mod allowed;
 mod refusals;
+mod saves;
 mod stored;
 mod turns;
 mod written;
@@ -60,6 +61,10 @@ struct Sites {
     asked: Arc<Mutex<Vec<Asked>>>,
     /// The `robots.txt` of both; none: they have none.
     robots: Arc<Mutex<Option<String>>>,
+    /// The status its `robots.txt` answers with; `None` means 200 when `robots` is set.
+    robots_status: Arc<Mutex<Option<StatusCode>>>,
+    /// Where its `robots.txt` says to look again, when it redirects.
+    robots_location: Arc<Mutex<Option<String>>>,
 }
 
 async fn site(State(sites): State<Sites>, request: Request) -> Response {
@@ -70,7 +75,22 @@ async fn site(State(sites): State<Sites>, request: Request) -> Response {
     let headers = request.headers().clone();
     tokio::time::sleep(ms(30)).await;
     let response = match target.as_str() {
-        "/robots.txt" => sites.robots.lock().unwrap().clone().ok_or(StatusCode::NOT_FOUND).into_response(),
+        "/robots.txt" => {
+            let text = sites.robots.lock().unwrap().clone();
+            let status = sites.robots_status.lock().unwrap().unwrap_or(StatusCode::OK);
+            let location = sites.robots_location.lock().unwrap().clone();
+            let mut response = match text {
+                Some(text) => (status, text).into_response(),
+                None if status == StatusCode::OK => StatusCode::NOT_FOUND.into_response(),
+                None => status.into_response(),
+            };
+            if let Some(location) = location
+                && let Ok(value) = HeaderValue::from_str(&location)
+            {
+                response.headers_mut().insert(header::LOCATION, value);
+            }
+            response
+        }
         "/busy" => (StatusCode::TOO_MANY_REQUESTS, "slow down").into_response(),
         "/forbidden" => (StatusCode::FORBIDDEN, "no").into_response(),
         "/check" => {
@@ -116,6 +136,71 @@ struct World {
     reader: Arc<Reader>,
 }
 
+/// Tests only: holds a save after it has taken its snapshot, until a test lets it write. A save that finds
+/// the gate open goes on at once.
+pub(super) struct SaveGate {
+    state: Mutex<GateState>,
+}
+
+#[derive(Default)]
+struct GateState {
+    /// One to let each waiting save go on, in the order they reached the gate.
+    waiting: Vec<tokio::sync::oneshot::Sender<()>>,
+    /// Whether the gate is open for good.
+    open: bool,
+}
+
+impl SaveGate {
+    fn new() -> Self {
+        Self { state: Mutex::new(GateState::default()) }
+    }
+
+    /// A save waits here, after its snapshot and before its write, while the gate is shut.
+    pub(super) async fn pass(&self) {
+        let waiting = {
+            let mut state = lock(&self.state);
+            if state.open {
+                None
+            } else {
+                let (go, waiting) = tokio::sync::oneshot::channel();
+                state.waiting.push(go);
+                Some(waiting)
+            }
+        };
+        if let Some(waiting) = waiting {
+            let _ = waiting.await;
+        }
+    }
+
+    /// How many saves wait here now.
+    fn waiting(&self) -> usize {
+        lock(&self.state).waiting.len()
+    }
+
+    /// Lets the save that waits at `at` go on, and forgets it.
+    fn let_go(&self, at: usize) {
+        let go = {
+            let mut state = lock(&self.state);
+            if at < state.waiting.len() { Some(state.waiting.remove(at)) } else { None }
+        };
+        if let Some(go) = go {
+            let _ = go.send(());
+        }
+    }
+
+    /// Opens the gate: every waiting save goes on, and later saves do not wait.
+    fn open(&self) {
+        let waiting = {
+            let mut state = lock(&self.state);
+            state.open = true;
+            std::mem::take(&mut state.waiting)
+        };
+        for go in waiting {
+            let _ = go.send(());
+        }
+    }
+}
+
 fn how() -> How {
     How { connect: ms(2000), answer: ms(600), second: SECOND, private: true, resolver: Arc::new(Pretend) }
 }
@@ -159,6 +244,13 @@ impl World {
         }
     }
 
+    /// Holds every save of this reader after its snapshot, until the gate lets it go.
+    fn hold_saves(&self) -> Arc<SaveGate> {
+        let gate = Arc::new(SaveGate::new());
+        *lock(&self.reader.save_gate) = Some(Arc::clone(&gate));
+        gate
+    }
+
     /// As when the controller stops and starts, with this in its configuration.
     async fn restart(&mut self) {
         self.reader.save().await;
@@ -186,6 +278,12 @@ impl World {
 
     fn of(&self, host: &str) -> SiteRecord {
         self.reader.record().sites.into_iter().find(|s| s.host == host).unwrap()
+    }
+
+    /// Makes both pretend sites answer `/robots.txt` with `status` and `text`.
+    fn set_robots(&self, status: u16, text: &str) {
+        *self.sites.robots.lock().unwrap() = Some(text.to_owned());
+        *self.sites.robots_status.lock().unwrap() = Some(StatusCode::from_u16(status).unwrap());
     }
 }
 

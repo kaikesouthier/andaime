@@ -279,6 +279,7 @@ mod tests {
         let conn = Conn {
             conn_id: 7,
             tx: Some(tx),
+            cancel: tokio_util::sync::CancellationToken::new(),
             name: worker_id.to_owned(),
             address: "127.0.0.1:9".into(),
             connected: now,

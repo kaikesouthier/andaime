@@ -84,17 +84,15 @@ pub async fn status_now(st: &PanelState, project: &str) -> Result<Status, StoreE
         *agents.entry(c.state).or_default() += c.n;
     }
     let now = now_ms();
-    let stored = ctx.store.tasks(ctx.run_id).await?;
-    let titles: HashMap<&str, &str> = stored.iter().map(|t| (t.id.as_str(), t.title.as_str())).collect();
-    let gate = ctx
-        .store
-        .gate_queue(ctx.run_id)
-        .await?
+    let queue = ctx.store.gate_queue(ctx.run_id).await?;
+    let ids: Vec<String> = queue.iter().map(|g| g.task_id.clone()).collect();
+    let titles: HashMap<String, String> = ctx.store.task_titles(&ids).await?;
+    let gate = queue
         .into_iter()
         .map(|g| {
             let since = g.started_at.unwrap_or(g.entered_at);
             GateLine {
-                title: titles.get(g.task_id.as_str()).map_or_else(String::new, |t| (*t).to_owned()),
+                title: titles.get(&g.task_id).cloned().unwrap_or_default(),
                 task: g.task_id,
                 state: g.state,
                 since,
@@ -103,7 +101,7 @@ pub async fn status_now(st: &PanelState, project: &str) -> Result<Status, StoreE
         })
         .collect();
     let live = st.hub.live_workers();
-    let capacity = WorkerCapacity::of(&live, &ctx.settings.exclude_workers);
+    let capacity = WorkerCapacity::of(&live, &ctx.settings.exclude_workers, ctx.settings.sandbox.is_some());
     let mut pressure = pressure_from_limiters(&ctx.models.limiter_snapshots(), None);
     pressure.apply_telemetry(&ctx.models.limit_telemetry());
     pressure.merge(&pressure_from_schedulers(&ctx.models.schedulers()));

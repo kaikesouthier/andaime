@@ -4,6 +4,7 @@ use super::*;
 use crate::GateState;
 use crate::gate_attempts::testkit::{claim, fixture, new_task};
 use crate::gate_attempts::{AttemptState, AttemptTimings};
+use crate::{FailureClass, LeasePolicy, RecoveryAction, RecoveryLimits};
 
 #[tokio::test]
 async fn strict_merged_is_one_transaction_guarded_and_idempotent() {
@@ -222,14 +223,100 @@ async fn strict_unmerged_is_guarded_and_writes_gate_reason() {
 async fn hold_entry_is_conditional_and_records_the_reason() {
     let (_d, s, _run, gate) = fixture().await;
     assert!(
-        !s.gate_hold_entry(gate, "T-002", "wrong task", &TaskData::default()).await.unwrap(),
+        !s.gate_hold_entry(gate, "T-002", "worker_gone", "wrong task", Some(1), &TaskData::default()).await.unwrap(),
         "a hold cannot name another task of the entry"
     );
-    assert!(s.gate_hold_entry(gate, "T-001", "too many failures", &TaskData::default()).await.unwrap());
+    assert!(
+        s.gate_hold_entry(gate, "T-001", "worker_gone", "too many failures", Some(7), &TaskData::default())
+            .await
+            .unwrap()
+    );
     assert_eq!(s.gate_row(gate).await.unwrap().unwrap().reason, "too many failures");
     let task = s.task("T-001").await.unwrap().unwrap();
     assert_eq!(task.state, TaskState::Paused);
-    assert!(!s.gate_hold_entry(gate, "T-001", "again", &TaskData::default()).await.unwrap());
+    assert_eq!(s.gate_failure_of_task("T-001").await.unwrap(), Some(("worker_infra".into(), "worker_gone".into())));
+    assert!(!s.gate_hold_entry(gate, "T-001", "worker_gone", "again", Some(8), &TaskData::default()).await.unwrap());
+}
+
+#[test]
+fn gate_failure_classes_match_the_controller_mapping() {
+    let cases = [
+        ("env_command_not_found", "environment"),
+        ("env_missing_module", "environment"),
+        ("env_toolchain", "environment"),
+        ("env_changed", "environment"),
+        ("baseline_red_main", "baseline_red_main"),
+        ("everybodys_tests", "baseline_red_main"),
+        ("packet_invalid_noop_done_test", "packet_invalid"),
+        ("packet_invalid_done_test_syntax", "packet_invalid"),
+        ("infra", "worker_infra"),
+        ("worker_gone", "worker_infra"),
+        ("worker_fault", "worker_infra"),
+        ("worker_lost_checkout", "worker_infra"),
+        ("worker_conflict", "worker_infra"),
+        ("conflict", "conflict"),
+        ("conflict_stale_base_sibling", "stale_base"),
+        ("conflict_stale_base_external", "stale_base"),
+        ("main_moved_sibling", "stale_base"),
+        ("main_moved_external", "stale_base"),
+        ("below_moved", "stale_base"),
+        ("below_fails", "stale_base"),
+        ("audit", "audit"),
+        ("audit_no_verdict", "audit_no_verdict"),
+        ("audit_unavailable", "audit_no_verdict"),
+        ("check", "task_code"),
+        ("done_test", "task_code"),
+        ("hold", "task_code"),
+    ];
+    for (cause, want) in cases {
+        assert_eq!(super::failure_class_of_cause(cause), want, "{cause}");
+        assert_eq!(FailureClass::from_gate_cause(cause).as_str(), want, "{cause}");
+    }
+}
+
+/// A task the gate held for a bounded non-task fault stays paused and uncharged through
+/// lifecycle recovery, while an ordinary transient pause still recovers.
+#[tokio::test]
+async fn held_gate_task_stays_paused_and_uncharged_through_recovery() {
+    let (_d, s, run, gate) = fixture().await;
+    let data = TaskData { send_backs: 2, conflict_send_backs: 1, auto_reissues: 1, ..TaskData::default() };
+    assert!(s.gate_hold_entry(gate, "T-001", "worker_gone", "the worker went away", Some(7), &data).await.unwrap());
+    let held = s.task("T-001").await.unwrap().unwrap();
+    assert_eq!(held.state, TaskState::Paused);
+    assert_eq!((held.data.send_backs, held.data.conflict_send_backs, held.data.auto_reissues), (2, 1, 1));
+    assert!(held.data.recovery_escalated, "gate holds are not auto-recovered");
+    let paused_at = held.data.paused_at.expect("paused_at recorded");
+    assert!(paused_at > 0);
+    let failure = held.data.last_failure.clone().expect("the real failure is recorded");
+    assert_eq!(failure.class, FailureClass::WorkerInfra);
+    assert_eq!((failure.cause.as_str(), failure.attempt_id), ("worker_gone", Some(7)));
+    assert_eq!(failure.at, paused_at);
+    assert!(failure.reason.contains("worker went away"), "{}", failure.reason);
+    assert_eq!(held.data.held_for, vec![failure]);
+    assert_eq!(s.gate_failure_of_task("T-001").await.unwrap(), Some(("worker_infra".into(), "worker_gone".into())));
+
+    // A normal transient pause, eligible at once, still recovers in the same pass.
+    let transient = s.task("T-002").await.unwrap().unwrap().data;
+    s.set_task_data("T-002", &TaskData { done_test: "pytest".into(), ..transient }).await.unwrap();
+    s.mark_task_failure(run, "T-002", "done_test_failed", "assertion failed", 1_000, None, true, None).await.unwrap();
+    let limits = RecoveryLimits { max_reissues_per_lineage: 5, paused_retry_after_ms: 0 };
+    let actions = s.recover_paused_tasks(run, &limits, now_ms() + 60_000, LeasePolicy::Legacy).await.unwrap();
+    assert!(
+        matches!(actions.as_slice(), [RecoveryAction::Reissued { task, class: FailureClass::TaskCode, .. }] if task == "T-002"),
+        "{actions:?}"
+    );
+    let after = s.task("T-001").await.unwrap().unwrap();
+    assert_eq!(after.state, TaskState::Paused, "the gate-held task stays paused");
+    assert_eq!(
+        (after.data.send_backs, after.data.conflict_send_backs, after.data.auto_reissues),
+        (2, 1, 1),
+        "recovery leaves its counters alone"
+    );
+    assert_eq!(after.data.last_failure, held.data.last_failure);
+    assert_eq!(after.data.held_for, held.data.held_for);
+    assert_eq!(after.data.paused_at, held.data.paused_at);
+    assert!(after.data.recovery_escalated);
+    assert_eq!(s.task("T-002").await.unwrap().unwrap().state, TaskState::Ready);
 }
 
 #[tokio::test]

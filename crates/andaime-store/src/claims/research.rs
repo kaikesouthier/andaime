@@ -1,9 +1,10 @@
 //! Research that is done and waits to land with others.
 
 use super::{deactivate, held_task};
+use crate::lease::{Lease, LeasePolicy};
 use crate::query::query_all;
 use crate::tasks::refresh_ready;
-use crate::{FinishOutcome, Sql, Store, StoreError, now_ms};
+use crate::{FinishOutcome, LeaseMode, Sql, Store, StoreError, now_ms};
 use rusqlite::params;
 use serde_json::Value;
 
@@ -11,10 +12,13 @@ impl Store {
     /// Ends `owner`'s work on a research task whose files wait to be landed on main: the task is
     /// in state `gate`, so what depends on it waits for the files, but has no gate entry, which
     /// is what [`Store::research_waiting`] knows it by. `files` are the files it changed. The
-    /// same guards as [`Store::finish_task`].
+    /// same guards as [`Store::finish_task`]: under a policy that makes the task serial, its
+    /// changed files are checked against the stored lease inside this transaction, so a
+    /// concurrent narrow or release cannot let them land outside it (`StoreError::LeaseOutside`).
     ///
     /// # Errors
-    /// The data cannot be encoded, or the write failed.
+    /// The data cannot be encoded, the commit files are outside a serial task's stored lease, or
+    /// the write failed.
     pub async fn hold_research(
         &self,
         run_id: i64,
@@ -22,17 +26,31 @@ impl Store {
         owner: &str,
         result: &Value,
         files: &[String],
+        policy: LeasePolicy,
     ) -> Result<FinishOutcome, StoreError> {
         let (id, owner, result, files) = (id.to_owned(), owner.to_owned(), result.clone(), files.to_vec());
         self.db
             .write(move |c| {
-                let mut data = match held_task(c, run_id, &id, &owner)? {
-                    Ok(data) => data,
+                let (kind, mut data) = match held_task(c, run_id, &id, &owner)? {
+                    Ok(held) => held,
                     Err(refused) => return Ok(refused),
                 };
                 let now = now_ms();
                 data.result = Some(result);
                 data.actual_files = files;
+                // The same check as `finish_task`, on the stored lease read inside this write.
+                let lease = Lease::of_data(&data, &kind, policy);
+                if lease.mode == LeaseMode::Serial {
+                    let outside: Vec<&str> = data
+                        .actual_files
+                        .iter()
+                        .filter(|file| !Lease::declares_file(&data, &kind, policy, file))
+                        .map(String::as_str)
+                        .collect();
+                    if !outside.is_empty() {
+                        return Err(StoreError::LeaseOutside { files: outside.join(", ") });
+                    }
+                }
                 let encoded = serde_json::to_string(&data).map_err(|_| StoreError::Encode("task data"))?;
                 c.execute(
                     "UPDATE tasks SET state = 'gate', data = ?2, updated_at = ?3 WHERE id = ?1",

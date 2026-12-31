@@ -13,11 +13,17 @@ type Script = Vec<Result<StreamEvent, ProviderError>>;
 pub(super) struct Scripted {
     calls: Mutex<VecDeque<Result<Script, ProviderError>>>,
     times: Mutex<Vec<Instant>>,
+    replaying: bool,
 }
 
 impl Scripted {
     pub(super) fn new(script: Vec<Result<Script, ProviderError>>) -> Arc<Self> {
-        Arc::new(Self { calls: Mutex::new(script.into()), times: Mutex::new(Vec::new()) })
+        Self::with_reasoning(script, false)
+    }
+
+    /// A provider whose client passes assistant reasoning back when tools are offered.
+    pub(super) fn with_reasoning(script: Vec<Result<Script, ProviderError>>, replaying: bool) -> Arc<Self> {
+        Arc::new(Self { calls: Mutex::new(script.into()), times: Mutex::new(Vec::new()), replaying })
     }
 
     pub(super) fn calls(&self) -> usize {
@@ -33,6 +39,10 @@ impl Scripted {
 impl Provider for Scripted {
     fn id(&self) -> &str {
         "scripted"
+    }
+
+    fn sends_reasoning(&self) -> bool {
+        self.replaying
     }
 
     async fn stream(&self, _req: ChatRequest, _cancel: CancellationToken) -> Result<EventStream, ProviderError> {
@@ -187,6 +197,80 @@ async fn usage_corrects_the_token_budget() {
     while stream.next().await.is_some() {}
     assert!((limiter.snapshot().tpm_available - 9_958.0).abs() < 1.0, "settled at the real 42");
     assert_eq!(limiter.snapshot().tokens_used, 42);
+}
+
+/// A request with tools offered and a long stored reasoning turn.
+fn reasoning_request() -> ChatRequest {
+    let mut r = req();
+    r.tools = vec![andaime_core::ToolSpec {
+        name: "read".into(),
+        description: "Read a file.".into(),
+        parameters: serde_json::json!({"type": "object", "properties": {}}),
+    }];
+    r.messages.push(ChatMessage::Assistant {
+        reasoning: Some("r".repeat(4_000)),
+        text: Some("done".into()),
+        tool_calls: Vec::new(),
+    });
+    r
+}
+
+#[tokio::test(start_paused = true)]
+async fn replayed_reasoning_is_reserved_only_when_the_route_sends_it() {
+    let request = reasoning_request();
+    let plain = estimate_tokens_for(&request, false);
+    let replayed = estimate_tokens_for(&request, true);
+    assert!(replayed > plain + 900, "stored reasoning is worth about a thousand tokens here");
+
+    for (sends, expected) in [(false, plain), (true, replayed)] {
+        let inner = Scripted::with_reasoning(vec![Ok(ok_turn())], sends);
+        let limiter = limiter(Limits { max_tpm: 1_000_000, ..Limits::default() });
+        let p = LimitedProvider::new(inner, limiter.clone(), Lane::Bulk, 1);
+        let mut stream = p.stream(request.clone(), CancellationToken::new()).await.unwrap();
+        stream.next().await.unwrap().unwrap();
+        drop(stream);
+        assert_eq!(
+            limiter.snapshot().tokens_used,
+            expected,
+            "the permit is settled at the route's wire size (sends_reasoning = {sends})"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn replayed_reasoning_is_booked_in_the_ceiling_only_when_the_route_sends_it() {
+    let request = reasoning_request();
+    let plain = crate::Ceiling::of(&request).most();
+    let replayed = crate::Ceiling::of_for(&request, true).most();
+    assert!(replayed.input_tokens > plain.input_tokens + 900);
+    for (sends, expected) in [(false, plain), (true, replayed)] {
+        let inner = Scripted::with_reasoning(vec![Err(ProviderError::Transport("reset".into()))], sends);
+        let limiter = limiter(Limits::default());
+        let sink = Arc::new(Recording::default());
+        let p = LimitedProvider::new(inner, limiter, Lane::Bulk, 1)
+            .with_usage_sink(Arc::clone(&sink) as Arc<dyn UsageSink>);
+        assert!(p.stream(request.clone(), CancellationToken::new()).await.is_err());
+        assert_eq!(
+            sink.usages(),
+            [expected],
+            "a failed attempt is booked at the route's ceiling (sends_reasoning = {sends})"
+        );
+    }
+}
+
+#[derive(Default)]
+struct Recording(Mutex<Vec<Usage>>);
+
+impl Recording {
+    fn usages(&self) -> Vec<Usage> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl UsageSink for Recording {
+    fn book(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, usage: &Usage) {
+        self.0.lock().unwrap().push(*usage);
+    }
 }
 
 #[tokio::test(start_paused = true)]

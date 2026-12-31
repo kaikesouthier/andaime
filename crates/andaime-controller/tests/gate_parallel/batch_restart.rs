@@ -39,6 +39,7 @@ async fn batches_on_one_another_of_an_older_controller_go_on() {
             "DROP INDEX proofs_taken_away; DROP INDEX proof_runs_on_main; DROP INDEX notes_by_task;
              DROP INDEX execs_looks; DROP INDEX execs_looks_by; DROP INDEX gate_batch_active;
              DROP TABLE deleted_projects;
+             DROP TABLE usage_by_key;
              CREATE UNIQUE INDEX gate_batch_one_on_a_base ON gate_batch (run_id, base_sha)
                  WHERE state IN ('constructing', 'checking', 'ready', 'landing');
              PRAGMA user_version = 20;",

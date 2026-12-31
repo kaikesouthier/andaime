@@ -4,13 +4,14 @@ use super::{Found, LATELY_MS, Runner};
 use crate::run::gate::GateError;
 use crate::run::prove::Recipe;
 use crate::run::prove::kept::base::Main;
+use crate::run::prove::kept::beside::{Line, What};
 use crate::run::prove::kept::book::{At, Book};
 use crate::run::prove::kept::works::Kept;
 use crate::run::prove::kept::{MORE, TOTAL};
 use crate::run::prove::round::Site;
 use crate::run::prove::script::Seen;
 use crate::run::run_paused;
-use andaime_store::now_ms;
+use andaime_store::{ProofResult, now_ms};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use tokio::time::Instant;
@@ -53,9 +54,18 @@ impl<'a> Once<'a> {
         tracing::info!(batch = runner.batch, worker = %self.at.worker, outcomes = self.kept.len(), "what works on main is tried on a batch");
         self.site.checkout(&runner.ctx.settings.project, &runner.commit).await?;
         if let Some(seen) = self.site.build(self.recipe).await? {
+            if seen.result == ProofResult::TimedOut {
+                return Err(GateError::Worker(format!("the product was not built in time: {}", seen.detail)));
+            }
             return self.unbuilt(&seen, main, before).await;
         }
-        let stopped = self.each(main).await?;
+        let line = Line::new(self.kept.len());
+        let what = What { recipe: self.recipe, kept: self.kept, line: &line };
+        let places = runner.beside(self.at, self.kept).await?;
+        let stopped = tokio::select! {
+            stopped = self.each(main, &line) => stopped?,
+            never = runner.elsewhere(&self.site, places, what) => match never {},
+        };
         let ms = self.began.elapsed().as_millis();
         tracing::info!(
             batch = runner.batch,
@@ -85,14 +95,15 @@ impl<'a> Once<'a> {
         Ok(Found::Outdated)
     }
 
-    /// Tries one after another, until the time is over or enough is known.
-    async fn each(&self, main: &mut Main<'_>) -> Result<Stopped<'a>, GateError> {
+    /// Tries one after another in the trial's own checkout, until the time is over or enough is known.
+    async fn each(&self, main: &mut Main<'_>, line: &Line) -> Result<Stopped<'a>, GateError> {
         let (runner, progress) = (self.runner, &self.runner.progress);
         let mut all = Stopped { broke: None, also: Vec::new(), since: Instant::now() };
         // One that cannot be tried does not keep the others from it; two in a row are the worker's fault.
-        let mut in_a_row = false;
-        for (n, k) in self.kept.iter().enumerate() {
-            runner.matters(n < self.first || all.broke.is_some());
+        let (mut in_a_row, mut after) = (false, false);
+        while let Some((n, failed)) = line.next().await {
+            let Some(k) = self.kept.get(n) else { break };
+            runner.matters(failed || n < self.first || all.broke.is_some());
             if main.stops && k.last.run.recipe != self.version {
                 continue; // the next round tells what the new recipe still lacks
             }
@@ -110,7 +121,7 @@ impl<'a> Once<'a> {
                 progress.tried.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            match self.fails(main, k, n > 0).await {
+            match self.fails(main, k, std::mem::replace(&mut after, true)).await {
                 Ok(None) => {}
                 Ok(Some(seen)) => {
                     progress.broke.store(true, Ordering::Relaxed);

@@ -74,10 +74,14 @@ impl Bare {
         c
     }
 
-    /// What the worker's merge does: `branch` merged into main (no fast-forward), kept as
-    /// `gate_branch`.
-    pub(super) fn merge(&self, branch: &str, gate_branch: &str) -> (String, String) {
-        let main = self.rev("refs/heads/main");
+    /// What the worker's merge does: `branch` merged into `into` (main or a previous batch
+    /// step branch), pushed as `gate_branch`.
+    pub(super) fn merge_into(&self, branch: &str, into: &str, gate_branch: &str) -> (String, String) {
+        let main = if into == "main" { self.rev("refs/heads/main") } else { self.rev(&format!("refs/heads/{into}")) };
+        if branch == "main" {
+            self.git(&["update-ref", &format!("refs/heads/{gate_branch}"), &main]);
+            return (main.clone(), main);
+        }
         let task = self.rev(&format!("refs/heads/{branch}"));
         let tree = self.git(&["merge-tree", "--write-tree", &main, &task]);
         let tree = tree.lines().next().unwrap().to_owned();

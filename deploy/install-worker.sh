@@ -237,6 +237,22 @@ if [[ -n "$release_key" ]]; then
 fi
 systemctl daemon-reload
 
+# Keep the worker's journal bounded: a busy worker's calls and Docker warnings can fill the disk
+# that checkouts share. The drop-in is rewritten only when it differs, and journald restarted then.
+journald_dir=/etc/systemd/journald.conf.d
+journald_conf="$journald_dir/andaime-worker.conf"
+journald_settings='[Journal]
+SystemMaxUse=1G
+RuntimeMaxUse=256M
+'
+if [[ "$(cat "$journald_conf" 2>/dev/null || true)" != "$journald_settings" ]]; then
+  install -d -m 0755 "$journald_dir"
+  printf '%s' "$journald_settings" >"$journald_conf.new"
+  chmod 644 "$journald_conf.new"
+  mv -f "$journald_conf.new" "$journald_conf"
+  systemctl restart systemd-journald 2>/dev/null || true
+fi
+
 # The controller's address first, then what else the owner has put there. Never an old token.
 settings="$(
   printf 'ANDAIME_CONTROLLER=%s\n' "$controller"

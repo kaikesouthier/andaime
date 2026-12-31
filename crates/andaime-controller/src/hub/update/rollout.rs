@@ -1,12 +1,13 @@
 //! A roll-out: what is kept of it, and what the panel shows.
 
 use super::Next;
-use crate::hub::ops::Findings;
+use crate::hub::ops::{Findings, WorkerOpError};
 use andaime_proto::UpdateStatus;
 use andaime_store::{StoreError, now_ms};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// One release on its way to some workers, as the panel shows it.
@@ -128,8 +129,15 @@ pub(super) struct Live {
     /// The connection that was asked to give the update up, and when the first one was.
     pub(super) cancelled: Option<(u64, Instant)>,
     pub(super) said: Option<UpdateStatus>,
-    /// The agents that still ran something there when the others were last moved off.
-    pub(super) busy: Option<BTreeSet<String>>,
+    pub(super) leaving: Option<Leaving>,
+}
+
+/// The agents that were last moved off a worker, beside whatever else the roll-out looks at: saving what they have
+/// can take minutes. Seen live: a worker that nothing ran on any more waited 12 minutes for another one's agents.
+pub(super) struct Leaving {
+    /// Those that still ran something there, and stayed.
+    pub(super) busy: BTreeSet<String>,
+    pub(super) task: JoinHandle<Result<String, WorkerOpError>>,
 }
 
 pub(super) fn parse<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {

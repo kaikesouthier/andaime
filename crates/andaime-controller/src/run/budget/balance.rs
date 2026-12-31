@@ -31,11 +31,19 @@ impl Budget {
         }));
     }
 
-    /// The provider refuses an account, or the `key` of it, that has no money.
-    pub(in crate::run) fn announce_unpaid(&self, provider: &str, key: Option<&str>, said: &str) {
+    /// The provider refuses an account, or the `key` of it, that has no money. One warning per
+    /// episode, naming what refused it, what the server said, and when it is checked next.
+    pub(in crate::run) fn announce_unpaid(
+        &self,
+        provider: &str,
+        key: Option<&str>,
+        said: &str,
+        retry_in: std::time::Duration,
+    ) {
         let whose =
             key.map_or_else(|| format!("provider {provider}"), |key| format!("key {key} of provider {provider}"));
-        tracing::warn!(provider, key, said, "a provider account has no money");
+        let next = crate::run::unpaid::wait_text(retry_in);
+        tracing::warn!(provider, key, said, retry_in_ms = retry_in.as_millis(), "a provider account has no money");
         self.send(Write::Event(NewEvent {
             level: Level::Warn,
             kind: "owner",
@@ -43,8 +51,25 @@ impl Budget {
             title: format!("The account of {whose} has no money and refuses every request"),
             detail: format!(
                 "It said: {said}. Pay it, or take it out of the settings. Until then what runs on it takes its other \
-                 models, if it has any. It is tried again once an hour."
+                 models, if it has any. Its next check is in {next}; failed probes back off up to once an hour and \
+                 are not announced again until it answers."
             ),
+            link: "providers",
+        }));
+    }
+
+    /// An account or key that had no money answers again: the end of its episode, for the
+    /// activity feed (Info, so it raises no attention item).
+    pub(in crate::run) fn announce_recovered(&self, provider: &str, key: Option<&str>) {
+        let whose =
+            key.map_or_else(|| format!("provider {provider}"), |key| format!("key {key} of provider {provider}"));
+        tracing::info!(provider, key, "a provider account that had no money answers again");
+        self.send(Write::Event(NewEvent {
+            level: Level::Info,
+            kind: "owner",
+            subject: Matter::Infrastructure.to_string(),
+            title: format!("The account of {whose} answers again"),
+            detail: "It is no longer marked unpaid and can take requests again.".to_owned(),
             link: "providers",
         }));
     }

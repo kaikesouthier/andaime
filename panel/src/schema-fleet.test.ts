@@ -30,6 +30,21 @@ describe('Fleet and Providers schemas', () => {
     expect(PROVIDERS.roles.map((r) => r.role)).toEqual(['overseer', 'master', 'watchdog', 'worker']);
     for (const a of PROVIDERS.accounts) expect(a.history).toHaveLength(30);
     expect(PROVIDERS.bad_turns.kinds.reduce((n, k) => n + k.n, 0)).toBe(PROVIDERS.bad_turns.today);
+    const deepseek = must(PROVIDERS.providers.find((p) => p.id === 'deepseek'));
+    expect([deepseek.send_reasoning, deepseek.sends_reasoning, deepseek.keys]).toEqual([false, true, undefined]);
+    const driftwood = must(PROVIDERS.providers.find((p) => p.id === 'driftwood'));
+    expect([driftwood.host, driftwood.api_key_env, driftwood.send_reasoning, driftwood.sends_reasoning]).toEqual(['', null, false, false]);
+    expect(driftwood.keys?.map((k) => [k.id, k.api_key_env, k.host, k.enabled, k.ready, k.quarantined, k.sends_reasoning])).toEqual([
+      ['k1', 'DRIFTWOOD_API_KEY', 'api.driftwood.example', true, true, false, false],
+      ['k2', 'DRIFTWOOD_API_KEY_2', 'eu.driftwood.example', true, true, true, false],
+    ]);
+    const driftwoodAccount = must(PROVIDERS.accounts.find((a) => a.id === 'driftwood'));
+    const keyLimiters = (driftwood.keys ?? []).flatMap((k) => (k.limiter ? [k.limiter] : []));
+    expect(driftwoodAccount.limiter).toMatchObject({ in_use: 24, max_concurrency: 64, reserve_for_control: 8, rps: 3.6, max_rps: 4 });
+    expect(driftwoodAccount.limiter?.max_concurrency).toBe(keyLimiters.reduce((n, l) => n + l.max_concurrency, 0));
+    expect(driftwoodAccount.limiter?.rps).toBeCloseTo(keyLimiters.reduce((n, l) => n + l.rps, 0));
+    expect(driftwoodAccount.limiter?.rate_limited).toBe(keyLimiters.reduce((n, l) => n + l.rate_limited, 0));
+    expect(driftwoodAccount.history.reduce((n, p) => n + p.rate_limited, 0)).toBe(13);
   });
 
   it('read the controller’s workers and tokens as they are sent apart', () => {
@@ -59,6 +74,19 @@ describe('Fleet and Providers schemas', () => {
     expect(() => parseProvidersPage({ ...providersFile, roles: [{ role: 'boss', main: null, fallback: null, rescue: null, state: 'ok' }] })).toThrow(/roles\[0\]\.role/);
     expect(() => parseProvidersPage({ ...providersFile, spend: [{ ...(PROVIDERS.spend[0] as object), state: 'broke' }] })).toThrow(/spend\[0\]\.state/);
     expect(() => parseProvidersPage({ ...providersFile, oversight: null })).toThrow(ProtocolError);
+    const providers = providersFile['providers'] as Record<string, unknown>[];
+    const providerFirst = must(providers[0]);
+    const providerSecond = must(providers[1]);
+    const keys = providerSecond['keys'] as Record<string, unknown>[];
+    const withKey = (patch: Record<string, unknown>): unknown => ({
+      ...providersFile,
+      providers: [providerFirst, { ...providerSecond, keys: [{ ...must(keys[0]), ...patch }] }],
+    });
+    expect(() => parseProvidersPage(withKey({ rate_scope: 'pool' }))).toThrow(/providers\[1\]\.keys\[0\]\.rate_scope/);
+    expect(() => parseProvidersPage(withKey({ sends_reasoning: 'yes' }))).toThrow(/keys\[0\]\.sends_reasoning/);
+    expect(() => parseProvidersPage({ ...providersFile, providers: [{ ...providerFirst, sends_reasoning: 'yes' }] })).toThrow(
+      /providers\[0\]\.sends_reasoning/,
+    );
   });
 });
 

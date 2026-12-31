@@ -4,7 +4,7 @@ use crate::run::gate::{ExecCall, GateError, GateExec};
 use crate::run::host::WorkerLink;
 use crate::run::repo::REPO_TIMEOUT;
 use crate::run::{Caller, RunCtx};
-use crate::sandbox::sandboxes;
+use crate::sandbox::{cannot_sandbox, sandboxes};
 use andaime_core::ToolOutput;
 use andaime_proto::Sandbox;
 use andaime_store::NewExec;
@@ -21,8 +21,6 @@ pub(crate) struct LinkExec {
     ctx: RunCtx,
     link: Arc<dyn WorkerLink>,
     agent: String,
-    /// The worker runs a gate checkout's commands in the checkout's own sandbox.
-    sandboxed: bool,
     deadline: Instant,
 }
 
@@ -31,11 +29,17 @@ impl LinkExec {
         ctx: &RunCtx,
         link: &Arc<dyn WorkerLink>,
         caller: &Caller,
-        worker: &str,
+        _worker: &str,
         deadline: Instant,
     ) -> Self {
-        let sandboxed = sandboxes(link.worker_caps(worker).as_ref());
-        Self { ctx: ctx.clone(), link: Arc::clone(link), agent: caller.agent.clone(), sandboxed, deadline }
+        Self { ctx: ctx.clone(), link: Arc::clone(link), agent: caller.agent.clone(), deadline }
+    }
+
+    /// Whether the worker `worker` runs a gate checkout's commands in the checkout's own sandbox
+    /// now. Read from the link on every call: a worker may reconnect with other capabilities, and
+    /// a call may go to another worker than the one this exec was made for.
+    fn runs_sandboxed(&self, worker: &str) -> bool {
+        sandboxes(self.link.worker_caps(worker).as_ref())
     }
 }
 
@@ -45,8 +49,8 @@ impl GateExec for LinkExec {
         self.link.online()
     }
 
-    fn sandboxed(&self, _worker: &str, dir: &str) -> bool {
-        let plan = self.ctx.settings.sandbox.as_ref().filter(|_| self.sandboxed);
+    fn sandboxed(&self, worker: &str, dir: &str) -> bool {
+        let plan = self.ctx.settings.sandbox.as_ref().filter(|_| self.runs_sandboxed(worker));
         plan.is_some_and(|plan| matches!(plan.gate_sandbox(dir), Ok(Some(_))))
     }
 
@@ -60,9 +64,17 @@ impl GateExec for LinkExec {
         if left < Duration::from_secs(1) {
             return Err(GateError::Worker("the preflight ran out of time".to_owned()));
         }
-        let plan = self.ctx.settings.sandbox.as_ref().filter(|_| self.sandboxed && call.tool != "repo");
-        let sandbox = match (plan, call.cwd.as_deref()) {
-            (Some(plan), Some(dir)) => plan.gate_sandbox(dir).map_err(|e| GateError::Worker(e.to_string()))?,
+        let sandbox = match (self.ctx.settings.sandbox.as_ref(), call.cwd.as_deref()) {
+            (Some(plan), Some(dir)) if call.tool != "repo" => {
+                let chosen = plan.gate_sandbox(dir).map_err(|e| GateError::Worker(e.to_string()))?;
+                if chosen.is_some()
+                    && let Some(caps) = self.link.worker_caps(&call.worker)
+                    && !sandboxes(Some(&caps))
+                {
+                    return Err(GateError::Worker(cannot_sandbox(&call.worker, &caps.sandbox)));
+                }
+                chosen
+            }
             _ => None,
         };
         let exec = NewExec {

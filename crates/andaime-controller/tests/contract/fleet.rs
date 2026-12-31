@@ -68,6 +68,8 @@ fn load() -> Load {
         egress: EgressTotals { allowed: 12, blocked: 1 },
         disk_free_mb: 120_000,
         disk_total_mb: 200_000,
+        disk_free_files: 9_000_000,
+        disk_total_files: 13_000_000,
     }
 }
 
@@ -97,6 +99,7 @@ pub(super) fn fleet() -> FleetData {
         draining: false,
         capabilities: caps,
         load,
+        disk_low: false,
     };
     let (sha256, build) = ("ab".repeat(32), 1_766_390_000);
     let release = Release {

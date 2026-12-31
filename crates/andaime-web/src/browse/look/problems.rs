@@ -30,6 +30,7 @@ pub(super) const PROBLEMS_JS: &str = concat!(
     part!("browser_look"),
     part!("room"),
     part!("cards"),
+    part!("card_rows"),
     part!("sections"),
     part!("twice"),
     part!("alignment"),

@@ -93,7 +93,9 @@
         "id": "w-01",
         "last_seen_at": 1797599999000,
         "load": {
+          "disk_free_files": 9000000,
           "disk_free_mb": 120000,
+          "disk_total_files": 13000000,
           "disk_total_mb": 200000,
           "egress": {
             "allowed": 12,
@@ -161,7 +163,9 @@
         "id": "w-01",
         "last_heartbeat_secs": 2,
         "load": {
+          "disk_free_files": 9000000,
           "disk_free_mb": 120000,
+          "disk_total_files": 13000000,
           "disk_total_mb": 200000,
           "egress": {
             "allowed": 12,

@@ -5,7 +5,7 @@ use crate::claims::tests::{add_agent, dispatch_data, is_active, new_task};
 use crate::claims::{ClaimUpsert, DispatchOutcome};
 use crate::lease::{LeaseClaim, LeasePolicy};
 use crate::testing::store;
-use crate::{LeaseMode, LeasePatch, TaskState};
+use crate::{LeaseMode, LeasePatch, StoreError, TaskState};
 
 #[tokio::test]
 async fn research_waits_for_its_landing_without_a_gate_entry() {
@@ -24,10 +24,10 @@ async fn research_waits_for_its_landing_without_a_gate_entry() {
     let files = vec!["docs/a.md".to_owned()];
     assert!(s.dispatch_task("T-001", "researcher-01", "w-1", dispatch_data(1)).await.unwrap());
     assert!(s.dispatch_task("T-002", "researcher-02", "w-1", dispatch_data(1)).await.unwrap());
-    let other = s.hold_research(run, "T-001", "researcher-02", &status, &files).await.unwrap();
+    let other = s.hold_research(run, "T-001", "researcher-02", &status, &files, LeasePolicy::Legacy).await.unwrap();
     assert_eq!(other, FinishOutcome::NotYours);
-    for (task, agent) in [("T-001", "researcher-01"), ("T-002", "researcher-02")] {
-        let held = s.hold_research(run, task, agent, &status, &files).await.unwrap();
+    for (task, agent, file) in [("T-001", "researcher-01", "docs/a.md"), ("T-002", "researcher-02", "docs/b.md")] {
+        let held = s.hold_research(run, task, agent, &status, &[file.to_owned()], LeasePolicy::Legacy).await.unwrap();
         assert_eq!(held, FinishOutcome::Done(Vec::new()));
     }
     let row = s.task("T-001").await.unwrap().unwrap();
@@ -142,4 +142,47 @@ async fn narrowing_a_research_task_to_read_only_releases_its_claim_and_blank_ent
     .await
     .unwrap();
     assert!(s.claim_rows(run).await.unwrap().is_empty(), "no empty claim row is stored");
+}
+
+#[tokio::test]
+async fn hold_research_refuses_files_outside_a_lease_narrowed_while_the_task_ran() {
+    let (_d, s) = store().await;
+    let run = s.current_run("p").await.unwrap().id;
+    add_agent(&s, run, "researcher-01").await;
+    s.add_tasks(run, vec![new_task("r", "research", &["docs/**"])]).await.unwrap().unwrap();
+    assert_eq!(
+        s.dispatch_task_leased("T-001", "researcher-01", "w-1", dispatch_data(1), LeasePolicy::Legacy).await.unwrap(),
+        DispatchOutcome::Claimed
+    );
+    // A concurrent narrow while the commit runs leaves the stored lease at docs/a.md only.
+    s.narrow_lease(
+        run,
+        "T-001",
+        0,
+        &LeasePatch { files: Some(vec!["docs/a.md".into()]), ..Default::default() },
+        LeasePolicy::Legacy,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let status = serde_json::json!({"summary": "s"});
+    let err = s
+        .hold_research(run, "T-001", "researcher-01", &status, &["docs/b.md".to_owned()], LeasePolicy::Legacy)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::LeaseOutside { ref files } if files == "docs/b.md"), "{err:?}");
+    let row = s.task("T-001").await.unwrap().unwrap();
+    assert_eq!(row.state, TaskState::Running, "the refused hold changed nothing");
+    assert!(row.data.actual_files.is_empty());
+    assert!(s.research_waiting(run).await.unwrap().is_empty());
+
+    // A file inside the narrowed lease still holds.
+    assert_eq!(
+        s.hold_research(run, "T-001", "researcher-01", &status, &["docs/a.md".to_owned()], LeasePolicy::Legacy)
+            .await
+            .unwrap(),
+        FinishOutcome::Done(Vec::new())
+    );
+    let row = s.task("T-001").await.unwrap().unwrap();
+    assert_eq!((row.state, row.data.actual_files), (TaskState::Gate, vec!["docs/a.md".to_owned()]));
 }

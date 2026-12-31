@@ -342,6 +342,71 @@ async fn searxng_is_paced_at_one_request_a_second() {
 }
 
 #[tokio::test]
+async fn a_redirect_to_another_origin_is_neither_followed_nor_given_the_keys() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener_a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_a = listener_a.local_addr().unwrap();
+    let listener_b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_b = listener_b.local_addr().unwrap();
+    let target = format!("http://{addr_b}/elsewhere");
+    let seen_a = tokio::spawn(async move {
+        let (mut stream, _) = listener_a.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut buf).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            request.extend_from_slice(&buf[..n]);
+        }
+        let response =
+            format!("HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        stream.write_all(response.as_bytes()).await.unwrap();
+        stream.shutdown().await.unwrap();
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    let seen_b = Arc::new(StdMutex::new(Vec::<String>::new()));
+    let b = {
+        let seen_b = Arc::clone(&seen_b);
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener_b.accept().await {
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                }
+                seen_b.lock().unwrap().push(String::from_utf8_lossy(&request).into_owned());
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await;
+            }
+        })
+    };
+    let http = ReqwestHttp::new().unwrap();
+    let request = Request {
+        url: Url::parse(&format!("http://{addr_a}/v1/search")).unwrap(),
+        headers: vec![
+            ("X-API-Key".to_owned(), "gateway-secret".to_owned()),
+            ("X-Subscription-Token".to_owned(), "brave-secret".to_owned()),
+        ],
+    };
+    let response = http.get(&request).await.unwrap();
+    assert_eq!(response.status, 302, "the redirect is answered as it is");
+    let asked_a = seen_a.await.unwrap();
+    let lower = asked_a.to_ascii_lowercase();
+    assert!(lower.contains("x-api-key: gateway-secret"), "{asked_a}");
+    assert!(lower.contains("x-subscription-token: brave-secret"), "{asked_a}");
+    // Give a wrongly followed redirect time to arrive, then check the target saw no request at all.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let asked_b = seen_b.lock().unwrap().clone();
+    assert!(asked_b.is_empty(), "the redirect target got the request: {asked_b:?}");
+    b.abort();
+}
+
+#[tokio::test]
 async fn a_searxng_gateway_is_asked_with_its_key_over_http() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

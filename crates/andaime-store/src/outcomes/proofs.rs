@@ -70,6 +70,25 @@ impl Store {
         self.db.read(move |c| Ok(version(c, &project, &outcome)?.filter(|(_, body)| !body.is_null()))).await
     }
 
+    /// When the proof that an outcome has was kept.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn proof_kept_at(&self, project: &str, outcome: &str) -> Result<Option<i64>, StoreError> {
+        let (project, outcome) = (project.to_owned(), outcome.to_owned());
+        self.db
+            .read(move |c| {
+                query_one(
+                    c,
+                    "SELECT at FROM proofs WHERE project = ?1 AND outcome = ?2 ORDER BY version DESC LIMIT 1",
+                    params![project, outcome],
+                    |r| r.get(0),
+                    "read when a proof was kept",
+                )
+            })
+            .await
+    }
+
     /// The project's recipe as it was in `version`.
     ///
     /// # Errors

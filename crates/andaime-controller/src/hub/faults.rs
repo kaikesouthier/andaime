@@ -13,6 +13,7 @@ use super::{Hub, HubError, HubEvent};
 use andaime_core::ToolOutput;
 use andaime_store::{Level, NewEvent, now_ms};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::sync::PoisonError;
 
 /// Faults kept per worker.
@@ -24,9 +25,17 @@ const FAULT_THRESHOLD: usize = 2;
 /// The hub and the caller that asked for a call both report its failure: two reports of one
 /// code from one source this close together are one fault.
 const SAME_FAULT_MS: i64 = 5_000;
+/// A full disk is one episode this long: queued calls failing on the same full worker for a
+/// minute are one fault, however many agents made them.
+const FULL_EPISODE_MS: i64 = 60_000;
 /// First quarantine: 15 minutes; doubles per strike up to six hours.
 const QUARANTINE_BASE_MS: i64 = 15 * 60_000;
 const QUARANTINE_MAX_MS: i64 = 6 * 60 * 60_000;
+/// How long a disk-full report keeps a worker out of new work before the heartbeat alone decides.
+const DISK_LOW_MS: i64 = 5 * 60_000;
+/// The code of a full disk: a worker's capacity, not its health, so repeated calls on one full
+/// worker are one fault episode, and the next heartbeat confirms when the disk has room again.
+pub const FS_FULL: &str = "fs_full";
 
 /// A classified fault: its stable code and whether it points at the worker rather than the task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,22 +222,56 @@ pub fn informative_line(content: &str) -> String {
     line.chars().take(300).collect()
 }
 
-/// The worker faults of the last [`FAULT_WINDOW_MS`] in `ledger`, each counted once however
-/// many callers reported it.
-fn distinct_faults(ledger: &[Value], now: i64) -> Vec<&Value> {
+/// The worker faults of the last [`FAULT_WINDOW_MS`] after `fresh_after` in `ledger`, each
+/// counted once however many callers reported it.
+///
+/// One failure reported twice by one source inside [`SAME_FAULT_MS`] is one fault; a stream of
+/// repeats stays one until it pauses for longer than that. A full disk is one episode per
+/// [`FULL_EPISODE_MS`] whoever its calls belonged to: many queued calls failing on the same full
+/// worker are the worker's state, not many faults.
+fn distinct_faults(ledger: &[Value], now: i64, fresh_after: i64) -> Vec<&Value> {
     let at = |f: &Value| f.get("at").and_then(Value::as_i64).unwrap_or(0);
+    let mut candidates: Vec<&Value> = ledger
+        .iter()
+        .filter(|fault| {
+            let at = at(fault);
+            at > fresh_after
+                && now.saturating_sub(at) <= FAULT_WINDOW_MS
+                && fault.get("worker_fault").and_then(Value::as_bool) == Some(true)
+                // A ledger from before `worker_lost` was taken off the list still holds some.
+                && fault.get("code").and_then(Value::as_str).is_some_and(is_hard_fault)
+        })
+        .collect();
+    // Concurrent reports can be appended out of their `at` order; count them in time order.
+    candidates.sort_by_key(|f| at(f));
     let mut faults: Vec<&Value> = Vec::new();
-    for fault in ledger {
-        let counts = now.saturating_sub(at(fault)) <= FAULT_WINDOW_MS
-            && fault.get("worker_fault").and_then(Value::as_bool) == Some(true)
-            // A ledger from before `worker_lost` was taken off the list still holds some.
-            && fault.get("code").and_then(Value::as_str).is_some_and(is_hard_fault);
-        let known = faults.iter().any(|f| {
-            f.get("code") == fault.get("code")
-                && f.get("source") == fault.get("source")
-                && at(fault).saturating_sub(at(f)) <= SAME_FAULT_MS
+    // The latest report of each (code, source) cluster, so a steady stream of repeats is one fault.
+    let mut last: Vec<(&str, &str, i64)> = Vec::new();
+    let mut last_full: Option<i64> = None;
+    for fault in candidates {
+        let code = fault.get("code").and_then(Value::as_str).unwrap_or_default();
+        let source = fault.get("source").and_then(Value::as_str).unwrap_or_default();
+        let when = at(fault);
+        if code == FS_FULL {
+            if let Some(prev) = last_full
+                && when.abs_diff(prev) <= FULL_EPISODE_MS.unsigned_abs()
+            {
+                last_full = Some(prev.max(when));
+                continue;
+            }
+            last_full = Some(when);
+            faults.push(fault);
+            continue;
+        }
+        let known = last.iter_mut().position(|(c, s, last_at)| {
+            *c == code && *s == source && when.abs_diff(*last_at) <= SAME_FAULT_MS.unsigned_abs()
         });
-        if counts && !known {
+        if let Some(i) = known
+            && let Some((_, _, last_at)) = last.get_mut(i)
+        {
+            *last_at = (*last_at).max(when);
+        } else {
+            last.push((code, source, when));
             faults.push(fault);
         }
     }
@@ -238,6 +281,43 @@ fn distinct_faults(ledger: &[Value], now: i64) -> Vec<&Value> {
 impl Hub {
     pub(super) fn quarantine_map(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, i64>> {
         self.quarantine.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn disk_low_map(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
+        self.disk_full.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers that `worker_id` just found its disk full, so no new session, checkout or gate
+    /// call goes there before the next heartbeat says it has room again.
+    pub(super) fn mark_disk_full(&self, worker_id: &str) {
+        let now = now_ms();
+        let mut map = self.disk_low_map();
+        let active = map.get(worker_id).is_some_and(|at| now.saturating_sub(*at) < DISK_LOW_MS);
+        map.insert(worker_id.to_owned(), now);
+        drop(map);
+        if !active {
+            self.emit(HubEvent::Workers);
+        }
+    }
+
+    /// A heartbeat reporting room on the disk clears the early hold a full-disk report set.
+    pub(super) fn clear_disk_low(&self, worker_id: &str) {
+        self.disk_low_map().remove(worker_id);
+    }
+
+    /// Whether a recent write found `worker_id`'s disk full (before a heartbeat confirms room).
+    #[must_use]
+    pub fn worker_disk_low(&self, worker_id: &str) -> bool {
+        let now = now_ms();
+        let mut map = self.disk_low_map();
+        match map.get(worker_id).copied() {
+            Some(at) if now.saturating_sub(at) < DISK_LOW_MS => true,
+            Some(_) => {
+                map.remove(worker_id);
+                false
+            }
+            None => false,
+        }
     }
 
     /// Whether the cached quarantine for `worker_id` is still active (synchronous: used by
@@ -292,6 +372,10 @@ impl Hub {
     ) {
         let now = now_ms();
         let code = canonical_code(code);
+        if code == FS_FULL {
+            // The disk is full now: no new work goes there until a heartbeat reports room again.
+            self.mark_disk_full(worker_id);
+        }
         // Only hard faults (corruption, unreadable git data, disk, permissions) accuse the
         // worker; softer repo errors stay in the ledger for diagnosis only.
         let worker_fault = worker_fault && is_hard_fault(code);
@@ -319,7 +403,11 @@ impl Hub {
         if self.worker_quarantined(worker_id).await {
             return;
         }
-        let faults = distinct_faults(&ledger, now);
+        // A quarantine that ended by itself left its record with the end of the window: faults
+        // reported while it was quarantined are stale and do not count toward the next one.
+        let previous = self.store.worker_quarantine(worker_id).await.ok().flatten();
+        let fresh_after = previous.as_ref().and_then(|p| p.get("until_ms").and_then(Value::as_i64)).unwrap_or(0);
+        let faults = distinct_faults(&ledger, now, fresh_after);
         if faults.len() < FAULT_THRESHOLD {
             return;
         }
@@ -327,7 +415,6 @@ impl Hub {
         if self.worker_quarantined(worker_id).await {
             return;
         }
-        let previous = self.store.worker_quarantine(worker_id).await.ok().flatten();
         let strikes = previous
             .as_ref()
             .and_then(|p| p.get("strikes").and_then(Value::as_u64))
@@ -374,13 +461,17 @@ impl Hub {
         }
     }
 
-    /// Clears a worker's quarantine (after verified repair or an owner undrain) and records an
-    /// event. Does nothing when the worker is not quarantined.
+    /// Clears a worker's quarantine and its old fault ledger (after verified repair or an owner
+    /// undrain), so faults from before do not quarantine it again without fresh ones. Records an
+    /// event when it was quarantined.
     pub async fn clear_worker_quarantine(&self, worker_id: &str, why: &str) {
         let had = self.worker_quarantined(worker_id).await;
         self.quarantine_map().remove(worker_id);
         if let Err(e) = self.store.set_worker_quarantine(worker_id, None).await {
             tracing::warn!(worker = %worker_id, error = %e, "could not clear a worker quarantine");
+        }
+        if let Err(e) = self.store.clear_worker_faults(worker_id).await {
+            tracing::warn!(worker = %worker_id, error = %e, "could not clear a worker's fault ledger");
         }
         if had {
             self.event(NewEvent {
@@ -475,14 +566,32 @@ mod tests {
             fault(1_020, "io_error", "builder-01"),
             fault(2_000, "worker_lost", "builder-01"),
         ];
-        assert_eq!(distinct_faults(&ledger, 3_000).len(), 1, "the hub and the caller both report it");
+        assert_eq!(distinct_faults(&ledger, 3_000, 0).len(), 1, "the hub and the caller both report it");
         let ledger = [
             fault(1_000, "io_error", "builder-01"),
             fault(1_020, "io_error", "builder-02"),
             fault(1_000 + SAME_FAULT_MS + 1, "io_error", "builder-01"),
         ];
-        assert_eq!(distinct_faults(&ledger, 7_000).len(), 3);
-        assert!(distinct_faults(&ledger, 7_000 + FAULT_WINDOW_MS).is_empty(), "old faults no longer count");
+        assert_eq!(distinct_faults(&ledger, 7_000, 0).len(), 3);
+        assert!(distinct_faults(&ledger, 7_000 + FAULT_WINDOW_MS, 0).is_empty(), "old faults no longer count");
+        // A steady stream of reports of one failure stays one fault, not one per SAME_FAULT_MS.
+        let stream: Vec<Value> =
+            [0, 4_000, 8_000, 12_000].iter().map(|at| fault(1_000 + at, "io_error", "builder-01")).collect();
+        assert_eq!(distinct_faults(&stream, 20_000, 0).len(), 1, "reports less than {SAME_FAULT_MS} apart");
+        // A full disk is one episode per minute, whoever the queued calls belonged to; another
+        // episode later counts again.
+        let full = [
+            fault(1_000, "fs_full", "builder-01"),
+            fault(1_100, "fs_full", "builder-02"),
+            fault(6_000, "fs_full", "gate"),
+            fault(7_000, "io_error", "builder-03"),
+        ];
+        assert_eq!(distinct_faults(&full, 8_000, 0).len(), 2, "one disk-full episode and the other fault");
+        let again = [fault(1_000, "fs_full", "builder-01"), fault(1_000 + FULL_EPISODE_MS + 1, "fs_full", "gate")];
+        assert_eq!(distinct_faults(&again, 70_000, 0).len(), 2, "a second episode later counts as fresh");
+        // Faults at or before a fresh window (a quarantine that just ended) are stale.
+        assert_eq!(distinct_faults(&full, 8_000, 2_000).len(), 2, "after the old disk-full report");
+        assert!(distinct_faults(&full, 8_000, 7_500).is_empty(), "nothing fresh yet");
     }
 
     #[test]

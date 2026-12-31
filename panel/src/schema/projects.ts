@@ -5,7 +5,7 @@ import { bool, num, parse, str } from './check.ts';
 import type { Schema } from './check.ts';
 import { PROJECT_ROLE } from './people.ts';
 
-export const PROJECT_STATUS = { oneOf: ['running', 'paused', 'created', 'done', 'archived', 'error'] } as const;
+export const PROJECT_STATUS = { oneOf: ['running', 'starting', 'paused', 'stopping', 'created', 'done', 'archived', 'error'] } as const;
 
 export const PROJECT_SUMMARY_SCHEMA = {
   object: {

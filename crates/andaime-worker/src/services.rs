@@ -268,6 +268,11 @@ impl Relay {
         Some((base, settings))
     }
 
+    /// Lets go of the package mirror's oldest files when the disk needs the room.
+    pub(crate) async fn trim_packages(&self) {
+        self.packages.trim().await;
+    }
+
     /// The package mirror's answer.
     async fn mirrored(&self, request: Request<Incoming>) -> Response<Answer> {
         let (head, body) = request.into_parts();

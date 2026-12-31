@@ -62,14 +62,17 @@ impl Session {
         let nobodys_fault = matches!(&collected, Collected::Failed { error, .. } if is_nobodys_fault(error));
         let cut = self.was_cut(route, *sent, &collected).or_else(|| self.lost_a_part(route, *sent, &collected));
         if !sent.pictures {
-            self.count_prompt(&collected, taken_for);
+            self.count_prompt(asked, &collected, taken_for);
         }
         let outcome = cut.map_or_else(|| reply::classify(collected), Err);
         if outcome.is_err() || ctl.abort.is_cancelled() {
             self.journal.streaming(Streaming::Dropped);
         }
         if let Some(u) = billed {
-            self.journal.usage(self.spec.role.usage_role(), route.provider.id(), &route.model, &u).await;
+            let key = self.caller.key(route.provider.id());
+            self.journal
+                .usage(self.spec.role.usage_role(), route.provider.id(), &route.model, key.as_deref(), &u)
+                .await;
         }
         if ctl.abort.is_cancelled() {
             return Tried::Stopped;
@@ -83,13 +86,13 @@ impl Session {
         })
     }
 
-    /// Keeps what the prompt came to, for the count of the next one.
-    fn count_prompt(&mut self, collected: &Collected, taken_for: u64) {
+    /// Keeps what the prompt came to, for the count of the next one on the same route.
+    fn count_prompt(&mut self, asked: &Asked<'_>, collected: &Collected, taken_for: u64) {
         if let Collected::Done(reply) = collected
             && let Some(usage) = reply.usage
             && taken_for >= COUNTED_FROM
         {
-            self.counted = Some((taken_for, usage.input_tokens));
+            self.counted.insert(asked.route.counted_key(), (taken_for, usage.input_tokens));
         }
     }
 

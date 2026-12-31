@@ -49,7 +49,7 @@ pub(super) struct Back {
 }
 
 /// Whether a writer says in its reason that there is nothing to mend. It is told to begin with the first of these.
-fn says_it_is_right(reason: &str) -> bool {
+pub(in crate::run::prove) fn says_it_is_right(reason: &str) -> bool {
     let reason = reason.to_lowercase();
     ["test is right", "recipe is right", "test is correct"].iter().any(|words| reason.contains(words))
 }

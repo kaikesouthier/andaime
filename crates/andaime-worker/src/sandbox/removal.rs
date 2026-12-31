@@ -37,6 +37,40 @@ impl Sandboxes {
         removed
     }
 
+    /// Removes the containers of agents that have had no call for `idle`. A gate checkout's, one
+    /// whose cleanup is not confirmed, and one whose agent's lock is held stay. The agents'
+    /// folders stay, and the next call makes a container again. Returns how many went.
+    pub async fn sweep_idle_agents(&self, idle: Duration) -> usize {
+        let ours = match self.list().await {
+            Ok(ours) => ours,
+            Err(e) => {
+                tracing::warn!(error = %e, "could not list the agent sandboxes");
+                return 0;
+            }
+        };
+        let quiet = |name: &str| lock(&self.used).get(name).is_none_or(|used| used.elapsed() >= idle);
+        let mut removed = 0;
+        for name in ours {
+            if self.is_gate(&name) || self.is_dirty(&name) || !quiet(&name) {
+                continue;
+            }
+            let Ok(held) = self.lock_of(&name).try_write_owned() else { continue };
+            // A call that used the container while it was looked at has just touched it.
+            if !quiet(&name) {
+                continue;
+            }
+            match self.docker.remove(&self.container_name(&name)).await {
+                Ok(()) => {
+                    self.forget(&name);
+                    removed += 1;
+                }
+                Err(e) => tracing::warn!(agent = %name, error = %e, "could not remove an idle agent's sandbox"),
+            }
+            drop(held);
+        }
+        removed
+    }
+
     /// The container of `name` is gone, and with it every process in it.
     fn forget(&self, name: &str) {
         lock(&self.used).remove(name);

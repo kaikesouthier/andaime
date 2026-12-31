@@ -4,6 +4,7 @@
 //! It happens as when the fault was found, in a copy without a network ([`trial::tried`]). A script shows what
 //! happens, not that it is wrong, so nobody is held up by one more than once.
 
+use super::Recipe;
 use super::critic::{Faults, faults_of};
 use super::round::idle_first;
 use super::trial::{self, Again, At, Probe, Still};
@@ -21,6 +22,9 @@ use std::sync::Arc;
 /// How often a task may have its scripts run before `finish`.
 pub(super) const TRIES: u32 = 8;
 
+/// The most shown of a command of the recipe, in characters.
+const COMMAND: usize = 300;
+
 /// What is kept of a task that mends such faults.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,6 +34,10 @@ struct Kept {
     gone_at: String,
     /// `finish` refused once.
     refused: bool,
+    /// Something of it was gone at the last `prove`, and something still happened.
+    partly: bool,
+    /// Its builder wanted to give it back all the same, and heard what would be lost.
+    held: bool,
 }
 
 fn key(ctx: &RunCtx, task: &TaskRow) -> String {
@@ -104,13 +112,45 @@ async fn answer(
     if seen.iter().all(|(_, still)| *still == Still::Gone) {
         commit.clone_into(&mut kept.gone_at);
     }
+    kept.partly = seen.iter().any(|(_, still)| *still == Still::Gone) && kept.gone_at != commit;
     keep(ctx, task, &kept).await?;
     let next = if seen.iter().any(|(_, still)| *still == Still::There) {
-        format!("Mend what still happens, then call `prove` again: {} runs are left.", TRIES.saturating_sub(kept.tries))
+        let how = super::recipe(ctx).await?.map(|(_, recipe)| starts(&recipe)).unwrap_or_default();
+        let left = TRIES.saturating_sub(kept.tries);
+        format!("{how}Mend what still happens, then call `prove` again: {left} runs are left.")
     } else {
         "See that a test of your own covers each of them, then call `finish`.".to_owned()
     };
     Ok(HostResult::ok(format!("The machine ran the scripts of your task on your work:\n{}\n{next}", told(&seen))))
+}
+
+/// What `finish` answers, once, to whoever gives `task` back although they mended a part of it. Seen live: three
+/// builders in a row closed the same hole and gave their work back for the script of another one, so none of it landed.
+///
+/// # Errors
+/// The store failed.
+pub(crate) async fn gives_up(ctx: &RunCtx, task: &TaskRow) -> Result<Option<HostResult>, StoreError> {
+    let mut kept = kept(ctx, task).await?;
+    if kept.held || !kept.partly {
+        return Ok(None);
+    }
+    kept.held = true;
+    keep(ctx, task, &kept).await?;
+    Ok(Some(HostResult::error(
+        "Error: a part of what this task is to mend is gone with your work, and all of that would be lost. A script \
+         that still shows its fault holds nobody up. See that your own tests pass, then call `finish` with `outcome` = \
+         `done`, and say in `done` what is mended, what is not, and why a script does not say what it should. Give the \
+         task back only if what you have must not land.",
+    )))
+}
+
+/// Whether the builder of `task` handed it in though they had heard that some of it still happens: they say that it
+/// has to be so, or that the script does not tell.
+///
+/// # Errors
+/// The store failed.
+pub(super) async fn stands_by_it(ctx: &RunCtx, task: &TaskRow) -> Result<bool, StoreError> {
+    Ok(kept(ctx, task).await?.refused)
 }
 
 /// What `finish` answers, once, when the work on `task`, pushed as `commit`, still has a fault that it is to mend.
@@ -178,6 +218,24 @@ async fn on(
         tracing::warn!(task = %task.id, %worker, %error, "could not queue a checkout for cleanup");
     }
     seen
+}
+
+/// How the machine makes and starts the product. Seen live: a builder mended four faults in one of two copies of the
+/// same program, had them tried eight times and gave up, for the machine starts the other copy.
+fn starts(recipe: &Recipe) -> String {
+    let of = |command: &str| repo::first_line(command.trim()).chars().take(COMMAND).collect::<String>();
+    let mut s = String::from("The machine ");
+    if !recipe.build.trim().is_empty() {
+        let _ = write!(s, "builds it with `{}` and ", of(&recipe.build));
+    }
+    let all: Vec<String> = recipe.start.iter().map(|service| format!("`{}`", of(&service.start))).collect();
+    let _ = writeln!(
+        s,
+        "starts {}. Does something still happen that you see gone in your own copy? Then follow these to the file that \
+         really runs: another copy of what you changed may be the one.",
+        all.join(", ")
+    );
+    s
 }
 
 /// What became of each fault, one line each.

@@ -269,3 +269,39 @@ fn causes_map_to_classes_and_only_task_faults_charge_the_task() {
         assert!(!class.charges_task(), "{class:?}");
     }
 }
+
+#[test]
+fn non_task_faults_are_bounded_and_baseline_is_never_bounded_like_one() {
+    for cause in [
+        "infra",
+        "env_command_not_found",
+        "env_missing_module",
+        "env_toolchain",
+        "env_changed",
+        "worker_fault",
+        "worker_lost_checkout",
+        "worker_gone",
+        "audit_unavailable",
+        "everybodys_tests",
+    ] {
+        assert!(bounds_retries(cause), "{cause}");
+        assert!(!class_of(cause).charges_task(), "{cause} never charges the task");
+    }
+    for cause in [
+        "baseline_red_main",
+        "check",
+        "done_test",
+        "conflict",
+        "audit",
+        "audit_no_verdict",
+        "plan_changed",
+        "task_branch_changed",
+        "worker_conflict",
+        "below_moved",
+        "below_fails",
+        "main_moved_external",
+        "packet_invalid_noop_done_test",
+    ] {
+        assert!(!bounds_retries(cause), "{cause}");
+    }
+}

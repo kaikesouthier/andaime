@@ -71,7 +71,7 @@ pub fn current_share() -> Share {
 }
 
 /// The rank of a request that is made in no [`at_rank`] scope.
-const USUAL_RANK: u32 = 2;
+const USUAL_RANK: u32 = 3;
 
 tokio::task_local! {
     static RANK: u32;
@@ -95,7 +95,7 @@ pub(crate) fn current_rank() -> u32 {
 }
 
 /// Whose turn it is among the shares of one queue. Every turn moves its share on by
-/// `1 / weight`, and the share that is furthest behind goes next.
+/// `cost / weight`, and the share that is furthest behind goes next.
 ///
 /// A share that asked for nothing for a while comes back where the queue is now: it is not paid
 /// back for turns it did not want, and it does not wait behind those who had them.
@@ -114,10 +114,15 @@ impl Turns {
         self.next.get(share).map_or(self.now, |next| next.max(self.now))
     }
 
-    /// Gives `share` its turn.
+    /// Gives `share` its turn, where one turn is worth as much as another.
     pub fn take(&mut self, share: &Share) {
+        self.take_worth(share, 1.0);
+    }
+
+    /// Gives `share` a turn that is worth `cost`.
+    pub fn take_worth(&mut self, share: &Share, cost: f64) {
         self.now = self.at(&share.name);
-        self.next.insert(Arc::clone(&share.name), self.now + share.weight.recip());
+        self.next.insert(Arc::clone(&share.name), self.now + cost / share.weight);
         let now = self.now;
         self.next.retain(|_, next| *next > now);
     }

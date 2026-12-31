@@ -30,7 +30,7 @@ impl Critic {
             Said::Used(found) => {
                 judged.used(&found, look.of.quiet());
                 if !found.probes.is_empty() {
-                    if let Some(task) = self.ask(look, look.of.shown(&found.probes, None)).await? {
+                    if let Some(task) = self.ask(look, look.of.shown(&found.probes)).await? {
                         judged.over = false;
                         judged.rounds += 1;
                         (judged.quiet, judged.back) = (0, 0);

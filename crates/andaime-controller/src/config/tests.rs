@@ -81,6 +81,7 @@ fn the_example_file_is_valid() {
     // The example spells out the measured defaults, so the two cannot drift apart.
     assert_eq!(bulk.limits, Limits { reserve_for_control: 4, ..Limits::default() });
     assert_eq!(c.providers["deepseek"].lane, Lane::Control);
+    assert!(c.providers["deepseek"].send_reasoning);
     assert_eq!(c.accounts().keys().collect::<Vec<_>>(), ["bulk", "deepseek"]);
     // Every profile its clusters name is defined; sandboxes stay off until the owner turns them on.
     let profiles = c.profiles().unwrap();
@@ -141,6 +142,7 @@ fn the_linkshort_example_is_valid() {
     let c = Config::parse(include_str!("../../../../examples/linkshort/andaime.toml")).unwrap();
     assert_eq!(c.project.exclude_workers, ["w-01"]);
     assert_eq!((c.providers["bulk"].streams, c.providers["deepseek"].streams), (24, 4));
+    assert!(c.providers["deepseek"].send_reasoning);
     let b = &c.budget["deepseek"];
     assert_eq!((b.target_dollars_per_day, b.cap_dollars_per_day), (2.0, 5.0));
     for role in [ModelRole::Overseer, ModelRole::Desk, ModelRole::Master, ModelRole::Watchdog] {

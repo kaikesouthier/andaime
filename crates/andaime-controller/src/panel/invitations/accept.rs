@@ -8,7 +8,9 @@ use crate::panel::error::{ApiError, store_bad};
 use crate::panel::login::login_actor;
 use crate::panel::views::user_json;
 use crate::serve::Peer;
-use andaime_store::{AuditOutcome, GlobalRole, InvitationOutcome, InvitationRow, NewUser, ProjectRole, UserRow};
+use andaime_store::{
+    AuditOutcome, GlobalRole, InvitationOutcome, InvitationRow, NewPassword, NewUser, ProjectRole, UserRow,
+};
 use axum::extract::State;
 use axum::http::{Extensions, HeaderMap, Method};
 use axum::{Extension, Json};
@@ -45,13 +47,16 @@ pub(in crate::panel) async fn accept_invitation(
     let token_hash = andaime_store::hash_secret(token);
     let invitation = open_invitation(&st, &token_hash).await?;
     let existing = signed_in(&st, &headers).await?;
-    let user = match &existing {
-        Some(principal) => own_account(principal, &invitation)?,
-        None => guest.new_account(&body, &invitation).await?,
+    let (user, outcome) = match &existing {
+        Some(principal) => {
+            let user = own_account(principal, &invitation)?;
+            let outcome = st.store.accept_invitation(&token_hash, &user).await.map_err(store_bad)?;
+            (user, outcome)
+        }
+        None => guest.accept_as_new(&body, &invitation, &token_hash).await?,
     };
-    let outcome = st.store.accept_invitation(&token_hash, &user).await.map_err(store_bad)?;
     let InvitationOutcome::Accepted(accepted) = outcome else {
-        guest.turn_away(&invitation, existing.is_none().then_some(user.as_str())).await;
+        guest.turn_away(&invitation).await;
         return Err(invalid());
     };
     let user_row = st.store.user_by_id(&user).await?.ok_or(ApiError::Internal)?;
@@ -107,8 +112,14 @@ struct Guest<'a> {
 }
 
 impl Guest<'_> {
-    /// Makes the account that `body` asks for, if the invitation is meant for it. Returns its id.
-    async fn new_account(&self, body: &AcceptInvitationBody, invitation: &InvitationRow) -> Result<String, ApiError> {
+    /// Accepts the invitation with the account that `body` asks for, if it is meant for it. Returns the id of the
+    /// account, which exists only if the invitation was accepted.
+    async fn accept_as_new(
+        &self,
+        body: &AcceptInvitationBody,
+        invitation: &InvitationRow,
+        token_hash: &str,
+    ) -> Result<(String, InvitationOutcome), ApiError> {
         let st = self.st;
         let username = body.username.as_deref().ok_or_else(invalid)?;
         let display_name = body.display_name.as_deref().unwrap_or(username);
@@ -122,30 +133,26 @@ impl Guest<'_> {
         st.login_gate.check(self.ip, Instant::now()).map_err(ApiError::TooManyAttempts)?;
         let hashed = password::hash_password(pw).await?;
         let id = ulid::Ulid::new().to_string().to_ascii_lowercase();
-        let created = st
-            .store
-            .create_user(NewUser {
-                id: &id,
-                username,
-                display_name: display_name.trim(),
-                email: body.email.as_deref().or(invitation.email.as_deref()),
-                global_role: GlobalRole::Member,
-                metadata: "{}",
-            })
-            .await
-            .map_err(|_| invalid())?;
-        st.store.set_password_hash(&created.id, &hashed.phc, hashed.algorithm, &hashed.params).await?;
-        Ok(created.id)
+        let account = NewUser {
+            id: &id,
+            username,
+            display_name: display_name.trim(),
+            email: body.email.as_deref().or(invitation.email.as_deref()),
+            global_role: GlobalRole::Member,
+            metadata: "{}",
+        };
+        let password = NewPassword { phc: &hashed.phc, algorithm: hashed.algorithm, params: &hashed.params };
+        let outcome = st.store.accept_invitation_as_new(token_hash, account, password).await.map_err(|error| {
+            // Whoever asks does not learn that a name is taken.
+            tracing::warn!(invitation = %invitation.id, %error, "an invitation could not be accepted with a new account");
+            invalid()
+        })?;
+        Ok((id, outcome))
     }
 
-    /// Records that the invitation was not theirs to accept after all. An account that was `created` for it is
-    /// closed again.
-    async fn turn_away(&self, invitation: &InvitationRow, created: Option<&str>) {
+    /// Records that the invitation was not theirs to accept after all.
+    async fn turn_away(&self, invitation: &InvitationRow) {
         let st = self.st;
-        if let Some(user) = created {
-            let _ = st.store.disable_user(user).await;
-            let _ = st.store.revoke_user_sessions(user).await;
-        }
         let _ = st.login_gate.fail(self.ip, Instant::now());
         record_audit(
             st,

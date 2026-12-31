@@ -10,6 +10,7 @@ use andaime_controller::Controller;
 use andaime_controller::config::{Config, Env};
 use andaime_controller::hub::Hub;
 use andaime_controller::run::gate::{ExecCall, GateError, GateExec, HubExec};
+use andaime_proto::{Capabilities, PROTOCOL_VERSION, WorkerMsg};
 use rustls::pki_types::ServerName;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -247,6 +248,132 @@ async fn a_revoked_worker_gets_no_calls_and_its_open_calls_fail() {
     assert!(failed["output"]["content"].as_str().unwrap().contains("revoked"), "{failed}");
     let (s, body) = panel.post(&format!("/api/workers/{id}/exec"), json!({"tool": "list"})).await;
     assert_eq!(s, 400, "{body}");
+    stop(ctl, &shutdown).await;
+}
+
+/// A worker that is still connected when the owner revokes it loses its connection and its
+/// waiting call at once; nothing new is accepted or stored open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connected_revoked_worker_is_dropped_and_its_waiting_call_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctl, shutdown) = start(dir.path()).await;
+    let panel = Panel::new(&ctl);
+    let token = panel.token().await;
+    let worker = tokio::spawn(andaime_worker::run(worker_config(&ctl, dir.path(), "w", &token), shutdown.clone()));
+    until(&ctl.hub, "online", async |h| h.live_workers().len() == 1).await;
+    let id = ctl.hub.live_workers()[0].id.clone();
+
+    // While it drains, the call waits: the worker is connected but takes no work.
+    let (s, _) = panel.post(&format!("/api/workers/{id}/drain"), json!({"on": true})).await;
+    assert_eq!(s, 200);
+    let (s, row) = panel.post(&format!("/api/workers/{id}/exec"), json!({"tool": "list"})).await;
+    assert_eq!(s, 202);
+    let exec_id = row["id"].as_str().unwrap().to_owned();
+    assert_eq!(panel.get(&format!("/api/execs/{exec_id}")).await["exec"]["state"], "queued");
+
+    let (s, _) = panel.post(&format!("/api/workers/{id}/revoke"), json!({})).await;
+    assert_eq!(s, 200);
+    let failed = panel.get(&format!("/api/execs/{exec_id}")).await["exec"].clone();
+    assert_eq!(failed["state"], "failed");
+    assert!(failed["output"]["content"].as_str().unwrap().contains("revoked"), "{failed}");
+    assert!(ctl.hub.live_workers().is_empty(), "the connected worker is dropped");
+    assert!(ctl.store.open_execs(&id).await.unwrap().is_empty());
+    let (s, body) = panel.post(&format!("/api/workers/{id}/exec"), json!({"tool": "list"})).await;
+    assert_eq!(s, 400, "{body}");
+    assert!(body.to_string().contains("revoked"), "{body}");
+    stop(ctl, &shutdown).await;
+    tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
+}
+
+/// `text` as one masked WebSocket frame, as a client sends it.
+fn frame(text: &str) -> Vec<u8> {
+    let mask = [7u8, 1, 9, 3];
+    let mut out = vec![0x81];
+    match u16::try_from(text.len()) {
+        Ok(n) if n < 126 => out.push(0x80 | u8::try_from(n).unwrap()),
+        Ok(n) => {
+            out.push(0x80 | 126);
+            out.extend(n.to_be_bytes());
+        }
+        Err(_) => {
+            out.push(0x80 | 127);
+            out.extend(u64::try_from(text.len()).unwrap().to_be_bytes());
+        }
+    }
+    out.extend(mask);
+    out.extend(text.bytes().zip(mask.iter().cycle()).map(|(b, m)| b ^ m));
+    out
+}
+
+// ---- finding 2: a stalled WebSocket writer cannot hold its session forever ----------------------
+
+/// A connected worker that stops reading cannot keep its session and connection place once the
+/// hub drops it: the writer is cancelled instead of waiting on the peer forever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stalled_worker_writer_is_dropped_and_releases_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctl, shutdown) = start(dir.path()).await;
+    let panel = Panel::new(&ctl);
+    let token = panel.token().await;
+    let wcfg = worker_config(&ctl, dir.path(), "stalled", &token);
+    let ex = andaime_worker::executor::Executor::new(&wcfg.data_dir, &wcfg.workspace).unwrap();
+    let who = andaime_worker::enroll(&wcfg, &token, &ex).await.unwrap();
+    drop(ex);
+    let id = who.worker_id.clone();
+
+    // Connect as the enrolled worker, then stop reading after the upgrade.
+    let port = ctl.worker_addr.port();
+    let tcp = tokio::net::TcpSocket::new_v4().unwrap();
+    tcp.set_recv_buffer_size(8 * 1024).unwrap();
+    let tcp = tcp.connect(format!("127.0.0.1:{port}").parse().unwrap()).await.unwrap();
+    let name = ServerName::try_from(andaime_pki::CONTROLLER_NAME).unwrap();
+    let mut stream = tokio_rustls::TlsConnector::from(who.client_config().unwrap()).connect(name, tcp).await.unwrap();
+    let ask = format!(
+        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        andaime_proto::CONTROL_PATH
+    );
+    stream.write_all(ask.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    assert!(head.starts_with(b"HTTP/1.1 101"), "{}", String::from_utf8_lossy(&head));
+    let hello = WorkerMsg::Hello {
+        protocol: PROTOCOL_VERSION,
+        version: "test".into(),
+        name: "stalled".into(),
+        capabilities: Capabilities { tools: vec!["list".into()], slots: 1, ..Capabilities::default() },
+        running: vec![],
+    };
+    stream.write_all(&frame(&hello.to_json().unwrap())).await.unwrap();
+    until(&ctl.hub, "the stalled worker online", async |h| h.live_workers().len() == 1).await;
+
+    // Fill the outbound path with messages far larger than the peer's receive window: the
+    // writer blocks inside the socket send because nothing reads on the other end.
+    let padding = "x".repeat(1 << 20);
+    for i in 0..4 {
+        let new = andaime_store::NewExec {
+            id: Some(format!("stall.{i}")),
+            worker_id: id.clone(),
+            tool: "list".into(),
+            input: json!({"path": ".", "padding": padding}),
+            cwd: None,
+            timeout_secs: 60,
+            requested_by: "owner".into(),
+        };
+        ctl.hub.exec(new).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Reap drops the connection and cancels its writer; the session (and with it the
+    // connection slot's Hold) must end promptly instead of hanging on the stalled send.
+    ctl.hub.reap(Duration::ZERO);
+    tokio::time::timeout(Duration::from_secs(5), ctl.hub.wait_sessions())
+        .await
+        .expect("a stalled writer must not hold its session after the connection is dropped");
+    drop(stream);
+
     stop(ctl, &shutdown).await;
 }
 

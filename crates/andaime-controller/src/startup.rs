@@ -13,7 +13,7 @@ use crate::run::budget::{Budget, SystemClock};
 use crate::run::model_hub::ModelHub;
 use crate::serve::{self, ServeLimits};
 use crate::services::Services;
-use crate::upkeep::{Keep, offline_after, prune_loop, reap_loop};
+use crate::upkeep::{Keep, desk_tidy_loop, offline_after, prune_loop, reap_loop};
 use crate::worker_port::worker_router;
 use crate::{Controller, ControllerError, PKI_DIR, owner_token};
 use andaime_pki::{Ca, ServerIdentity};
@@ -42,6 +42,11 @@ pub async fn start(config: Config, env: Env, shutdown: CancellationToken) -> Res
         tracing::info!("no run of its own: the configuration has no [roles] section or no project.goal");
     }
     parts.projects.start_wanted().await;
+    match parts.projects.tidy_desk_cards().await {
+        Ok(0) => {}
+        Ok(cards) => tracing::info!(%cards, "took stale cards off the owner's desk"),
+        Err(e) => tracing::warn!(error = %e, "could not take stale cards off the owner's desk"),
+    }
     parts.hub.set_releases(Releases::new(&c.data_dir, &c.release_key));
 
     let (panel_addr, worker_addr) = (ports.panel_addr, ports.worker_addr);
@@ -178,6 +183,7 @@ impl Parts {
         let budget = Arc::clone(self.projects.model_hub().budget());
         let mut tasks = vec![
             tokio::spawn(reap_loop(Arc::clone(hub), offline_after(&self.config), stop.clone())),
+            tokio::spawn(desk_tidy_loop(self.store.clone(), stop.clone())),
             tokio::spawn(prune_loop(self.store.clone(), self.pictures.clone(), keep, stop.clone())),
             tokio::spawn(pages::sample_loop(pages, self.limiters.clone(), stop.clone())),
             tokio::spawn(hub::doctor_loop(Arc::clone(hub), stop.clone())),

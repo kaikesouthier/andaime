@@ -221,6 +221,10 @@ async fn repeated_hard_faults_auto_quarantine_and_auto_repair_restore_the_worker
     .await;
     let events = ctl.store.recent_events(50).await.unwrap();
     assert!(events.iter().any(|e| e.title.contains("quarantine cleared")), "{events:?}");
+    assert!(
+        ctl.hub.worker_faults(&id).await.unwrap().is_empty(),
+        "the faults the verified repair fixed are cleared, so the worker starts with a fresh window"
+    );
 
     stop(ctl, &shutdown).await;
     tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();

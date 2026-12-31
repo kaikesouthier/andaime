@@ -51,20 +51,26 @@ const WRITTEN: [&str; 4] = ["Created ", "Updated ", "Edited ", "Applied "];
 
 /// `messages`, shortened so that with the `fixed` bytes of the rules and the tools the request
 /// has at most `limit` bytes of text, or `None` when they cannot be made short enough. The first
-/// message, the task, always stays.
+/// message, the task, always stays. With `replays_reasoning`, stored reasoning counts as the wire
+/// sends it and is never cut (a provider that needs it back needs all of it).
 #[must_use]
-pub(crate) fn fit(messages: Vec<ChatMessage>, fixed: usize, limit: usize) -> Option<Vec<ChatMessage>> {
-    if fixed + bytes_of(&messages) <= limit {
+pub(crate) fn fit(
+    messages: Vec<ChatMessage>,
+    fixed: usize,
+    limit: usize,
+    replays_reasoning: bool,
+) -> Option<Vec<ChatMessage>> {
+    if fixed + bytes_of(&messages, replays_reasoning) <= limit {
         return Some(messages);
     }
     // The room to spare: a fifth of the limit, but no more than a quarter of what the turns have.
-    let room = limit.saturating_sub(fixed + messages.first().map_or(0, message_bytes));
+    let room = limit.saturating_sub(fixed + messages.first().map_or(0, |m| message_bytes(m, replays_reasoning)));
     let goal = limit - (room / 4).min(limit / 5);
     let answers = messages.iter().enumerate().filter(|(_, m)| is_answer(m)).map(|(at, _)| at);
-    let mut request = Shortened::new(&messages, fixed);
+    let mut request = Shortened::new(&messages, fixed, replays_reasoning);
     let (mut from, mut full) = (0, false);
     for end in answers.chain([messages.len()]) {
-        request.size += bytes_of(messages.get(from..end).unwrap_or_default());
+        request.size += bytes_of(messages.get(from..end).unwrap_or_default(), replays_reasoning);
         if full {
             request.advise(from..end);
         }
@@ -79,8 +85,8 @@ pub(crate) fn fit(messages: Vec<ChatMessage>, fixed: usize, limit: usize) -> Opt
 
 /// `messages` as short as [`fit`] can make them.
 #[must_use]
-pub(crate) fn shortest(messages: &[ChatMessage]) -> Vec<ChatMessage> {
-    let mut request = Shortened::new(messages, bytes_of(messages));
+pub(crate) fn shortest(messages: &[ChatMessage], replays_reasoning: bool) -> Vec<ChatMessage> {
+    let mut request = Shortened::new(messages, bytes_of(messages, replays_reasoning), replays_reasoning);
     request.shorten(messages.len(), 0, 0);
     request.out
 }
@@ -88,7 +94,7 @@ pub(crate) fn shortest(messages: &[ChatMessage]) -> Vec<ChatMessage> {
 /// `messages` without the results that later ones of them replaced.
 #[must_use]
 pub(crate) fn without_repeats(messages: &[ChatMessage]) -> Vec<ChatMessage> {
-    let mut request = Shortened::new(messages, bytes_of(messages));
+    let mut request = Shortened::new(messages, bytes_of(messages, false), false);
     request.leave_out_replaced(messages.len());
     request.out
 }
@@ -97,14 +103,14 @@ pub(crate) fn without_repeats(messages: &[ChatMessage]) -> Vec<ChatMessage> {
 /// and not changed. Only a summary gets it out, for that is written while all of it is there.
 #[must_use]
 pub(crate) fn in_circles(messages: &[ChatMessage]) -> bool {
-    let request = Shortened::new(messages, 0);
+    let request = Shortened::new(messages, 0, false);
     (0..messages.len()).filter(|at| request.times_read(*at) >= CIRCLES).take(LOST).count() == LOST
 }
 
 /// Where the turns start that read the two newest files, or parts of one, the agent has.
 #[must_use]
 pub(crate) fn newest_files(messages: &[ChatMessage]) -> Vec<usize> {
-    let request = Shortened::new(messages, 0);
+    let request = Shortened::new(messages, 0, false);
     let replaced = request.replaced(messages.len());
     let files = request
         .facts
@@ -146,10 +152,12 @@ struct Shortened<'a> {
     out: Vec<ChatMessage>,
     /// Bytes of the request.
     size: usize,
+    /// Whether stored assistant reasoning is on the wire and so counts in `size`.
+    replays_reasoning: bool,
 }
 
 impl<'a> Shortened<'a> {
-    fn new(full: &'a [ChatMessage], size: usize) -> Self {
+    fn new(full: &'a [ChatMessage], size: usize, replays_reasoning: bool) -> Self {
         let mut calls: &[ToolCall] = &[];
         let facts = full
             .iter()
@@ -164,7 +172,7 @@ impl<'a> Shortened<'a> {
                 ChatMessage::User { .. } => None,
             })
             .collect();
-        Self { full, facts, out: full.to_vec(), size }
+        Self { full, facts, out: full.to_vec(), size, replays_reasoning }
     }
 
     /// Shortens the request that ends before message `end`: to `limit` bytes with whatever it
@@ -189,7 +197,7 @@ impl<'a> Shortened<'a> {
             let shown = result(message).filter(|shown| shown.len() > SMALL && !shown.starts_with(outline::START))?;
             Some(with_result(message, outline::of(path, shown)?))
         };
-        pass(&mut self.out, &mut self.size, earlier.clone(), (limit, goal), outline);
+        pass(&mut self.out, &mut self.size, earlier.clone(), (limit, goal), self.replays_reasoning, outline);
         let is_outline = |message: &ChatMessage| result(message).is_some_and(|shown| shown.starts_with(outline::START));
         self.pass(
             earlier.clone(),
@@ -231,7 +239,7 @@ impl<'a> Shortened<'a> {
         goal: usize,
         how: impl Fn(usize, &ChatMessage) -> Option<ChatMessage>,
     ) {
-        pass(&mut self.out, &mut self.size, range, (limit, goal), how);
+        pass(&mut self.out, &mut self.size, range, (limit, goal), self.replays_reasoning, how);
     }
 
     /// Adds, to each result among the messages `new` that shows what the agent has read twice before
@@ -251,7 +259,8 @@ impl<'a> Shortened<'a> {
                     shown.trim_end()
                 ),
             );
-            self.size += message_bytes(&advised).saturating_sub(message_bytes(message));
+            self.size += message_bytes(&advised, self.replays_reasoning)
+                .saturating_sub(message_bytes(message, self.replays_reasoning));
             *message = advised;
         }
     }
@@ -302,6 +311,7 @@ fn pass(
     size: &mut usize,
     range: Range<usize>,
     (limit, goal): (usize, usize),
+    replays_reasoning: bool,
     how: impl Fn(usize, &ChatMessage) -> Option<ChatMessage>,
 ) {
     for (at, message) in messages.iter_mut().enumerate().take(range.end).skip(range.start) {
@@ -309,7 +319,7 @@ fn pass(
             return;
         }
         let Some(shorter) = how(at, message) else { continue };
-        let gain = message_bytes(message).saturating_sub(message_bytes(&shorter));
+        let gain = message_bytes(message, replays_reasoning).saturating_sub(message_bytes(&shorter, replays_reasoning));
         if gain == 0 {
             continue;
         }

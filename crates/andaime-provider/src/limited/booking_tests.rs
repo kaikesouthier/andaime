@@ -15,11 +15,11 @@ use tokio_util::sync::CancellationToken;
 
 /// Books what the limiter hands it.
 #[derive(Default)]
-struct Booked(Mutex<Vec<(UsageRole, String, String, Usage)>>);
+struct Booked(Mutex<Vec<(UsageRole, String, String, Option<String>, Usage)>>);
 
 impl UsageSink for Booked {
-    fn book(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
-        self.0.lock().unwrap().push((role, provider.to_owned(), model.to_owned(), *usage));
+    fn book(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage) {
+        self.0.lock().unwrap().push((role, provider.to_owned(), model.to_owned(), key.map(str::to_owned), *usage));
     }
 }
 
@@ -29,7 +29,7 @@ impl Booked {
             .lock()
             .unwrap()
             .iter()
-            .map(|(_, p, m, u)| {
+            .map(|(_, p, m, _, u)| {
                 assert_eq!((p.as_str(), m.as_str()), ("scripted", "m"));
                 *u
             })
@@ -38,6 +38,10 @@ impl Booked {
 
     fn roles(&self) -> Vec<UsageRole> {
         self.0.lock().unwrap().iter().map(|(role, ..)| *role).collect()
+    }
+
+    fn keys(&self) -> Vec<Option<String>> {
+        self.0.lock().unwrap().iter().map(|(_, _, _, key, _)| key.clone()).collect()
     }
 }
 
@@ -168,4 +172,17 @@ async fn failed_attempts_are_booked_to_the_scope_that_started_them() {
     assert!(collect(&p).await.is_ok(), "outside any scope");
     assert_eq!(booked.roles(), [UsageRole::Watchdog, UsageRole::Unattributed]);
     assert_eq!(booked_role(), UsageRole::Unattributed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_keyed_provider_books_the_selected_key_and_a_legacy_one_none() {
+    let inner = Scripted::new(vec![Ok(Vec::new()), Ok(Vec::new()), Ok(Vec::new())]);
+    let keyed = LimitedProvider::new(inner.clone(), limiter(fast()), Lane::Bulk, 1).with_key_name("k1");
+    let (keyed, booked) = booking(keyed);
+    assert!(collect(&keyed).await.is_err());
+    assert_eq!(booked.keys(), [Some("k1".to_owned())], "the failed attempt carries its key id");
+    let legacy = LimitedProvider::new(inner, limiter(fast()), Lane::Bulk, 1);
+    let (legacy, booked) = booking(legacy);
+    assert!(collect(&legacy).await.is_err());
+    assert_eq!(booked.keys(), [None], "a legacy provider carries no key");
 }

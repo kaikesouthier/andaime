@@ -29,7 +29,7 @@ impl Models for TestModels {
     fn routes(&self, role: ModelRole) -> Result<Routes, Unavailable> {
         Err(Unavailable::NotConfigured(role))
     }
-    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {}
+    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {}
     fn spend(&self) -> Vec<Spend> {
         vec![Spend {
             provider: "deepseek".into(),
@@ -195,6 +195,11 @@ impl Rig {
     pub(super) async fn stop(self) {
         self.shutdown.cancel();
         tokio::time::timeout(PATIENCE, self.server).await.unwrap().unwrap();
+    }
+
+    /// The SQLite database the rig's store lives in, for a test that needs its own connection.
+    pub(super) fn db_path(&self) -> std::path::PathBuf {
+        self._dir.path().join("andaime.db")
     }
 
     pub(super) async fn get(&self, path: &str) -> (u16, Value) {

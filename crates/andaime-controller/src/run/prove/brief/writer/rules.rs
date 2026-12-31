@@ -95,13 +95,13 @@ const GOOD_TEST: &str = r#"
   the project's own scripts, import its code or read its source. Of a library, use what it offers to others.
 - **Behind its back.** Where a step says that something is so, ask a second witness that no page can fool: the
   stand-in, the stored data in `$RUN`, or a tool that is known to be right.
-- **New values in every run**, from `robot.fresh` and `robot.number`: also amounts, names and counts. A fixed answer
+- **New values in every run**, from `robot.fresh` and `robot.number`: amounts, names, counts. A fixed answer
   must fail.
 - **What must not happen** matters as much, where the steps say so: twice, for somebody else, without paying, with a
   forged message.
-- **A restart** wherever the product keeps something: call `robot.restart()`, then look again.
+- **A restart** wherever the product keeps something: `robot.restart()`, or days later `robot.later(days=15)`.
 - **A part that is down** is one program or stand-in of the recipe, by its name there: `robot.switch_off("backend")`,
-  and `robot.switch_on("backend")` starts it again. Never send a process signals.
+  later `robot.switch_on("backend")`. Never send a process signals.
 - **It does not ask what it runs on**: the same calls and checks for the pretend product and the real one.
 - **Only what the steps say.** Any answer from 200 to 299 is a yes, unless a step names the number. Do not look for a
   heading or a sentence that no name gives.

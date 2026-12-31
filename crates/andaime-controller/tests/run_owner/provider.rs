@@ -131,7 +131,7 @@ impl Models for TestModels {
         Ok(Routes { main, fallback: None, rescue: None, pool: Vec::new() })
     }
 
-    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {}
+    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {}
 
     fn spend(&self) -> Vec<Spend> {
         Vec::new()

@@ -2,7 +2,7 @@
 
 use crate::STOP_GRACE;
 use crate::executor::Executor;
-use crate::sandbox::{GATE_IDLE, Sandboxes};
+use crate::sandbox::{AGENT_IDLE, GATE_IDLE, Sandboxes};
 use andaime_proto::SandboxCaps;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -43,8 +43,8 @@ pub(crate) async fn look_at_sandboxes(sandboxes: &Sandboxes, before: &SandboxCap
 }
 
 /// Looks after the sandboxes for as long as the worker runs: builds their image when it is
-/// missing, removes the containers of gate checkouts nobody uses, and says in `known` what the
-/// sandboxes can do now.
+/// missing, removes the containers of gate checkouts nobody uses and of agents idle for
+/// [`AGENT_IDLE`], and says in `known` what the sandboxes can do now.
 pub(crate) async fn keep_sandboxes(sandboxes: &Sandboxes, known: &watch::Sender<SandboxCaps>) {
     let tell = |caps: &SandboxCaps| {
         known.send_if_modified(|known| {
@@ -65,6 +65,13 @@ pub(crate) async fn keep_sandboxes(sandboxes: &Sandboxes, known: &watch::Sender<
         let removed = sandboxes.sweep_gate_containers(GATE_IDLE).await;
         if removed > 0 {
             tracing::info!(removed, "removed the sandboxes of gate checkouts nobody uses");
+        }
+        // Where Docker does not answer there is nothing to list, and no container to remove.
+        if !caps.docker.is_empty() {
+            let removed = sandboxes.sweep_idle_agents(AGENT_IDLE).await;
+            if removed > 0 {
+                tracing::info!(removed, "removed the sandboxes of idle agents");
+            }
         }
         tokio::time::sleep(SANDBOXES_EVERY).await;
     }

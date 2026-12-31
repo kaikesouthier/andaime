@@ -326,8 +326,150 @@ fn cluster_wip_cap_and_limits_derive_from_parallelism() {
     assert_eq!((parallel.queue_limit(), parallel.wip_limit()), (8, 12));
     let explicit = FlowLimits { gate_parallelism: 2, gate_queue_limit: 5, gate_wip_limit: 9, ..FlowLimits::default() };
     assert_eq!((explicit.queue_limit(), explicit.wip_limit()), (5, 9));
+    // Batched gate: the queue limit grows with the batch factor; an explicit WIP limit still wins.
+    let batched = FlowLimits { gate_parallelism: 8, gate_batch_size: 6, ..FlowLimits::default() };
+    assert_eq!((batched.queue_limit(), batched.wip_limit()), (96, 104));
+    let explicit_wip = FlowLimits { gate_wip_limit: 9, ..batched };
+    assert_eq!((explicit_wip.queue_limit(), explicit_wip.wip_limit()), (96, 9));
+    let explicit_queue = FlowLimits { gate_queue_limit: 5, ..batched };
+    assert_eq!((explicit_queue.queue_limit(), explicit_queue.wip_limit()), (5, 13));
     let off = FlowLimits { cluster_wip_per_agent: 0, ..FlowLimits::default() };
     assert_eq!(off.cluster_wip_limit(5), u32::MAX);
     assert_eq!(limits.planner_turns(200), 40);
     assert_eq!(limits.planner_turns(12), 12);
+}
+
+#[tokio::test]
+async fn flow_limits_from_settings_carry_the_gate_batch_and_per_worker() {
+    let kit = crate::run::plan::testkit::Kit::new().await;
+    let mut settings = (*kit.ctx.settings).clone();
+    settings.gate_parallelism = 8;
+    settings.gate_batch_size = 6;
+    settings.gate_per_worker = 2;
+    settings.pool.autoscale = false;
+    settings.flow.gate_queue_limit = 0;
+    settings.flow.gate_wip_limit = 0;
+    let limits = FlowLimits::for_settings(&settings);
+    assert_eq!((limits.gate_parallelism, limits.batch_size(), limits.gate_per_worker), (8, 6, 2));
+    assert_eq!(limits.effective_cap(), 8, "no worker count known: configured parallelism");
+    assert_eq!(limits.queue_limit(), 96);
+}
+
+/// Capacity, flow and saturation count live workers by the gate scheduler's predicate: a worker
+/// without `repo`, without ready gate sandboxes, or excluded is not eligible.
+#[tokio::test]
+async fn flow_limits_for_a_run_count_only_workers_that_can_host_the_gate() {
+    let mut kit = crate::run::plan::testkit::Kit::new().await;
+    let mut settings = (*kit.ctx.settings).clone();
+    settings.gate_parallelism = 4;
+    settings.gate_batch_size = 1;
+    settings.gate_per_worker = 1;
+    settings.flow.target_gate_wait_ms = 1_000;
+    settings.exclude_workers = vec!["w-05".into()];
+    settings.sandbox = Some(crate::sandbox::SandboxPlan {
+        image: crate::sandbox::DEFAULT_IMAGE.into(),
+        cpus: 1.0,
+        memory_mb: 1024,
+        pids: 1024,
+        profiles: crate::sandbox::NetProfile::built_in(),
+        gate: crate::sandbox::GateSandbox::default(),
+    });
+    kit.ctx.settings = std::sync::Arc::new(settings);
+    let caps = |repo: bool, ready: bool, gate: bool| andaime_proto::Capabilities {
+        tools: if repo { vec!["repo".to_owned()] } else { vec!["shell".to_owned()] },
+        sandbox: andaime_proto::SandboxCaps { ready, gate, ..Default::default() },
+        ..Default::default()
+    };
+    let _a = kit.ctx.hub.attach("w-01", caps(true, true, true));
+    let _b = kit.ctx.hub.attach("w-02", caps(true, true, true));
+    let _no_repo = kit.ctx.hub.attach("w-03", caps(false, true, true));
+    let _no_gate_sandbox = kit.ctx.hub.attach("w-04", caps(true, true, false));
+    let _excluded = kit.ctx.hub.attach("w-05", caps(true, true, true));
+
+    let limits = FlowLimits::for_run(&kit.ctx);
+    assert_eq!((limits.effective_cap(), limits.gate_parallelism), (2, 4));
+    let wrong = FlowLimits::for_settings(&kit.ctx.settings);
+    assert_eq!(wrong.effective_cap(), 4, "configured only: every live worker counted");
+
+    // Three entries and a 700 ms round: with two gate workers they take two rounds (1.4 s, past
+    // the 1 s target), with the four configured places they would fit one round (0.7 s).
+    let now = 10_000_000;
+    let rows = vec![
+        gate_row(1, GateState::Merged, now - 2_000, Some(now - 1_700), Some(now - 1_000)),
+        gate_row(2, GateState::Queued, now - 500, None, None),
+        gate_row(3, GateState::Queued, now - 400, None, None),
+        gate_row(4, GateState::Queued, now - 300, None, None),
+    ];
+    let snapshot = |limits: &FlowLimits| {
+        FlowSnapshot::snapshot(&[], &[], &HashSet::new(), &HashSet::new(), LeasePolicy::Legacy, limits, &rows, &[], now)
+    };
+    let slow = snapshot(&limits);
+    assert_eq!((slow.gate.effective_cap, slow.gate.eta_ms), (2, 1_400));
+    assert!(slow.gate.saturated, "two places need two rounds past the target wait");
+    let with_wrong_count = snapshot(&wrong);
+    assert_eq!((with_wrong_count.gate.effective_cap, with_wrong_count.gate.eta_ms), (4, 700));
+    assert!(!with_wrong_count.gate.saturated, "the uncapped count hid the saturation");
+}
+
+/// A healthy batched gate keeps its batch members `checking` until the batch lands: the automatic
+/// queue limit and ETA must count the batch factor.
+#[test]
+fn batched_gate_within_in_flight_capacity_is_not_saturated_and_eta_uses_the_batch_factor() {
+    let now = 10_000_000;
+    let limits = FlowLimits { gate_parallelism: 8, gate_batch_size: 6, ..FlowLimits::default() };
+    assert_eq!((limits.batch_size(), limits.effective_cap()), (6, 8));
+    assert_eq!((limits.queue_limit(), limits.wip_limit()), (96, 104));
+    let mut rows = vec![gate_row(1, GateState::Merged, now - 600_000, Some(now - 590_000), Some(now - 60_000))];
+    for id in 2..=41 {
+        rows.push(gate_row(id, GateState::Checking, now - 300_000, Some(now - 290_000), None));
+    }
+    for id in 42..=44 {
+        rows.push(gate_row(id, GateState::Queued, now - 100_000, None, None));
+    }
+    let tasks: Vec<TaskRow> = (1..=43).map(|n| task(&format!("T-{n}"), TaskState::Gate, "build", "build")).collect();
+    let snapshot = |limits: &FlowLimits| {
+        FlowSnapshot::snapshot(
+            &tasks,
+            &[],
+            &HashSet::new(),
+            &HashSet::new(),
+            LeasePolicy::Legacy,
+            limits,
+            &rows,
+            &[],
+            now,
+        )
+    };
+    let s = snapshot(&limits);
+    let g = &s.gate;
+    assert_eq!((g.queued, g.checking, g.queue), (3, 40, 43));
+    assert_eq!((g.queue_limit, g.queue_headroom), (96, 53));
+    assert_eq!((g.parallelism, g.effective_cap, g.batch_size), (8, 8, 6));
+    assert_eq!((g.wip, g.wip_limit, g.wip_headroom), (43, 104, 61));
+    assert_eq!(g.ewma_round_ms, 530_000);
+    assert_eq!(g.eta_ms, 530_000, "43 entries fit one round of 8 places x batch 6");
+    assert!(!g.saturated, "checking batch members are in flight, not queue saturation");
+
+    // With batching off the same 43 entries still trip the old 16-entry limit and a six-round ETA.
+    let unbatched = FlowLimits { gate_parallelism: 8, ..FlowLimits::default() };
+    let old = snapshot(&unbatched);
+    assert_eq!(old.gate.queue_limit, 16);
+    assert_eq!(old.gate.eta_ms, 6 * 530_000);
+    assert!(old.gate.saturated);
+
+    // Effective cap from eligible workers caps ETA throughput: 2 workers x 1 per worker = 2 places,
+    // 2 x 6 = 12 entries per round, so 43 entries take 4 rounds and pass the 30-minute target wait.
+    let capped = limits.with_eligible_workers(2);
+    assert_eq!((capped.effective_cap(), capped.queue_limit(), capped.wip_limit()), (2, 96, 104));
+    let slow = snapshot(&capped);
+    assert_eq!(slow.gate.effective_cap, 2);
+    assert_eq!(slow.gate.eta_ms, 4 * 530_000);
+    assert!(slow.gate.saturated, "ETA past target wait with two places");
+
+    // Two attempts per worker gives 4 places: two rounds, under the target wait again.
+    let four = FlowLimits { gate_per_worker: 2, ..limits }.with_eligible_workers(2);
+    let quick = snapshot(&four);
+    assert_eq!(quick.gate.effective_cap, 4);
+    assert_eq!(quick.gate.eta_ms, 2 * 530_000);
+    assert!(!quick.gate.saturated);
 }

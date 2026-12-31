@@ -6,6 +6,8 @@ mod builders;
 mod doubts;
 #[path = "tests/drafts.rs"]
 mod drafts;
+#[path = "tests/given_back.rs"]
+mod given_back;
 #[path = "tests/order.rs"]
 mod order;
 #[path = "tests/steps.rs"]
@@ -51,7 +53,11 @@ pub(in crate::run::prove) struct Bench {
     pub(in crate::run::prove) more: Mutex<&'static [&'static str]>,
     pub(in crate::run::prove) ill: Mutex<&'static str>,
     /// The worker on which no build ends in time.
-    slow: Mutex<&'static str>,
+    pub(in crate::run::prove) slow: Mutex<&'static str>,
+    /// For these calls the build does not end in time.
+    pub(in crate::run::prove) timed_out: Mutex<&'static [&'static str]>,
+    /// The worker that is gone once a test is to run there.
+    pub(in crate::run::prove) gone: Mutex<&'static str>,
     /// So much waits on every worker that nothing long is begun there.
     pub(in crate::run::prove) strained: Mutex<bool>,
     /// The commit an agent's work gets.
@@ -61,7 +67,7 @@ pub(in crate::run::prove) struct Bench {
     /// The stand-in `pay` does not start.
     pub(in crate::run::prove) pay_down: Mutex<bool>,
     /// The controller stops in the middle of this call.
-    stops_in: Mutex<&'static str>,
+    pub(in crate::run::prove) stops_in: Mutex<&'static str>,
     /// For these calls the worker's answer says nothing about the product.
     pub(in crate::run::prove) silent: Mutex<&'static [&'static str]>,
     /// These builds go well although the product is `unbuilt`.
@@ -123,6 +129,9 @@ impl Bench {
         }
         let mark = repo::fingerprint(cwd.unwrap());
         if field("command").contains(&format!("@@{mark} build")) {
+            if self.timed_out.lock().unwrap().iter().any(|end| id.ends_with(end)) {
+                return ToolOutput::error("compiling the product\n").with_metadata(json!({"timed_out": true}));
+            }
             let builds = self.builds.lock().unwrap().iter().any(|end| id.ends_with(end));
             let unbuilt = (*self.unbuilt.lock().unwrap() || *self.slow.lock().unwrap() == worker) && !builds;
             let said = if unbuilt { "127\nsh: ./build.sh: not found" } else { "0" };
@@ -191,6 +200,9 @@ impl GateExec for Bench {
     async fn exec(&self, call: ExecCall, cancel: &CancellationToken) -> Result<ToolOutput, GateError> {
         if *self.away.lock().unwrap() {
             return Err(GateError::WorkerGone("away".into()));
+        }
+        if *self.gone.lock().unwrap() == call.worker && call.id.ends_with(".1") {
+            return Err(GateError::WorkerGone(call.worker));
         }
         let stops_in = *self.stops_in.lock().unwrap();
         if !stops_in.is_empty() && call.id.ends_with(stops_in) {
@@ -493,6 +505,6 @@ impl Loop {
 
     /// The auditor finds the test wrong the next time it is asked.
     pub(in crate::run::prove) fn doubts(&self, why: &str) {
-        self.auditor_says(json!({"decision": "send_back", "reasons": [why]}));
+        self.auditor_says(json!({"decision": "send_back", "reasons": [format!("{why} (test/a.py)")]}));
     }
 }

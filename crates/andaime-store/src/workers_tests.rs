@@ -122,6 +122,8 @@ async fn worker_metadata_round_trips_faults_quarantine_doctor_version_and_operat
     }
     let faults = s.worker_faults(&a).await.unwrap();
     assert_eq!(faults.iter().map(|f| f["at"].as_i64().unwrap()).collect::<Vec<_>>(), [2, 3, 4]);
+    s.clear_worker_faults(&a).await.unwrap();
+    assert!(s.worker_faults(&a).await.unwrap().is_empty(), "an undrained worker starts with a fresh fault window");
     assert!(s.worker_faults("w-99").await.unwrap().is_empty());
 
     s.set_worker_quarantine(&a, Some(&json!({"until_ms": 123, "reason": "two faults"}))).await.unwrap();

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The longest build and start, in seconds.
-const MAX_BUILD_SECS: u32 = 1200;
+pub(super) const MAX_BUILD_SECS: u32 = 1200;
 pub(super) const MAX_START_SECS: u32 = 300;
 /// How long a program may take until it is ready where a recipe does not say it.
 pub(super) const START_SECS: u32 = 60;

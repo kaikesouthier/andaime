@@ -231,6 +231,7 @@ async fn what_was_tried_before_the_time_was_over_counts() {
         steps: 3,
         proof: Proof { run: "prove".into(), secs: 30, ..Proof::default() },
         recipe: Recipe { start_secs: 5, ..Recipe::default() },
+        ready: [("made/ready.py".to_owned(), "# ready".to_owned())].into(),
         until: Instant::now() + Duration::from_millis(400),
         turn: AtomicU32::new(0),
         gone: CancellationToken::new(),
@@ -239,7 +240,9 @@ async fn what_was_tried_before_the_time_was_over_counts() {
     let never = CancellationToken::new();
     let said = desk.products(&products(&[("says-done", 2), ("lost", 3)]), &never).await;
     assert!(said.end && !said.is_error, "{}", said.content);
-    let found = desk.taken().unwrap().found;
+    let taken = desk.taken().unwrap();
+    assert_eq!(taken.made.files["made/ready.py"], "# ready", "what lies ready goes with its own files");
+    let found = taken.found;
     assert!(!found.fails && found.passed.is_empty(), "{}", found.report);
     assert_eq!(found.report.matches("- [says nothing] ").count(), 2, "{}", found.report);
     let said = desk.products(&products(&[]), &never).await;
@@ -319,6 +322,7 @@ async fn a_real_test_takes_a_board_that_is_made_otherwise_and_refuses_one_that_f
         steps: row.steps(),
         proof,
         recipe: recipe.clone(),
+        ready: ready::files(&row, FOLDER),
         until: Instant::now() + BUDGET,
         turn: AtomicU32::new(0),
         gone: CancellationToken::new(),

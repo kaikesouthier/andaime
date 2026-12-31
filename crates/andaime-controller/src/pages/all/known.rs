@@ -179,7 +179,7 @@ pub(super) async fn tale(store: &Store, id: &str) -> Result<Tale, StoreError> {
         ..Tale::default()
     };
     if let Some(run) = store.open_run(id).await? {
-        tale.desk.cards = questions(&store.open_cards(run.id).await?);
+        tale.desk.cards = questions(&crate::run::desk::cards_on_desk(store, &run).await?);
         (tale.done_today, _) = store.gate_counts(run.id, day_start(now_ms())).await?;
         // A test or a plan is no news to the owner: what the product can do is.
         let landed = store.merged_tasks(run.id, 0, LANDED).await?;

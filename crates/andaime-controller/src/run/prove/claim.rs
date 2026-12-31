@@ -101,6 +101,7 @@ impl Claim<'_> {
         match own.run.result {
             ProofResult::Green => Known::Told(WORKS.to_owned()),
             ProofResult::Broken => Known::Told(BROKEN.to_owned()),
+            ProofResult::TimedOut => Known::Told(not_tried(left(&self.runs))),
             ProofResult::Wrong | ProofResult::CouldNotAct | ProofResult::NotStarted => Known::Open(own),
         }
     }
@@ -143,7 +144,7 @@ impl Claim<'_> {
             proof: self.how.proof.0,
             ended: ended.len() + 1,
             green: own.run.green,
-            started: own.run.result != ProofResult::NotStarted,
+            started: !matches!(own.run.result, ProofResult::NotStarted | ProofResult::TimedOut),
         };
         Ok((found, about))
     }

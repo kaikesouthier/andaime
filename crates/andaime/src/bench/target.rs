@@ -40,8 +40,12 @@ pub(crate) fn targets(cfg: &Config, env: &Env, only: &[String], models: &[String
             )),
             None => None,
         };
-        let client = OpenAiClient::new(OpenAiConfig { api_key, ..OpenAiConfig::new(id.clone(), base_url.clone()) })
-            .with_context(|| format!("providers.{id}"))?;
+        let client = OpenAiClient::new(OpenAiConfig {
+            api_key,
+            send_reasoning: p.sends_reasoning(&base_url),
+            ..OpenAiConfig::new(id.clone(), base_url.clone())
+        })
+        .with_context(|| format!("providers.{id}"))?;
         let account = p.account_id(id).to_owned();
         let limiter = if let Some(limiter) = limiters.get(&account) {
             Arc::clone(limiter)

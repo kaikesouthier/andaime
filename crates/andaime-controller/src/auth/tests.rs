@@ -91,3 +91,34 @@ fn project_ids_are_read_from_explicit_paths() {
     assert_eq!(project_from_path("/api/agents"), None);
     assert_eq!(project_from_path("/api/projects/"), None);
 }
+
+#[tokio::test]
+async fn the_bearer_owner_stays_admin_after_accepting_a_member_invitation() {
+    let rig = crate::run::live_rpc::tests::Rig::start(false).await;
+    let store = &rig.state.store;
+    let hash = andaime_store::hash_secret("owner-accepts-member");
+    store
+        .create_invitation(andaime_store::NewInvitation {
+            id: "inv-owner-member",
+            token_hash: &hash,
+            project_id: None,
+            global_role: Some(GlobalRole::Member),
+            project_role: None,
+            email: None,
+            target_username: None,
+            invited_by: "owner",
+            ttl: Duration::from_secs(60),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.accept_invitation(&hash, "owner").await.unwrap(),
+        andaime_store::InvitationOutcome::Accepted(_)
+    ));
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, format!("Bearer {}", rig.state.owner_token).parse().unwrap());
+    let principal = Principal::load(&rig.state, &headers, &axum::http::Extensions::new()).await.unwrap();
+    assert_eq!(principal.global_role, GlobalRole::Admin);
+    assert!(principal.is_system_owner());
+    rig.shutdown.cancel();
+}

@@ -95,3 +95,24 @@ fn a_cluster_that_the_owner_paused_gets_nobody() {
     let paused = AgentRow { paused_reason: CLUSTER_PAUSED.into(), ..of_study("s-1", AgentState::Paused) };
     assert_eq!(over(&[study("T-3", 3, "path")], &[agent("b-1", "w-1"), paused]), None);
 }
+
+#[test]
+fn an_owner_elsewhere_or_in_not_by_does_not_keep_work_waiting_there() {
+    let now = andaime_store::now_ms();
+    let mut back = study("T-3", 3, "path");
+    back.state = TaskState::SentBack;
+    back.owner = Some("s-1".into());
+    back.updated_at = now;
+    let builders = [agent("b-1", "w-1"), agent("b-2", "w-1")];
+    // An owner in another cluster is not somebody there: another cluster's idle agent goes over.
+    let away = AgentRow { cluster: "web".into(), ..agent("s-1", "w-1") };
+    let agents = [&builders[..], std::slice::from_ref(&away)].concat();
+    assert_eq!(over(&[back.clone()], &agents), goes("b-1"));
+    // An owner of the cluster in not_by may not take it either.
+    let mut excluded = back.clone();
+    excluded.data.not_by = vec!["s-1".into()];
+    let own = [&builders[..], &[of_study("s-1", AgentState::Idle)]].concat();
+    assert_eq!(over(&[excluded], &own), goes("b-1"));
+    // A fitting owner of the cluster still keeps the work there.
+    assert_eq!(over(&[back], &own), None);
+}

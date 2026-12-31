@@ -3,6 +3,7 @@
 use super::*;
 use crate::config::{Config, Env};
 use crate::run::budget::{Clock, ManualClock};
+use crate::run::models::KeyState;
 use crate::run::models::ProviderModels;
 use crate::run::models::key::RATE_LIMIT_LOG_EVERY;
 use crate::run::models::testkit::{
@@ -12,6 +13,36 @@ use crate::run::{ModelRole, Models, SpendState, Unavailable};
 use andaime_core::{StreamEvent, Usage, UsageRole};
 use futures::StreamExt;
 use std::collections::{BTreeMap, HashMap};
+
+#[test]
+fn a_pool_refuses_keys_that_disagree_on_reasoning() {
+    let build = |k1: Arc<KeyClient>, k2: Arc<KeyClient>| -> Result<ProviderModels, ModelsError> {
+        let config = Config::parse(POOL_CONFIG).unwrap();
+        let budget = Arc::new(Budget::new(&config, &Env::default(), ManualClock::new(NOON)));
+        let clients: BTreeMap<(String, String), Arc<dyn Provider>> = BTreeMap::from([
+            (("driftwood".to_owned(), "k1".to_owned()), k1 as Arc<dyn Provider>),
+            (("driftwood".to_owned(), "k2".to_owned()), k2 as Arc<dyn Provider>),
+        ]);
+        ProviderModels::with_pool_clients(&config, &clients, &[], budget)
+    };
+    let error = build(KeyClient::with_reasoning(answers(1), true), KeyClient::new(answers(1))).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ModelsError::MixedReasoning { provider, first, key }
+                if provider == "driftwood" && first == "k1" && key == "k2"
+        ),
+        "{error}"
+    );
+    assert!(error.to_string().contains("send_reasoning"), "{error}");
+    // A homogeneous pool reports its keys' common value.
+    for sends in [false, true] {
+        let m =
+            build(KeyClient::with_reasoning(answers(1), sends), KeyClient::with_reasoning(answers(1), sends)).unwrap();
+        let route = m.routes(ModelRole::Worker).unwrap().main;
+        assert_eq!(route.provider.sends_reasoning(), sends);
+    }
+}
 
 #[tokio::test]
 async fn a_key_pool_splits_traffic_and_reports_its_pool() {
@@ -33,6 +64,128 @@ async fn a_key_pool_splits_traffic_and_reports_its_pool() {
     assert_eq!(statuses.len(), 2);
     assert!(statuses.iter().all(|s| !s.quarantined && s.in_use == 0));
     assert!(!format!("{m:?}").contains("sk-"));
+}
+
+#[tokio::test]
+async fn usage_from_each_key_books_to_that_keys_billing_account() {
+    let config = r#"
+            [providers.driftwood]
+            base_url = "http://127.0.0.1:9/v1"
+            model = "qwen"
+            account = "acct-a"
+            streams = 10
+            [providers.driftwood.limits]
+            max_rps = 1000
+            max_concurrency = 64
+            [providers.driftwood.prices]
+            input_cache_hit = 0.0
+            input_cache_miss = 1.0
+            output = 2.0
+            [[providers.driftwood.keys]]
+            id = "k1"
+            api_key_env = "K1"
+            [[providers.driftwood.keys]]
+            id = "k2"
+            api_key_env = "K2"
+            billing_account = "acct-b"
+            [budget.driftwood]
+            target_dollars_per_day = 4.0
+            cap_dollars_per_day = 5.0
+            [budget.acct-b]
+            target_dollars_per_day = 4.0
+            cap_dollars_per_day = 5.0
+            [roles.worker]
+            provider = "driftwood"
+            model = "qwen"
+            allow_budgeted = true
+        "#;
+    let k1 = KeyClient::new(answers(2));
+    let k2 = KeyClient::new(answers(2));
+    let (m, budget) = pool_models(config, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    for expected in ["k1", "k2"] {
+        let caller = Caller::new("builder-01");
+        let request = route.provider.stream(simple_req(), CancellationToken::new());
+        let mut stream = andaime_provider::on_behalf_of(Arc::clone(&caller), request).await.unwrap();
+        let mut usage = Usage::default();
+        while let Some(event) = stream.next().await {
+            if let StreamEvent::Usage { usage: u } = event.unwrap() {
+                usage = u;
+            }
+        }
+        assert_eq!(caller.key("driftwood").as_deref(), Some(expected), "the pool names the key that served it");
+        m.usage(UsageRole::Worker, "driftwood", "qwen", caller.key("driftwood").as_deref(), &usage);
+    }
+    let spend = budget.spend();
+    let of = |name: &str| spend.iter().find(|s| s.provider == name).unwrap().dollars;
+    // `ok_events` reports 10 input at $1/M and 2 output at $2/M: $0.000014 each.
+    let each = (10.0 + 2.0 * 2.0) / 1_000_000.0;
+    assert!((of("driftwood") - each).abs() < 1e-12, "{}", of("driftwood"));
+    assert!((of("acct-b") - each).abs() < 1e-12, "{}", of("acct-b"));
+    assert_eq!((k1.calls(), k2.calls()), (1, 1), "one request per key");
+}
+
+#[tokio::test]
+async fn a_failed_attempts_usage_is_booked_to_the_key_that_made_it() {
+    let config = r#"
+            [providers.driftwood]
+            base_url = "http://127.0.0.1:9/v1"
+            model = "qwen"
+            account = "acct-x"
+            streams = 10
+            [providers.driftwood.limits]
+            max_rps = 1000
+            max_concurrency = 64
+            [providers.driftwood.prices]
+            input_cache_hit = 0.0
+            input_cache_miss = 1.0
+            output = 2.0
+            [[providers.driftwood.keys]]
+            id = "k1"
+            api_key_env = "K1"
+            billing_account = "acct-b"
+            [[providers.driftwood.keys]]
+            id = "k2"
+            api_key_env = "K2"
+            billing_account = "acct-a"
+            [budget.acct-a]
+            target_dollars_per_day = 4.0
+            cap_dollars_per_day = 5.0
+            [budget.acct-b]
+            target_dollars_per_day = 4.0
+            cap_dollars_per_day = 5.0
+            [roles.worker]
+            provider = "driftwood"
+            model = "qwen"
+            allow_budgeted = true
+        "#;
+    // k1 reports $1 of usage and then answers empty: the limiter's sink books it on k1's account
+    // and the pool fails over to k2, whose answer the session books on k2's account.
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    tx.unbounded_send(Ok(StreamEvent::Usage { usage: Usage { input_tokens: 1_000_000, ..Usage::default() } })).unwrap();
+    tx.unbounded_send(Err(ProviderError::EmptyReply)).unwrap();
+    drop(tx);
+    let k1 = KeyClient::new(vec![Reply::Held(rx)]);
+    let k2 = KeyClient::new(vec![Reply::Events(ok_events())]);
+    let (m, budget) = pool_models(config, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    let caller = Caller::new("builder-01");
+    let request = route.provider.stream(simple_req(), CancellationToken::new());
+    let mut stream = andaime_provider::on_behalf_of(Arc::clone(&caller), request).await.unwrap();
+    let mut usage = Usage::default();
+    while let Some(event) = stream.next().await {
+        if let StreamEvent::Usage { usage: u } = event.unwrap() {
+            usage = u;
+        }
+    }
+    assert_eq!(caller.key("driftwood").as_deref(), Some("k2"), "the second key served the answer");
+    m.usage(UsageRole::Worker, "driftwood", "qwen", caller.key("driftwood").as_deref(), &usage);
+    let spend = budget.spend();
+    let of = |name: &str| spend.iter().find(|s| s.provider == name).unwrap().dollars;
+    assert!((of("acct-b") - 1.0).abs() < 1e-9, "the failed attempt is charged to k1's account: {}", of("acct-b"));
+    let each = (10.0 + 2.0 * 2.0) / 1_000_000.0;
+    assert!((of("acct-a") - each).abs() < 1e-12, "the answer is charged to k2's account: {}", of("acct-a"));
+    assert_eq!((k1.calls(), k2.calls()), (1, 1));
 }
 
 #[tokio::test]
@@ -114,10 +267,12 @@ async fn an_auth_failure_quarantines_that_key_and_uses_another() {
 
 #[tokio::test(start_paused = true)]
 async fn account_rate_scope_shares_one_limiter_across_keys() {
-    let config = POOL_CONFIG.replace(
-        "        streams = 10\n        [providers.driftwood.limits]",
-        "        streams = 10\n        rate_scope = \"account\"\n        [providers.driftwood.limits]",
-    );
+    let config = POOL_CONFIG
+        .replace(
+            "        streams = 10\n        [providers.driftwood.limits]",
+            "        streams = 10\n        rate_scope = \"account\"\n        [providers.driftwood.limits]",
+        )
+        .replace("        streams = 6", "        streams = 10");
     let k1 = KeyClient::new(vec![
         Reply::Error(ProviderError::Status {
             status: 429,
@@ -198,6 +353,7 @@ async fn a_budget_cap_skips_the_capped_key_and_stops_when_all_are_capped() {
             id = "k1"
             [[providers.p.keys]]
             id = "k2"
+            api_key_env = "P_KEY_2"
             billing_account = "acct-b"
             [budget.p]
             target_dollars_per_day = 2.0
@@ -211,9 +367,10 @@ async fn a_budget_cap_skips_the_capped_key_and_stops_when_all_are_capped() {
     let config = Config::parse(config).unwrap();
     let clock = ManualClock::new(NOON);
     let budget = Arc::new(Budget::new(&config, &Env::default(), Arc::clone(&clock) as Arc<dyn Clock>));
-    // Cap acct-a through the provider's default account.
-    budget.record(UsageRole::Plan, "p", "m", &Usage { output_tokens: 2_500_000, ..Usage::default() });
+    // Cap acct-a through k1's billing account.
+    budget.record(UsageRole::Plan, "p", "m", Some("k1"), &Usage { output_tokens: 2_500_000, ..Usage::default() });
     assert_eq!(budget.account_state("acct-a"), SpendState::Capped);
+    assert_eq!(budget.account_state("acct-b"), SpendState::Normal);
     assert_eq!(budget.state("p"), SpendState::Normal, "acct-b still has room");
     let k1 = KeyClient::new(vec![Reply::Events(ok_events())]);
     let k2 = KeyClient::new(vec![Reply::Events(ok_events()), Reply::Events(ok_events())]);
@@ -400,4 +557,207 @@ async fn quarantined_key_does_not_hide_a_paused_eligible_key() {
     assert!(statuses.iter().find(|s| s.id == "k1").unwrap().quarantined);
     let load = route.provider.load();
     assert!(load.paused_ms > 0, "the only eligible key is paused; a quarantined key must not hide it");
+}
+
+/// Runs one request through `route` to the end, optionally for `caller`'s session.
+async fn served(route: &andaime_agent::ModelRoute, caller: Option<&Arc<Caller>>) -> Result<(), ProviderError> {
+    let request = route.provider.stream(simple_req(), CancellationToken::new());
+    let stream = match caller {
+        Some(caller) => andaime_provider::on_behalf_of(Arc::clone(caller), request).await?,
+        None => request.await?,
+    };
+    let _: Vec<_> = stream.collect().await;
+    Ok(())
+}
+
+fn no_money(message: &str) -> Reply {
+    Reply::Error(ProviderError::Status { status: 402, message: message.into(), retry_after: None })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_402_marks_only_that_key_unpaid_and_a_sibling_keeps_serving() {
+    let k1 = KeyClient::new(vec![no_money("payment required"), Reply::Events(ok_events())]);
+    let k2 = KeyClient::new(answers(4));
+    let (m, _) = pool_models(POOL_CONFIG, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    served(&route, None).await.unwrap();
+    assert_eq!((k1.calls(), k2.calls()), (1, 1), "the sibling served at once");
+    let statuses = m.key_statuses();
+    let s1 = statuses.iter().find(|s| s.id == "k1").unwrap();
+    assert_eq!((s1.state, s1.quarantined, s1.attempts), (KeyState::Unpaid, true, 1));
+    assert!(s1.reason.as_deref().is_some_and(|r| r.contains("HTTP 402") && r.contains("payment required")), "{s1:?}");
+    assert_eq!(s1.retry_in_ms, Some(60_000));
+    assert!(s1.retry_at_ms.is_some() && s1.since_ms.is_some());
+    let json = serde_json::to_value(s1).unwrap();
+    assert_eq!(json["state"], "unpaid");
+    assert!(json["reason"].as_str().is_some_and(|r| r.contains("payment required")), "{json}");
+    assert_eq!(json["retry_in_ms"], 60_000);
+    let s2 = statuses.iter().find(|s| s.id == "k2").unwrap();
+    assert_eq!((s2.state, s2.quarantined, s2.attempts, s2.retry_in_ms), (KeyState::Ready, false, 0, None));
+    assert!(s2.reason.is_none());
+
+    // Other requests keep using the healthy sibling without touching the unpaid key.
+    for _ in 0..3 {
+        served(&route, None).await.unwrap();
+    }
+    assert_eq!((k1.calls(), k2.calls()), (1, 4));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_402_probe_backs_off_and_prefers_the_due_key_until_it_recovers() {
+    let k1 = KeyClient::new(vec![no_money("payment required"), no_money("still unpaid"), Reply::Events(ok_events())]);
+    let k2 = KeyClient::new(answers(20));
+    let (m, _) = pool_models(POOL_CONFIG, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    let pool = Arc::clone(&m.hub.key_pools["driftwood"]);
+    served(&route, None).await.unwrap();
+    assert_eq!((k1.calls(), k2.calls()), (1, 1), "the first 402 failed over");
+    assert_eq!(pool.slots[0].purse.status().attempts, 1);
+    assert_eq!(pool.slots[0].purse.status().retry_in.unwrap(), Duration::from_secs(60));
+
+    tokio::time::advance(Duration::from_secs(59)).await;
+    assert!(!pool.slots[0].purse.probe_due(), "still before the first check");
+    served(&route, None).await.unwrap();
+    assert_eq!(k1.calls(), 1, "not due yet");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(pool.slots[0].purse.probe_due(), "due at one minute");
+    // Even a session that is stuck on the healthy sibling probes the due key once.
+    let caller = Caller::new("builder-01");
+    caller.set_key("driftwood", Some("k2"));
+    served(&route, Some(&caller)).await.unwrap();
+    assert_eq!(k1.calls(), 2, "the due probe was preferred over the healthy key");
+    let status = pool.slots[0].purse.status();
+    assert_eq!((status.state, status.attempts), (KeyState::Unpaid, 2));
+    assert_eq!(status.retry_in, Some(Duration::from_secs(300)), "the second backoff is five minutes");
+    assert_eq!(pool.slots[1].purse.status().state, KeyState::Ready, "the sibling stayed healthy");
+
+    tokio::time::advance(Duration::from_secs(299)).await;
+    served(&route, None).await.unwrap();
+    assert_eq!(k1.calls(), 2, "one second before the second probe");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    served(&route, None).await.unwrap();
+    assert_eq!(k1.calls(), 3, "the second probe ran");
+    let status = pool.slots[0].purse.status();
+    assert_eq!(status.state, KeyState::Ready, "a successful answer cleared unpaid");
+    assert_eq!((status.attempts, status.retry_in), (0, None));
+    assert!(!m.key_statuses()[0].quarantined);
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_keys_unpaid_returns_a_clear_error_with_the_earliest_retry() {
+    let k1 = KeyClient::new(vec![no_money("first no money")]);
+    let k2 = KeyClient::new(vec![no_money("second no money")]);
+    let (m, _) = pool_models(POOL_CONFIG, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    let error = route.provider.stream(simple_req(), CancellationToken::new()).await.err().unwrap();
+    assert!(matches!(error, ProviderError::Unavailable(_)), "{error:?}");
+    assert!(error.is_route_unavailable(), "{error}");
+    let text = error.to_string();
+    assert!(text.contains("provider `driftwood`"), "{text}");
+    assert!(text.contains("key `k1` is unpaid") && text.contains("key `k2` is unpaid"), "{text}");
+    assert!(text.contains("first no money") && text.contains("second no money"), "{text}");
+    assert!(text.contains("earliest retry in 1m"), "{text}");
+    assert_ne!(text, "the model is unavailable: provider `driftwood` has no usable key");
+    let statuses = m.key_statuses();
+    assert!(statuses.iter().all(|s| s.state == KeyState::Unpaid && s.quarantined && s.attempts == 1));
+    assert!(statuses.iter().all(|s| s.retry_in_ms == Some(60_000)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_scoped_limit_cools_only_that_key_and_a_sibling_serves() {
+    let limited = |retry: Duration| {
+        Reply::Error(ProviderError::ModelLimited {
+            status: Some(429),
+            message: "shared usage limit".into(),
+            retry_after: retry,
+        })
+    };
+    let k1 = KeyClient::new(vec![limited(Duration::from_secs(25)), Reply::Events(ok_events())]);
+    let k2 = KeyClient::new(answers(4));
+    let (m, _) = pool_models(POOL_CONFIG, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    served(&route, None).await.unwrap();
+    assert_eq!((k1.calls(), k2.calls()), (1, 1), "the limited key failed over to its sibling");
+    let statuses = m.key_statuses();
+    let s1 = statuses.iter().find(|s| s.id == "k1").unwrap();
+    assert_eq!((s1.state, s1.quarantined, s1.attempts), (KeyState::Cooling, true, 0));
+    assert!(s1.reason.as_deref().is_some_and(|r| r.contains("shared usage limit")), "{s1:?}");
+    assert_eq!(s1.retry_in_ms, Some(25_000));
+    let s2 = statuses.iter().find(|s| s.id == "k2").unwrap();
+    assert_eq!((s2.state, s2.quarantined), (KeyState::Ready, false), "the sibling is not cooled");
+
+    // The sibling keeps serving immediately: no provider-wide or route-wide cooling.
+    let before = tokio::time::Instant::now();
+    served(&route, None).await.unwrap();
+    assert!(before.elapsed() < Duration::from_millis(500), "did not wait for the cooled key: {:?}", before.elapsed());
+    assert_eq!((k1.calls(), k2.calls()), (1, 2));
+    for _ in 0..2 {
+        served(&route, None).await.unwrap();
+    }
+    assert_eq!(k1.calls(), 1);
+
+    // Once its cooldown passes the key is eligible again.
+    tokio::time::advance(Duration::from_secs(25)).await;
+    served(&route, None).await.unwrap();
+    assert_eq!(k1.calls(), 2, "the cooled key is ready after its wait");
+    assert_eq!(m.key_statuses()[0].state, KeyState::Ready);
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_keys_model_limited_returns_the_model_limited_error() {
+    let k1 = KeyClient::new(vec![Reply::Error(ProviderError::ModelLimited {
+        status: Some(429),
+        message: "shared usage limit k1".into(),
+        retry_after: Duration::from_secs(20),
+    })]);
+    let k2 = KeyClient::new(vec![Reply::Error(ProviderError::ModelLimited {
+        status: Some(429),
+        message: "shared usage limit k2".into(),
+        retry_after: Duration::from_secs(45),
+    })]);
+    let (m, _) = pool_models(POOL_CONFIG, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    let error = route.provider.stream(simple_req(), CancellationToken::new()).await.err().unwrap();
+    assert!(error.is_model_limited(), "the caller can still switch model: {error:?}");
+    let statuses = m.key_statuses();
+    assert_eq!((statuses[0].state, statuses[0].retry_in_ms), (KeyState::Cooling, Some(20_000)));
+    assert_eq!((statuses[1].state, statuses[1].retry_in_ms), (KeyState::Cooling, Some(45_000)));
+    assert_eq!((k1.calls(), k2.calls()), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_402_inside_a_stream_marks_the_key_unpaid() {
+    // Pre-output: a 402 as the stream's first event is seen by the slot's first-output buffering,
+    // fails over to the sibling, and marks the key unpaid without a second announcement.
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    tx.unbounded_send(Err(ProviderError::Status { status: 402, message: "stream 402".into(), retry_after: None }))
+        .unwrap();
+    drop(tx);
+    let k1 = KeyClient::new(vec![Reply::Held(rx)]);
+    let k2 = KeyClient::new(answers(2));
+    let (m, _) = pool_models(POOL_CONFIG, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    served(&route, None).await.unwrap();
+    assert_eq!((k1.calls(), k2.calls()), (1, 1));
+    let s1 = &m.key_statuses()[0];
+    assert_eq!((s1.state, s1.attempts), (KeyState::Unpaid, 1));
+    assert!(s1.reason.as_deref().is_some_and(|r| r.contains("stream 402")), "{s1:?}");
+
+    // Mid-stream after output: failover is no longer possible, but the error still marks the key
+    // unpaid for the next request.
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    tx.unbounded_send(Ok(StreamEvent::TextDelta { text: "partial".into() })).unwrap();
+    tx.unbounded_send(Err(ProviderError::Api { status: Some(402), message: "quota gone".into() })).unwrap();
+    drop(tx);
+    let k1 = KeyClient::new(vec![Reply::Held(rx)]);
+    let k2 = KeyClient::new(answers(2));
+    let (m, _) = pool_models(POOL_CONFIG, &[("k1", Arc::clone(&k1)), ("k2", Arc::clone(&k2))]);
+    let route = m.routes(ModelRole::Worker).unwrap().main;
+    let stream = route.provider.stream(simple_req(), CancellationToken::new()).await.unwrap();
+    let events: Vec<_> = stream.collect().await;
+    assert!(events.iter().any(|e| e.is_err()), "the post-output error reached the caller");
+    assert_eq!(k2.calls(), 0, "a post-output failure is not retried on another key");
+    let s1 = &m.key_statuses()[0];
+    assert_eq!((s1.state, s1.attempts), (KeyState::Unpaid, 1));
+    assert!(s1.reason.as_deref().is_some_and(|r| r.contains("quota gone")), "{s1:?}");
 }

@@ -19,6 +19,15 @@ pub(crate) struct Round {
     pub now: Option<(String, i64)>,
 }
 
+/// A round on main whose build did not end in its time.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct TimedOut {
+    pub commit: String,
+    pub recipe: u32,
+    pub at: i64,
+}
+
 /// What the prover remembers over a restart.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -28,6 +37,8 @@ pub(crate) struct Memory {
     /// When the last round started.
     pub(super) last: i64,
     pub round: Option<Round>,
+    /// The last round on main whose build did not end in time.
+    pub(in crate::run::prove) timed_out: Option<TimedOut>,
     /// Nothing can be done about what does not work, and that was said.
     pub(super) rests: bool,
 }

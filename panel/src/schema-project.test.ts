@@ -92,6 +92,17 @@ describe('project and account schemas', () => {
     expect(parseAudit([audit])).toEqual([audit]);
   });
 
+  it('accepts the starting and stopping statuses in summaries and project pushes', () => {
+    const starting = projectSummary('hostforge', 'Hostforge', { status: 'starting' });
+    const stopping = projectSummary('linkshort', 'Linkshort', { status: 'stopping' });
+    expect(parseProjectSummary(starting)).toEqual(starting);
+    expect(parseProjectSummaries([starting, stopping])).toEqual([starting, stopping]);
+    expect(parseLiveMessage(JSON.stringify({ type: 'projects', data: [starting, stopping] }))).toEqual({
+      type: 'projects',
+      data: [starting, stopping],
+    });
+  });
+
   it('accepts optional member fields absent and refuses wrong values', () => {
     const minimal = { ...member } as Record<string, unknown>;
     delete minimal['email'];

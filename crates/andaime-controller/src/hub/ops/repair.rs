@@ -112,7 +112,6 @@ impl Hub {
         op_update(op, None, Some("undrain"), Some("undraining the repaired worker".into()));
         self.save_op(worker, op).await?;
         self.drain(worker, false).await.map_err(WorkerOpError::from)?;
-        self.resume_evacuated(worker).await;
         op_step(op, "undrain", "done", "worker takes work again".into());
         op_update(op, Some("done"), Some("done"), Some("repaired, verified and undrained".into()));
         Ok(())

@@ -123,7 +123,7 @@ impl Journal for Book {
 
     async fn bad_turns(&self, _bad: &[Bad], _resolution: Resolution) {}
 
-    async fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {}
+    async fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {}
 
     async fn activity(&self, activity: Activity<'_>) {
         if activity == Activity::Queued {

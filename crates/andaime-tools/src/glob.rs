@@ -249,9 +249,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         touch(dir.path(), "app/[vmid]/start/route.ts", 0);
         touch(dir.path(), "app/v/route.ts", 0);
+        touch(dir.path(), "app/[id-1]/route.ts", 0);
+        touch(dir.path(), "app/id-1/route.ts", 0);
         let ctx = ctx_in(dir.path(), &[]);
         let out = run_ok("glob", json!({"pattern": "app/[vmid]/**"}), &ctx).await;
         assert_eq!(out.content, "app/[vmid]/start/route.ts");
+        let out = run_ok("glob", json!({"pattern": "app/[id-1]/route.ts"}), &ctx).await;
+        assert_eq!(out.content, "app/[id-1]/route.ts");
+        let out = run_ok("glob", json!({"pattern": "app/[x-id]/**"}), &ctx).await;
+        assert_eq!(out.content, "No files match `app/[x-id]/**` under the working directory.");
         let out = run_ok("glob", json!({"pattern": "app/[u-w]/*"}), &ctx).await;
         assert_eq!(out.content, "app/v/route.ts", "a range is still one");
     }

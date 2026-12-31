@@ -75,10 +75,16 @@ async fn the_providers_page_shows_accounts_providers_roles_and_the_budget() {
     let now = andaime_store::now_ms();
     for day in [utc_day(now), utc_day(now + 86_400_000)] {
         let overseer = Usage { input_tokens: 1_000_000, cache_read_tokens: 500_000, ..Usage::default() };
-        rig.store.add_usage(&day, "deepseek", "deepseek-flash", "overseer", Some("shop"), &overseer).await.unwrap();
+        rig.store
+            .add_usage(&day, "deepseek", "deepseek-flash", "overseer", Some("shop"), None, None, &overseer)
+            .await
+            .unwrap();
         let worker = Usage { input_tokens: 9_000, output_tokens: 300, ..Usage::default() };
-        rig.store.add_usage(&day, "driftwood", "qwen-3.8-max", "worker", Some("blog"), &worker).await.unwrap();
-        rig.store.add_usage(&day, "driftwood", "qwen-3.8-max", "worker", None, &worker).await.unwrap();
+        rig.store
+            .add_usage(&day, "driftwood", "qwen-3.8-max", "worker", Some("blog"), None, None, &worker)
+            .await
+            .unwrap();
+        rig.store.add_usage(&day, "driftwood", "qwen-3.8-max", "worker", None, None, None, &worker).await.unwrap();
     }
     let p = rig.ok("/api/providers").await;
     valid(&p, &providers_schema());

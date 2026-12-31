@@ -1,12 +1,13 @@
 //! A call goes out: to a worker that can run it, now or when it is there again, and never twice.
 
-use super::{Hub, HubError, SEND_TIMEOUT, clears_tasks};
+use super::{Hub, HubError, SEND_TIMEOUT, clears_space, clears_tasks};
 use crate::sandbox::{Unfit, fit, image_on};
 use andaime_core::ToolOutput;
 use andaime_proto::{ControllerMsg, Sandbox};
-use andaime_store::{ExecRow, NewExec};
+use andaime_store::{ExecRow, NewExec, StoreError};
 use std::sync::Arc;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 impl Hub {
     // ---- execs ----------------------------------------------------------------------------------
@@ -60,17 +61,27 @@ impl Hub {
         let store = self.store.for_run(run);
         if let Route::Goes(way) = route {
             // Stored as sent before it goes, in one write: one that then does not go, or that the
-            // controller stops before it does, stays open and goes again on reconnect.
-            let (row, created) = store.create_sent_exec(new, sandbox).await?;
+            // controller stops before it does, stays open and goes again on reconnect. The worker
+            // is checked unrevoked in that same write, so a revocation leaves no open row here.
+            let (row, created) = store.create_sent_exec(new, sandbox).await.map_err(exec_error)?;
             if created {
                 let row = Arc::new(row);
                 self.live().sent(Arc::clone(&row), run);
-                self.send_exec(&row, way).await;
-                return Ok(Arc::unwrap_or_clone(row));
+                if self.send_exec(&row, way).await == Dispatch::Sent {
+                    return Ok(Arc::unwrap_or_clone(row));
+                }
+                // It did not go: it may still be open (it goes again on reconnect), or it may
+                // have been failed meanwhile, as when its worker was revoked. Say what the store
+                // has, and forget the flight of one that ended.
+                let stored = self.store.exec(&row.id).await?.unwrap_or_else(|| Arc::unwrap_or_clone(row));
+                if !stored.is_open() {
+                    drop(self.live().remove(&stored.id));
+                }
+                return Ok(stored);
             }
             return self.exec_again(row).await;
         }
-        let (row, _created) = store.create_exec_in(new, sandbox).await?;
+        let (row, _created) = store.create_exec_in(new, sandbox).await.map_err(exec_error)?;
         self.exec_again(row).await
     }
 
@@ -101,20 +112,26 @@ impl Hub {
                 input.get("action").and_then(serde_json::Value::as_str),
                 Some("doctor" | "repair_workspace" | "commit")
             );
-        // The room of finished tasks is given back while a worker drains too, but nothing is
-        // removed from one whose faults are still being looked into.
+        // The room of finished tasks and old gate checkouts is given back while a worker drains
+        // or is quarantined too: guarded cleanup of tasks that are over and old checkouts, and the
+        // disk-full worker needs it most.
         let tidying = clears_tasks(tool, input);
+        let cleaning = clears_space(tool, input);
         let quarantined = self.cached_quarantined(worker_id);
-        let (tx, caps, relays) = {
+        let (tx, cancel, caps, relays) = {
             let conns = self.conns();
             let Some(c) = conns.get(worker_id).filter(|c| {
                 let tidies = tidying && c.capabilities.task_cleanup_draining;
-                c.tx.is_some() && (maintenance || (!quarantined && (tidies || !c.draining)))
+                let cleans = !tidying && cleaning && c.capabilities.gate_cleanup;
+                c.tx.is_some()
+                    && (maintenance
+                        || ((tidies || cleans) && (quarantined || c.draining))
+                        || (!quarantined && !c.draining))
             }) else {
                 return Route::Waits;
             };
             let Some(tx) = c.tx.clone() else { return Route::Waits };
-            (tx, c.capabilities.sandbox.clone(), c.capabilities.services)
+            (tx, c.cancel.clone(), c.capabilities.sandbox.clone(), c.capabilities.services)
         };
         // Never without its sandbox: a worker that cannot run it gets nothing.
         let mut sandbox = sandbox.cloned();
@@ -126,7 +143,7 @@ impl Hub {
                 image.clone_into(&mut sandbox.image);
             }
         }
-        Route::Goes(Way { tx, sandbox, relays })
+        Route::Goes(Way { tx, cancel, sandbox, relays })
     }
 
     /// Sends an open exec to its worker, if it is connected and takes work.
@@ -179,11 +196,17 @@ impl Hub {
             web_proxy,
             services,
         };
-        // Given up since it was stored: its worker was told to stop what it never got.
-        if !self.live().owned_by(&row.id, &row.worker_id) {
+        // Given up since it was stored, or its connection dropped: its worker was told to stop
+        // what it never got, or the worker was revoked.
+        if way.cancel.is_cancelled() || !self.live().owned_by(&row.id, &row.worker_id) {
             return Dispatch::Waits;
         }
-        match way.tx.send_timeout(msg, SEND_TIMEOUT).await {
+        let sent = tokio::select! {
+            biased;
+            () = way.cancel.cancelled() => return Dispatch::Waits,
+            sent = way.tx.send_timeout(msg, SEND_TIMEOUT) => sent,
+        };
+        match sent {
             Ok(()) => Dispatch::Sent,
             Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
                 tracing::warn!(worker = %row.worker_id, "the worker does not take messages; dropping its connection");
@@ -215,10 +238,21 @@ impl Hub {
 /// The way to a worker that takes a call.
 struct Way {
     tx: mpsc::Sender<ControllerMsg>,
+    /// Cancelled when the hub drops this connection.
+    cancel: CancellationToken,
     /// The call's sandbox, in the worker's own build of its image.
     sandbox: Option<Sandbox>,
     /// Whether the worker relays requests to the services with hidden keys.
     relays: bool,
+}
+
+/// The hub's word for a store refusal of an exec.
+fn exec_error(e: StoreError) -> HubError {
+    match e {
+        StoreError::NoSuchWorker(id) => HubError::NoSuchWorker(id),
+        StoreError::WorkerRevoked(id) => HubError::Revoked(id),
+        other => HubError::Store(other),
+    }
 }
 
 /// What [`Hub::route`] found.

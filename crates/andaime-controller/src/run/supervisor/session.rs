@@ -128,7 +128,7 @@ impl Supervisor {
             return Ok(false);
         }
         if let Some(task_id) = row.task_id.as_deref() {
-            let tasks = ctx.store.tasks(ctx.run_id).await?;
+            let tasks = ctx.store.open_tasks(ctx.run_id).await?;
             let ours = tasks
                 .iter()
                 .find(|t| t.id == task_id && t.state == TaskState::Running && t.owner.as_deref() == Some(agent));
@@ -382,6 +382,11 @@ impl Supervisor {
                 if let Err(e) = self.let_go(agent, task).await {
                     tracing::error!(%agent, %task, error = %e, "could not free an agent of a task that moved on");
                 }
+                return;
+            }
+            Err(e @ SupervisorError::WorkerUnavailable { .. }) => {
+                tracing::info!(%agent, %task, error = %e, "a session waits for a worker with room on its disk");
+                self.worker_unavailable(agent, task, mode, &e).await;
                 return;
             }
             Err(e) => {

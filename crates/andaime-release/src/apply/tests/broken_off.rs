@@ -156,6 +156,44 @@ fn an_undo_that_cannot_succeed_is_given_up_after_a_few_runs() {
 }
 
 #[test]
+fn a_failed_undo_is_retried_and_does_not_install_a_newly_staged_release() {
+    let bench = Bench::new();
+    let mut machine = bench.machine();
+    bench.stage(NEW, "[crashes]");
+    // Somebody deletes the kept binary: the version before cannot be put back.
+    let kept = beside(&bench.paths.binary, "previous");
+    machine.meanwhile = Some(("sync the new binary", Box::new(move || fs::remove_file(&kept).unwrap())));
+    let report = bench.run(&mut machine).unwrap().unwrap();
+    assert_eq!(report.outcome, Outcome::Failed);
+    assert!(report.reason.contains("missing or damaged"), "{}", report.reason);
+    assert!(bench.has_journal());
+    assert_eq!(bench.installed(), binary(NEW, "[crashes]"));
+
+    // A valid release is staged while the undo still fails. Every resumed run retries the undo,
+    // leaves the journal where it is and does not touch the staged release; on the run that
+    // gives up it is set aside, still without installing anything.
+    bench.stage(NEW + 1, "[connects]");
+    let mut failed = 0;
+    while bench.has_journal() {
+        let report = bench.run(&mut machine).unwrap().unwrap();
+        assert_eq!(report.outcome, Outcome::Failed);
+        assert!(report.reason.contains("missing or damaged"), "{}", report.reason);
+        assert_eq!(report.request, "op-1", "the report is the failed update's");
+        assert_eq!(bench.installed(), binary(NEW, "[crashes]"), "the staged release was not installed");
+        assert!(bench.has_request(), "the staged request was left alone");
+        failed += 1;
+        assert!(failed < 10);
+    }
+    assert!(bench.paths.state.join(ABANDONED_FILE).exists());
+    assert_eq!(bench.installed(), binary(NEW, "[crashes]"));
+    assert!(bench.has_request(), "the staged request was left alone");
+
+    // The documented recovery stands: once the journal is set aside, a newer release can come.
+    assert_eq!(bench.run(&mut machine).unwrap().unwrap().outcome, Outcome::Installed);
+    assert_eq!(bench.installed(), binary(NEW + 1, "[connects]"));
+}
+
+#[test]
 fn a_binary_installed_by_hand_during_the_trial_is_left_alone() {
     let bench = Bench::new();
     let mut machine = bench.machine();

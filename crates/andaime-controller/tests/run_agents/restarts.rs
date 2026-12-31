@@ -234,7 +234,7 @@ async fn the_journal_round_trips_a_session_through_the_store() {
     journal.checkpoint(2, "Read a.").await.unwrap();
     let bad = Bad { kind: BadKind::Lazy, detail: "asked".into(), retry_after: None, usage: None };
     journal.bad_turns(&[bad], Resolution::Retry).await;
-    journal.usage(UsageRole::Summary, "driftwood", "qwen", &Usage { input_tokens: 5, ..Usage::default() }).await;
+    journal.usage(UsageRole::Summary, "driftwood", "qwen", None, &Usage { input_tokens: 5, ..Usage::default() }).await;
     let mut events = ctx.events.subscribe();
     journal.activity(Activity::Tool { name: "shell", detail: "shell: pytest" }).await;
     assert_eq!(events.recv().await.unwrap(), RunEvent::Agent { id: "builder-01".into() });

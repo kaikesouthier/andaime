@@ -4,7 +4,6 @@ use super::{
     TURNS_READ, clear_agent_condition, digest, evidence, idle_with_task_stamp, last_activity_at, machine_works,
     note_agent_condition,
 };
-use crate::overview::in_line;
 use crate::run::control::CONTROL_CLUSTER;
 use crate::run::watch::Mark;
 use crate::run::watch::rules::{Flag, STALL, check_rules};
@@ -161,7 +160,7 @@ impl<'a> Look<'a> {
 
     /// Whoever waits in line for an answer has no activity either, and nothing is wrong with it.
     fn waits_in_line(&self) -> bool {
-        in_line(&self.ctx.models.schedulers()).contains_key(&self.agent.id)
+        self.ctx.models.in_line().contains_key(&self.agent.id)
     }
 
     /// What the rules say of the turns after `mark`.

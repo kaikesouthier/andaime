@@ -241,6 +241,27 @@ impl Store {
             .await
     }
 
+    /// The latest turn's time of an agent's session (after its packet), or `None` when it has no
+    /// turn yet. Reads only `at`, not the messages themselves.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn last_turn_at(&self, agent: &str, session: u32) -> Result<Option<i64>, StoreError> {
+        let agent = agent.to_owned();
+        self.db
+            .read(move |c| {
+                query_one(
+                    c,
+                    "SELECT at FROM agent_messages WHERE agent_id = ?1 AND session = ?2 AND seq > 0
+                     ORDER BY seq DESC LIMIT 1",
+                    params![agent, session],
+                    |r| r.get(0),
+                    "read a session's last turn time",
+                )
+            })
+            .await
+    }
+
     /// The ids of the session's execs that ended in an error (`<agent>.<session>.<seq>.<n>`).
     ///
     /// # Errors

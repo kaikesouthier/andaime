@@ -71,8 +71,19 @@ const WORKSPACES: &str = "workspaces";
 const WAITING: &str = "waiting for a worker that can run its sandbox";
 /// Workers named in why an agent cannot be placed; the rest are counted.
 const REASONS_SHOWN: usize = 4;
+/// How long one evacuation's no-alternative warning is told once per worker of a run.
+const NO_ALT_QUIET_MS: i64 = 10 * 60_000;
 /// The pause reason of an agent stopped because its worker is being drained or repaired.
 pub const EVACUATION_PAUSED_PREFIX: &str = "Worker evacuation paused this agent: ";
+/// What follows [`EVACUATION_PAUSED_PREFIX`] and the worker when no healthy alternative worker
+/// can take the agent; only this hold is resumed when the worker comes back.
+pub(crate) const EVACUATION_NO_ALTERNATIVE: &str = "no healthy alternative worker can take it";
+/// What follows [`EVACUATION_PAUSED_PREFIX`] and the worker when the agent's work could not be
+/// checkpointed; it stays paused for the owner.
+pub(crate) const EVACUATION_CHECKPOINT_FAILED: &str = "checkpoint failed: ";
+/// The pause reason of an agent whose session could not start because its worker had no room
+/// (a full disk or a quarantine); it goes on by itself once a worker can take it again.
+pub(crate) const WORKER_UNAVAILABLE_PREFIX: &str = "Worker capacity paused this agent: ";
 
 /// What a worker evacuation did with its agents.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -90,14 +101,18 @@ pub struct Evacuation {
     pub errors: Vec<String>,
 }
 
+/// The most errors that are told of one evacuation.
+const ERRORS: usize = 10;
+
 impl Evacuation {
-    /// Counts in what the evacuation of another run's agents did.
+    /// Counts in what the evacuation of other agents did.
     pub(crate) fn add(&mut self, other: Self) {
         self.moved = self.moved.saturating_add(other.moved);
         self.paused = self.paused.saturating_add(other.paused);
         self.skipped = self.skipped.saturating_add(other.skipped);
         self.no_alternative = self.no_alternative.saturating_add(other.no_alternative);
         self.errors.extend(other.errors);
+        self.errors.truncate(ERRORS);
     }
 }
 
@@ -130,6 +145,8 @@ pub enum SupervisorError {
     Busy(String),
     #[error("the checkout of {branch} failed: {reason}")]
     Checkout { branch: String, reason: String },
+    #[error("worker {worker} cannot take a checkout now ({code}): {reason}")]
+    WorkerUnavailable { worker: String, code: String, reason: String },
     #[error(
         "{agent} cannot resume its task {task}: {other} holds an overlapping file lease now. Resume it once {other} \
          no longer holds its lease, or reassign {task}"
@@ -180,6 +197,8 @@ struct Inner {
     closing: CancellationToken,
     /// Agents no online worker can take, reported once until one can.
     unplaced: Mutex<HashSet<String>>,
+    /// When the no-alternative warning of each worker was last told by this run.
+    evac_told: Mutex<HashMap<String, i64>>,
     /// Serializes a dispatch pass's claims with an agent resuming its paused task, so a task
     /// whose paused owner holds no lease is never handed out as that owner resumes on it.
     leases: Arc<tokio::sync::Mutex<()>>,
@@ -212,6 +231,7 @@ impl Supervisor {
                 tracker: TaskTracker::new(),
                 closing: CancellationToken::new(),
                 unplaced: Mutex::new(HashSet::new()),
+                evac_told: Mutex::default(),
                 leases: Arc::default(),
             }),
         }

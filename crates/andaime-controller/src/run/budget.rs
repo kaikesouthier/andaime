@@ -1,11 +1,16 @@
 //! The paid accounts' daily dollar budgets (`[budget.<provider>]`).
 //!
 //! A budget caps the account its provider bills to: every provider of that account spends from
-//! it, each at its own prices (cached input, uncached input and output, per million tokens).
-//! Every request's [`Usage`] is counted per UTC day: in memory for the budget, and in the store's
-//! `usage_daily` table for every provider, so a controller restart reads the day back; the store
-//! also counts it under the role that sent it (`usage_by_role`) and the project it was made for
-//! (`usage_by_project`), which the budget never reads. Past
+//! it, each at its own prices (cached input, uncached input and output, per million tokens). A
+//! provider with explicit keys may bill different accounts per key (`billing_account`): a
+//! booking made on a known key is charged to that key's account, and a legacy booking (no key, or
+//! a provider without explicit keys) to the provider's account as before. Every request's
+//! [`Usage`] is counted per UTC day: in memory for the budget, and in the store's `usage_daily`
+//! table for every provider, so a controller restart reads the day back; the store also counts it
+//! under the role that sent it (`usage_by_role`), the project it was made for (`usage_by_project`)
+//! and the provider key and billing account that served it (`usage_by_key`). A restart rebuilds
+//! each budgeted account's spend for the day from `usage_by_key`, falling back to the provider's
+//! account for legacy rows with an empty key. Past
 //! `target_dollars_per_day` the day is [`SpendState::Warn`]; at `cap_dollars_per_day` it is
 //! [`SpendState::Capped`] until the next UTC day. The day only moves forward: a booking that read
 //! the clock just before midnight, or a clock stepped back, counts on the day already begun.
@@ -94,7 +99,16 @@ fn tokens_f64(n: u64) -> f64 {
 
 /// A write for the store, done in order by one task.
 enum Write {
-    Usage { day: String, provider: String, model: String, role: UsageRole, project: Option<String>, usage: Usage },
+    Usage {
+        day: String,
+        provider: String,
+        model: String,
+        role: UsageRole,
+        project: Option<String>,
+        key: Option<String>,
+        account: String,
+        usage: Usage,
+    },
     Event(NewEvent),
     Flush(oneshot::Sender<()>),
 }
@@ -102,8 +116,16 @@ enum Write {
 /// The budgets of every paid account, and the usage counter of every provider.
 pub struct Budget {
     clock: Arc<dyn Clock>,
-    /// The providers a budget covers, by id.
+    /// The providers a budget covers, by id: the account a legacy (keyless) booking bills to, and
+    /// their prices.
     providers: BTreeMap<String, Priced>,
+    /// Every provider's keys, by provider then key id: the billing account each one spends from.
+    /// Legacy providers without explicit keys have their one synthesized `"default"` key.
+    keys: BTreeMap<String, BTreeMap<String, String>>,
+    /// Every configured provider's default billing account, budgeted or not.
+    defaults: BTreeMap<String, String>,
+    /// The price list of each budgeted account, for a provider that names none of its own.
+    account_prices: BTreeMap<String, Prices>,
     /// Every provider's billing accounts (its keys' accounts), enabled keys only.
     provider_accounts: BTreeMap<String, Vec<String>>,
     books: Mutex<Books>,
@@ -134,12 +156,19 @@ impl Budget {
         let mut providers: BTreeMap<String, Priced> = BTreeMap::new();
         let mut balances = Vec::new();
         let mut provider_accounts = BTreeMap::new();
+        let mut keys = BTreeMap::new();
+        let mut defaults = BTreeMap::new();
+        let mut account_prices = BTreeMap::new();
         for (id, p) in &config.providers {
-            let mut keys: Vec<String> =
-                p.resolved_keys(id).into_iter().filter(|k| k.enabled).map(|k| k.billing_account).collect();
-            keys.sort();
-            keys.dedup();
-            provider_accounts.insert(id.clone(), keys);
+            defaults.insert(id.clone(), p.account_id(id).to_owned());
+            let resolved = p.resolved_keys(id);
+            let mut accounts_of: Vec<String> =
+                resolved.iter().filter(|k| k.enabled).map(|k| k.billing_account.clone()).collect();
+            accounts_of.sort();
+            accounts_of.dedup();
+            provider_accounts.insert(id.clone(), accounts_of);
+            let by_key: BTreeMap<String, String> = resolved.into_iter().map(|k| (k.id, k.billing_account)).collect();
+            keys.insert(id.clone(), by_key);
         }
         for (id, b) in &config.budget {
             let Some(account) = config.budget_account(id) else { continue };
@@ -176,6 +205,7 @@ impl Budget {
                     Err(why) => tracing::warn!(budget = %id, "no balance check: {why}"),
                 }
             }
+            account_prices.insert(account.clone(), prices);
             accounts.insert(
                 account,
                 Account {
@@ -197,7 +227,19 @@ impl Budget {
         let books = Books { day: day_number(clock.now_ms()), accounts };
         let (changes, _) = watch::channel(0);
         let meter = Meter::new(clock.now_ms());
-        Self { clock, providers, provider_accounts, books: Mutex::new(books), balances, writes: None, changes, meter }
+        Self {
+            clock,
+            providers,
+            keys,
+            defaults,
+            account_prices,
+            provider_accounts,
+            books: Mutex::new(books),
+            balances,
+            writes: None,
+            changes,
+            meter,
+        }
     }
 
     /// The budgets of `config`, with today's usage read back from `store`, and every later
@@ -214,19 +256,36 @@ impl Budget {
     ) -> Result<Arc<Self>, StoreError> {
         let mut budget = Self::new(config, env, clock);
         let day = day_name(budget.books().day);
-        let rows = store.usage_on(&day).await?;
+        let rows = store.usage_by_key_on(&day).await?;
         {
             let mut books = budget.books();
             for row in rows {
-                let Some(p) = budget.providers.get(&row.provider) else { continue };
                 let usage = Usage {
                     input_tokens: row.input,
                     output_tokens: row.output,
                     reasoning_tokens: 0,
                     cache_read_tokens: row.cached,
                 };
-                if let Some(a) = books.accounts.get_mut(&p.account) {
-                    a.spent += dollars(&p.prices, &usage);
+                // Legacy rows and empty keys fall back to the provider's account as before.
+                if row.key.is_empty() {
+                    let Some(p) = budget.providers.get(&row.provider) else { continue };
+                    if let Some(a) = books.accounts.get_mut(&p.account) {
+                        a.spent += dollars(&p.prices, &usage);
+                    }
+                    continue;
+                }
+                let account = if row.account.is_empty() {
+                    budget
+                        .key_account(&row.provider, &row.key)
+                        .map(str::to_owned)
+                        .or_else(|| budget.providers.get(&row.provider).map(|p| p.account.clone()))
+                } else {
+                    Some(row.account)
+                };
+                let Some(account) = account else { continue };
+                let Some(prices) = budget.prices_for(&row.provider, &account) else { continue };
+                if let Some(a) = books.accounts.get_mut(&account) {
+                    a.spent += dollars(&prices, &usage);
                 }
             }
             for (account, a) in &mut books.accounts {
@@ -253,6 +312,17 @@ impl Budget {
         self.books.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The billing account of `key` of `provider`, when the configuration names such a key.
+    fn key_account(&self, provider: &str, key: &str) -> Option<&str> {
+        self.keys.get(provider).and_then(|keys| keys.get(key)).map(String::as_str)
+    }
+
+    /// What `provider`'s usage on `account` costs: the provider's prices, or the account's budget
+    /// prices when the provider names none.
+    fn prices_for(&self, provider: &str, account: &str) -> Option<Prices> {
+        self.providers.get(provider).map(|p| p.prices).or_else(|| self.account_prices.get(account).copied())
+    }
+
     fn send(&self, write: Write) {
         if let Some(tx) = &self.writes
             && tx.send(write).is_err()
@@ -261,30 +331,53 @@ impl Budget {
         }
     }
 
-    /// Counts one request's usage: against its account's budget if it has one, and in the
-    /// store's daily usage for every provider, there under `role` as well; and for the project on
-    /// whose share this is called ([`on_share`](andaime_provider::on_share)), if any.
-    pub fn record(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
+    /// Counts one request's usage: against the billing account of `provider`'s selected `key` if
+    /// one is given and known, else against the provider's own account as before, if a budget
+    /// covers it; and in the store's daily usage for every provider, there under `role`, its
+    /// key and billing account as well; and for the project on whose share this is called
+    /// ([`on_share`](andaime_provider::on_share)), if any. A key on an unbudgeted account is
+    /// recorded under that account and never charged to another key's budget.
+    pub fn record(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage) {
         self.meter.add(self.clock.now_ms(), usage);
-        let (day, change) = {
+        let (day, change, account) = {
             let mut books = self.books();
             // The clock is read under the lock, so the day counted never goes back.
             let day = books.roll(self.clock.now_ms());
-            let change = self.providers.get(provider).and_then(|p| {
-                let a = books.accounts.get_mut(&p.account)?;
-                a.spent += dollars(&p.prices, usage);
-                let state = a.state();
-                (state != a.announced).then(|| {
-                    a.announced = state;
-                    (a.name.clone(), state, a.spent, a.target, a.cap)
-                })
-            });
-            (day_name(day), change)
+            let (account, change) = match key.and_then(|k| self.key_account(provider, k)) {
+                Some(account) => {
+                    let change = self.prices_for(provider, account).and_then(|prices| {
+                        let a = books.accounts.get_mut(account)?;
+                        a.spent += dollars(&prices, usage);
+                        let state = a.state();
+                        (state != a.announced).then(|| {
+                            a.announced = state;
+                            (a.name.clone(), state, a.spent, a.target, a.cap)
+                        })
+                    });
+                    (account.to_owned(), change)
+                }
+                None => match self.providers.get(provider) {
+                    Some(p) => {
+                        let change = books.accounts.get_mut(&p.account).and_then(|a| {
+                            a.spent += dollars(&p.prices, usage);
+                            let state = a.state();
+                            (state != a.announced).then(|| {
+                                a.announced = state;
+                                (a.name.clone(), state, a.spent, a.target, a.cap)
+                            })
+                        });
+                        (p.account.clone(), change)
+                    }
+                    None => (self.defaults.get(provider).cloned().unwrap_or_default(), None),
+                },
+            };
+            (day_name(day), change, account)
         };
         let share = current_share();
         let project = Some(share.name()).filter(|name| !name.is_empty()).map(ToString::to_string);
         let (provider, model) = (provider.to_owned(), model.to_owned());
-        self.send(Write::Usage { day, provider, model, role, project, usage: *usage });
+        let key = key.map(str::to_owned);
+        self.send(Write::Usage { day, provider, model, role, project, key, account, usage: *usage });
         if let Some((name, state, spent, target, cap)) = change {
             self.announce(&name, state, spent, target, cap);
             self.changes.send_modify(|n| *n = n.wrapping_add(1));
@@ -440,19 +533,23 @@ impl Budget {
     }
 }
 
-/// The usage of attempts the provider limiter retried or failed itself counts like any other.
+/// The usage of attempts the provider limiter retried or failed itself counts like any other,
+/// under the key that served them.
 impl UsageSink for Budget {
-    fn book(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
-        self.record(role, provider, model, usage);
+    fn book(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage) {
+        self.record(role, provider, model, key, usage);
     }
 }
 
 async fn write_loop(store: Store, mut rx: mpsc::UnboundedReceiver<Write>) {
     while let Some(write) = rx.recv().await {
         match write {
-            Write::Usage { day, provider, model, role, project, usage } => {
+            Write::Usage { day, provider, model, role, project, key, account, usage } => {
                 let project = project.as_deref();
-                if let Err(e) = store.add_usage(&day, &provider, &model, role.as_str(), project, &usage).await {
+                if let Err(e) = store
+                    .add_usage(&day, &provider, &model, role.as_str(), project, key.as_deref(), Some(&account), &usage)
+                    .await
+                {
                     tracing::warn!(%provider, %model, %role, error = %e, "could not store usage");
                 }
             }
@@ -487,12 +584,12 @@ impl Booked {
         projects.into_iter().map(|(project, (requests, input))| (project, requests, input)).collect()
     }
 
-    /// The kind, the subject and the title of what was announced since the last call.
-    pub(crate) fn announced(&mut self) -> Vec<(&'static str, String, String)> {
+    /// Every event announced since the last call: level, kind, subject, title and detail.
+    pub(crate) fn events(&mut self) -> Vec<(Level, &'static str, String, String, String)> {
         let mut said = Vec::new();
         while let Ok(write) = self.0.try_recv() {
             if let Write::Event(event) = write {
-                said.push((event.kind, event.subject, event.title));
+                said.push((event.level, event.kind, event.subject, event.title, event.detail));
             }
         }
         said

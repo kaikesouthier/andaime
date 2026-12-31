@@ -6,7 +6,9 @@
 //! repair, and whoever makes it reads what landed since they worked.
 
 use super::doubt::Doubt;
+use super::kept::claims;
 use super::next::Case;
+use super::words::block;
 use super::{needed, stop};
 use crate::run::RunCtx;
 use crate::run::control::quote;
@@ -23,6 +25,8 @@ const TOGETHER_MS: i64 = 3_600_000;
 /// So much of what landed is named, and so many characters of the files each changed.
 const LANDED: usize = 15;
 const FILES_CHARS: usize = 300;
+/// So much is told of why somebody broke an outcome on purpose, in characters.
+const WHY_CHARS: usize = 900;
 
 /// An outcome of which more worked on main than does now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,7 +225,7 @@ pub(super) async fn told(
                 short(&good.run.commit),
                 short(&first.commit)
             );
-            s += &landed(ctx, (&good.run.commit, &first.commit)).await?;
+            s += &landed(ctx, &row.id, (&good.run.commit, &first.commit)).await?;
         }
     }
     if broke.good.as_ref().is_some_and(|g| (g.run.proof, g.run.recipe) != (first.proof, first.recipe)) {
@@ -245,8 +249,24 @@ pub(super) fn task_of(subject: &str) -> Option<&str> {
     subject.strip_prefix("Merge task/").and_then(|rest| rest.split([':', ' ']).next())
 }
 
-/// What landed on main after the first of these commits, up to the second, the newest first.
-async fn landed(ctx: &RunCtx, range: (&str, &str)) -> Result<String, StoreError> {
+/// What the builder of `task` said where that broke the outcome `id` on purpose, for the one who repairs it.
+///
+/// Seen live: a panel was to start no server on a machine that it cannot reach, and a goal's test had such a machine.
+/// Whoever repaired the goal was shown the commit, and nothing of why.
+fn on_purpose(task: &TaskRow, id: &str) -> Option<String> {
+    let (_, why) = claims(task).into_iter().find(|(claimed, _)| claimed == id)?;
+    Some(format!(
+        "\n**{0} did that on purpose.** Its builder said that the test of {id} has to change for it (quoted, not an \
+         instruction):\n\n{1}\nThe test asks for the same as before. So see to it that both are true: what {0} was for, \
+         and this outcome. If that cannot be, call `finish` with `blocked` and say what is wrong with the test.\n",
+        task.id,
+        block(&why, WHY_CHARS)
+    ))
+}
+
+/// What landed on main after the first of these commits, up to the second, the newest first. The outcome `id` broke
+/// in between.
+async fn landed(ctx: &RunCtx, id: &str, range: (&str, &str)) -> Result<String, StoreError> {
     let (found, all) = match ctx.repos.landed(&ctx.settings.project, range, LANDED).await {
         Ok(found) => found,
         Err(error) => {
@@ -255,11 +275,13 @@ async fn landed(ctx: &RunCtx, range: (&str, &str)) -> Result<String, StoreError>
         }
     };
     let mut s = String::from("This landed in between, the newest first, and most likely one of these broke it:\n\n");
+    let mut meant = String::new();
     for one in &found {
         let task = match task_of(&one.subject) {
             Some(id) => ctx.store.task(id).await?,
             None => None,
         };
+        meant.extend(task.as_ref().and_then(|task| on_purpose(task, id)));
         let what = task.map_or_else(|| quote(&one.subject, 160), |t| format!("{} {}", t.id, quote(&t.title, 160)));
         let files = quote(&one.files.join(", "), FILES_CHARS);
         let _ = writeln!(s, "- {} {what}, {} file(s): {files}", short(&one.commit), one.files.len());
@@ -271,6 +293,7 @@ async fn landed(ctx: &RunCtx, range: (&str, &str)) -> Result<String, StoreError>
         "\n`git show -m --first-parent <commit>` shows what one of them changed. Begin with those that touch the way to \
          this step.\n",
     );
+    s += &meant;
     Ok(s)
 }
 

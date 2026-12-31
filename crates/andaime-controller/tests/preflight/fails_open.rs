@@ -2,10 +2,14 @@
 
 use crate::link::{PROBE, shell_ok};
 use crate::world::{World, check, gate, world};
-use andaime_controller::run::{CacheMode, ControllerTool};
+use andaime_agent::{Playbook, Role};
+use andaime_controller::run::{CacheMode, Cluster, ControllerTool};
+use andaime_controller::sandbox::{DEFAULT_IMAGE, GateSandbox, NetProfile, SandboxPlan};
 use andaime_core::ToolOutput;
+use andaime_proto::{Capabilities, SandboxCaps};
 use andaime_store::{PreflightState, TaskState};
 use serde_json::json;
+use std::sync::Arc;
 
 #[tokio::test]
 async fn preflight_timeout_or_signal_fails_open_to_the_gate() {
@@ -31,6 +35,54 @@ async fn preflight_timeout_or_signal_fails_open_to_the_gate() {
         assert_eq!(task.data.preflight.unwrap().state, PreflightState::Unknown, "case {i}");
         assert_eq!(w.store.gate_rows(w.ctx.run_id, 10).await.unwrap().len(), 1, "case {i}");
         assert_eq!(w.store.gate_cache_prune(i64::MAX, 0).await.unwrap(), 0, "case {i}: nothing cached");
+    }
+}
+
+/// A preflight whose project runs its checks in sandboxes never falls back to the worker itself on
+/// a worker that cannot run them: the finish goes on to the gate, and no check runs.
+#[tokio::test]
+async fn preflight_with_sandboxes_never_runs_checks_bare_on_a_worker_without_them() {
+    let unready = SandboxCaps {
+        ready: false,
+        gate: true,
+        problem: Some("Docker does not answer: daemon down".into()),
+        ..SandboxCaps::default()
+    };
+    for (n, sandbox, why) in
+        [(0, SandboxCaps::default(), "older than gate sandboxes"), (1, unready, "Docker does not answer")]
+    {
+        let mut w =
+            world(gate(true, false, 300, CacheMode::Off, None), vec![check("build", "cargo build", true)], "").await;
+        let mut settings = (*w.ctx.settings).clone();
+        settings.sandbox = Some(SandboxPlan {
+            image: DEFAULT_IMAGE.into(),
+            cpus: 2.0,
+            memory_mb: 4096,
+            pids: 512,
+            profiles: NetProfile::built_in(),
+            gate: GateSandbox::default(),
+        });
+        settings.clusters = vec![Cluster {
+            id: "core".into(),
+            role: Role::Builder,
+            agents: 1,
+            playbook: Playbook { name: "core".into(), text: String::new() },
+            network_profile: "direct".into(),
+        }];
+        w.ctx.settings = Arc::new(settings);
+        let mut caps = (*w.link.caps.lock().unwrap()).clone().unwrap_or_else(Capabilities::default);
+        caps.sandbox = sandbox;
+        *w.link.caps.lock().unwrap() = Some(caps);
+        let id = format!("builder-01.1.1.{}", 40 + n);
+        let r = w.tool().call(&w.ctx, &w.caller(), &id, &World::finish_args()).await;
+        assert!(!r.is_error, "case {n}: {}", r.content);
+        let task = w.store.task(&w.task).await.unwrap().unwrap();
+        assert_eq!(task.state, TaskState::Gate, "case {n}: goes on to the gate");
+        let pf = task.data.preflight.expect("preflight was stored");
+        assert_eq!(pf.state, PreflightState::Unknown, "case {n}");
+        assert!(pf.detail.contains(why), "case {n}: {}", pf.detail);
+        assert!(w.link.commands_run().is_empty(), "case {n}: no check ran as the worker itself");
+        assert_eq!(w.link.last_dir("checkout_commit"), None, "case {n}: no checkout was made");
     }
 }
 

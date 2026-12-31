@@ -46,7 +46,8 @@ pub struct Updater<'a, M> {
 
 impl<M: Machine> Updater<'_, M> {
     /// Finishes or undoes an update that was cut short, then installs a release if one is staged.
-    /// `None` when there was nothing to do.
+    /// `None` when there was nothing to do. A resumed update that failed stays failed: a release
+    /// staged meanwhile waits, so the journal and rollback record are not overwritten.
     ///
     /// # Errors
     /// The machine's own files cannot be used. How an update ended is no error but the report.
@@ -57,6 +58,9 @@ impl<M: Machine> Updater<'_, M> {
             Some(journal) => Some(self.resume(journal)?),
             None => None,
         };
+        if resumed.as_ref().is_some_and(|report| report.outcome == Outcome::Failed) {
+            return Ok(resumed);
+        }
         let Some(staged) = Staged::open(&self.paths.worker_data)? else { return Ok(resumed) };
         let Some(request) = staged.request() else { return Ok(resumed) };
         if request.as_deref().is_some_and(|id| self.was_tried(id)) {

@@ -120,7 +120,7 @@ impl GateScheduler {
 
     /// Remembers that `worker` cannot clean, if it is there to say so. Returns whether it is.
     fn note_unsupported(&mut self, worker: &str) -> bool {
-        let there = self.gate.eligible().iter().any(|w| w == worker);
+        let there = self.gate.cleanup_eligible().iter().any(|w| w == worker);
         if there {
             self.cleanup_unsupported.insert(worker.to_owned());
         }
@@ -161,7 +161,7 @@ impl GateScheduler {
         }
         let project = self.gate.project().to_owned();
         let dir = repo::gate_dir(&project);
-        for worker in self.gate.eligible() {
+        for worker in self.gate.cleanup_eligible() {
             if cancel.is_cancelled() {
                 return Ok(());
             }

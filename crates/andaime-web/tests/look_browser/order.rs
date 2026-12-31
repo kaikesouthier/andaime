@@ -73,6 +73,29 @@ async fn cards_whose_first_lines_begin_at_different_heights_are_named() {
     assert!(said(phone, Kind::UnevenCards).is_empty(), "none stands beside another: {:#?}", phone.problems);
 }
 
+/// Seen live: five machines for sale, in cards of two sizes and with their buttons at different heights. Only the
+/// owner saw it.
+#[tokio::test]
+#[ignore = "needs a Chromium or Edge on this machine"]
+async fn offers_whose_cards_do_not_match_are_named() {
+    let report = see([1440, 375].map(|width| view("/offers", width, Theme::Light)).to_vec(), Vec::new(), true).await;
+    let [desktop, phone] = &report.seen[..] else { panic!("{} views", report.seen.len()) };
+    let uneven = said(desktop, Kind::UnevenCards);
+    for what in [
+        "the price of \"Small\" stands ",
+        "the button of \"Small\" stands ",
+        "px higher than that of \"Middle\" beside it",
+        "have two sizes: the row of \"Huge\" is ",
+        "\"Middle\" has the most in it",
+    ] {
+        assert!(uneven.contains(what), "`{what}` in {:#?}", desktop.problems);
+    }
+    assert!(!uneven.contains("div.even"), "all of them have one size there: {uneven}");
+    let squeezed = said(desktop, Kind::BrokenWord);
+    assert!(squeezed.contains("\"Intel X520, 10 Gbps unmetered\" is squeezed into "), "{:#?}", desktop.problems);
+    assert!(said(phone, Kind::UnevenCards).is_empty(), "none stands beside another: {:#?}", phone.problems);
+}
+
 /// Seen live: in a window 1,000 px wide nobody could sign in or up, and the tabs had a tiny scroll bar.
 #[tokio::test]
 #[ignore = "needs a Chromium or Edge on this machine"]
@@ -205,7 +228,8 @@ async fn what_sticks_together_or_stands_in_the_wrong_place_is_named() {
         );
         assert!(said(seen, Kind::ShownTwice).contains("`ul.dots` has two marks"), "{:#?}", seen.problems);
         assert!(said(seen, Kind::NamelessCells).contains("\"Soort\""), "{:#?}", seen.problems);
-        assert!(said(seen, Kind::PlaceholderText).contains("deze mijlpaal"), "{:#?}", seen.problems);
+        let left = said(seen, Kind::PlaceholderText);
+        assert!(left.contains("deze mijlpaal") && left.contains("\"schedules.time_unknown\""), "{left}");
         let words = said(seen, Kind::WrongLanguage);
         assert!(words.contains("\"Sign out\", \"Recent events\" stand in English on a page in Dutch"), "{words}");
         assert!(words.contains("\"€5.01\" is written the English way"), "{words}");

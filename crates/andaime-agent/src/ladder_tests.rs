@@ -35,6 +35,16 @@ fn a_lazy_turn_is_retried_with_a_tool_call_required_then_a_reminder() {
 }
 
 #[test]
+fn a_long_answer_that_broke_off_is_asked_for_shorter() {
+    let mut l = ladder();
+    for _ in 0..2 {
+        let r = retry(l.on_bad(BadKind::LongLost, None, J));
+        assert_eq!((r.nudge, r.route, r.more_tokens), (Some(Nudge::Shorter), Route::Main, false));
+    }
+    assert!(Nudge::Shorter.text().contains("Keep this one short"));
+}
+
+#[test]
 fn a_cut_off_turn_asks_for_smaller_steps_and_more_room() {
     let r = retry(ladder().on_bad(BadKind::Truncated, None, J));
     assert_eq!(r.nudge, Some(Nudge::SmallerSteps));
@@ -159,6 +169,7 @@ fn only_provider_faults_count_for_the_breaker() {
     assert!(!BadKind::Unavailable.is_provider_fault());
     assert!(!BadKind::Lazy.is_provider_fault());
     assert!(!BadKind::Truncated.is_provider_fault());
+    assert!(!BadKind::LongLost.is_provider_fault());
 }
 
 fn kind() -> impl Strategy<Value = BadKind> {
@@ -172,6 +183,7 @@ fn kind() -> impl Strategy<Value = BadKind> {
         Just(BadKind::Filtered),
         Just(BadKind::Truncated),
         Just(BadKind::Runaway),
+        Just(BadKind::LongLost),
         Just(BadKind::ModelLimited),
         Just(BadKind::Unavailable),
     ]

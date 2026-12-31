@@ -9,6 +9,7 @@
 
 mod decisions;
 mod live;
+mod logout;
 mod pages;
 mod rig;
 mod sign_in;

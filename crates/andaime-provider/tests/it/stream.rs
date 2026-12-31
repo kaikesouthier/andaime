@@ -1,7 +1,7 @@
 //! Successful streams: what goes out, what comes back.
 
 use crate::mock::*;
-use andaime_core::FinishReason;
+use andaime_core::{ChatMessage, FinishReason, ToolChoice, ToolSpec};
 use andaime_provider::Provider;
 use futures::StreamExt;
 use serde_json::json;
@@ -55,6 +55,46 @@ async fn the_request_carries_the_key_the_headers_and_an_openai_body() {
             "stream_options": {"include_usage": true}
         })
     );
+}
+
+#[tokio::test]
+async fn reasoning_pass_back_through_the_client_sends_every_assistant_turn_only_with_tools() {
+    let mock = Mock::start(vec![Reply::sse([FIXTURE], End::Close), Reply::sse([FIXTURE], End::Close)]).await;
+    let client = mock.client_with(|c| c.send_reasoning = true);
+    let ask = |with_tools: bool| {
+        let mut req = request();
+        req.messages.extend([
+            ChatMessage::Assistant {
+                reasoning: Some("stored thought".into()),
+                text: Some("answer".into()),
+                tool_calls: Vec::new(),
+            },
+            ChatMessage::Assistant { reasoning: None, text: Some("another".into()), tool_calls: Vec::new() },
+        ]);
+        if !with_tools {
+            req.tools.clear();
+        }
+        req
+    };
+    for with_tools in [true, false] {
+        let stream = within(client.stream(ask(with_tools), CancellationToken::new())).await.unwrap();
+        assert_eq!(ok_events(within(stream.collect::<Vec<_>>()).await), fixture_events());
+    }
+    let seen = mock.requests();
+    let assistant_messages = |body: &serde_json::Value| {
+        body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] == "assistant")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let with_tools = assistant_messages(&seen[0].body);
+    let reasoning: Vec<&serde_json::Value> = with_tools.iter().map(|m| &m["reasoning_content"]).collect();
+    assert_eq!(reasoning, [&json!("stored thought"), &json!("")]);
+    let without_tools = assistant_messages(&seen[1].body);
+    assert!(without_tools.iter().all(|message| message.get("reasoning_content").is_none()), "{without_tools:?}");
 }
 
 #[tokio::test]
@@ -116,6 +156,79 @@ async fn a_stream_is_lazy_and_ends_after_finish() {
     assert_eq!(within(stream.next()).await.unwrap().unwrap(), finish(FinishReason::Stop));
     assert!(within(stream.next()).await.is_none());
     assert!(within(stream.next()).await.is_none(), "an ended stream stays ended");
+}
+
+#[tokio::test]
+async fn a_named_choice_of_the_only_tool_is_sent_as_required() {
+    let answer = || Reply::sse([FIXTURE], End::Close);
+    let mock = Mock::start(vec![answer(), answer()]).await;
+    let client = mock.client();
+    let mut one = request();
+    one.tool_choice = ToolChoice::Tool { name: "read".into() };
+    let stream = within(client.stream(one, CancellationToken::new())).await.unwrap();
+    assert_eq!(ok_events(within(stream.collect::<Vec<_>>()).await), fixture_events());
+    let mut several = request();
+    several.tools.push(ToolSpec {
+        name: "write".into(),
+        description: "Write a file.".into(),
+        parameters: json!({"type": "object", "properties": {}}),
+    });
+    several.tool_choice = ToolChoice::Tool { name: "read".into() };
+    let stream = within(client.stream(several, CancellationToken::new())).await.unwrap();
+    assert_eq!(ok_events(within(stream.collect::<Vec<_>>()).await), fixture_events());
+    let seen = mock.requests();
+    assert_eq!(seen[0].body["tool_choice"], "required");
+    assert_eq!(seen[1].body["tool_choice"], json!({"type": "function", "function": {"name": "read"}}));
+}
+
+#[tokio::test]
+async fn a_thinking_model_that_refuses_a_forced_choice_gets_it_omitted_after_one_refusal() {
+    let refusal = json!({"error": {
+        "message": "Thinking mode does not support the tool_choice parameter.",
+        "type": "invalid_request_error"
+    }})
+    .to_string();
+    let answer = || Reply::sse([FIXTURE], End::Close);
+    let mock = Mock::start(vec![
+        Reply::status(400, refusal),
+        answer(),
+        answer(),
+        answer(),
+        Reply::status(400, json!({"error": {"message": "Invalid tool_choice: unknown function"}}).to_string()),
+        answer(),
+    ])
+    .await;
+    let client = mock.client();
+    let ask = |model: &str| {
+        let mut req = request();
+        req.model = model.into();
+        req.tool_choice = ToolChoice::Required;
+        client.stream(req, CancellationToken::new())
+    };
+
+    // Refused once in thinking mode, then asked again without the choice.
+    let stream = within(ask("thinker")).await.unwrap();
+    assert_eq!(ok_events(within(stream.collect::<Vec<_>>()).await), fixture_events());
+    // Remembered for this model.
+    let stream = within(ask("thinker")).await.unwrap();
+    assert_eq!(ok_events(within(stream.collect::<Vec<_>>()).await), fixture_events());
+    // Another model still gets it...
+    let stream = within(ask("plain")).await.unwrap();
+    assert_eq!(ok_events(within(stream.collect::<Vec<_>>()).await), fixture_events());
+    // ...and a 400 that does not name the thinking mode is not asked again.
+    let error = expect_err(within(ask("plain")).await);
+    assert_eq!(error.status(), Some(400), "{error}");
+    assert_eq!(mock.requests().len(), 5, "only the thinking-mode refusal was retried");
+
+    let seen = mock.requests();
+    let choices: Vec<_> = seen.iter().map(|r| r.body.get("tool_choice").cloned()).collect();
+    assert_eq!(
+        choices,
+        [Some(json!("required")), None, None, Some(json!("required")), Some(json!("required"))],
+        "the retry leaves out only the choice"
+    );
+    assert_eq!(seen[1].body["tools"], seen[0].body["tools"]);
+    assert_eq!(seen[1].body["model"], "thinker");
 }
 
 #[tokio::test]

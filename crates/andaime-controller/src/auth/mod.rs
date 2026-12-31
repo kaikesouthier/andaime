@@ -167,6 +167,15 @@ pub fn check_csrf(principal: &Principal, method: &Method, headers: &HeaderMap) -
     if principal.via != Via::Cookie || is_safe_method(method) {
         return Ok(());
     }
+    check_csrf_headers(headers)
+}
+
+/// The header and origin checks behind [`check_csrf`], for callers that must refuse a browser
+/// mutation before a principal is known (logout).
+///
+/// # Errors
+/// 403 when `X-Andaime-Request: 1` is missing or the origin is foreign.
+pub(crate) fn check_csrf_headers(headers: &HeaderMap) -> Result<(), ApiError> {
     if !headers.get("x-andaime-request").is_some_and(|v| v == "1") {
         return Err(ApiError::Forbidden("missing X-Andaime-Request header"));
     }

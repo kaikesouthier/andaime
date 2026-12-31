@@ -202,7 +202,12 @@ impl WorkerLink for FakeLink {
         sandbox: Option<andaime_proto::Sandbox>,
         cancel: &CancellationToken,
     ) -> Result<ToolOutput, LinkError> {
-        assert!(sandbox.is_none(), "preflight runs as the worker, never in the agent's sandbox");
+        if let Some(sandbox) = &sandbox {
+            assert!(
+                exec.tool == "repo" && sandbox.dir.starts_with("agents/"),
+                "only an agent's own call carries its sandbox, never a preflight call: {exec:?} in {sandbox:?}"
+            );
+        }
         assert!(andaime_store::valid_exec_id(exec.id.as_deref().unwrap_or_default()), "{:?}", exec.id);
         self.execs.lock().unwrap().push(exec.clone());
         if cancel.is_cancelled() {

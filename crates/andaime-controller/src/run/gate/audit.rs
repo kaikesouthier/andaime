@@ -118,6 +118,9 @@ pub(crate) struct Question<'a> {
     pub web: bool,
     /// What the project asks for, as far as it is about this.
     pub standards: Option<andaime_agent::Playbook>,
+    /// The role card its session speaks under: the gate's auditor, or the critic, test reviewer or
+    /// doubt judge that asks a question of finished work.
+    pub role: Role,
     pub budget: Duration,
     /// The agent whose call waits for the answer: its row says so meanwhile, or it looks stuck.
     pub asker: Option<&'a str>,
@@ -171,6 +174,7 @@ pub(super) async fn audit(
         must_see: false,
         web,
         standards: skills::standards_of(ctx, review.task, &changed).await,
+        role: Role::Auditor,
         budget,
         asker: None,
     };
@@ -186,19 +190,20 @@ pub(crate) async fn judge(
     cancel: &CancellationToken,
 ) -> Audit {
     let pages = q.pages.clone();
-    let verdict = Arc::new(if q.must_see { VerdictTool::of_looks(pages) } else { VerdictTool::of_pages(pages) });
+    let verdict = if q.must_see { VerdictTool::of_looks(pages) } else { VerdictTool::of_pages(pages) };
+    let verdict = Arc::new(verdict.with_role(q.role));
     hear(ctx, exec, q, &verdict, cancel).await
 }
 
-/// The same for a question whose answer somebody waits for who goes on with it: with the verdict comes
-/// what is remarked beside it.
+/// The same with a `verdict` of the asker's own: with the answer comes what is remarked beside it.
 pub(crate) async fn judge_and_remark(
     ctx: &RunCtx,
     exec: &Arc<dyn GateExec>,
     q: Question<'_>,
+    verdict: VerdictTool,
     cancel: &CancellationToken,
 ) -> (Audit, Vec<String>) {
-    let verdict = Arc::new(VerdictTool::of_change(q.pages.clone()));
+    let verdict = Arc::new(verdict.with_role(q.role));
     let audit = hear(ctx, exec, q, &verdict, cancel).await;
     (audit, verdict.remarks())
 }
@@ -235,8 +240,8 @@ async fn hear(
     let spec = Spec {
         agent: ctx.names.auditor(),
         session: q.session,
-        role: Role::Auditor,
-        system: system_prompt(Role::Auditor, q.standards.as_ref()),
+        role: q.role,
+        system: system_prompt(q.role, q.standards.as_ref()),
         tools,
         parallel: AUDIT_TOOLS.iter().map(|t| (*t).to_owned()).collect::<HashSet<_>>(),
         // Reads stay in the audit checkout. The audit has no writing tool, so no lease applies.
@@ -263,12 +268,7 @@ async fn hear(
         can_look,
         web,
         gone: gone.clone(),
-        caller: Caller {
-            agent: ctx.names.auditor(),
-            session: q.session,
-            role: Role::Auditor,
-            task: Some(q.task.to_owned()),
-        },
+        caller: Caller { agent: ctx.names.auditor(), session: q.session, role: q.role, task: Some(q.task.to_owned()) },
     };
     let journal = AuditJournal { models: Arc::clone(&ctx.models), asker: q.asker.map(|a| (ctx.clone(), a.to_owned())) };
     let time = Time::new(budget, budget / FOR_THE_VERDICT, TIME_IS_UP);

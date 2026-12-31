@@ -41,7 +41,7 @@ describe('Providers page', () => {
     expect(visibleText($(t.page.el, '.lead'))).toMatch(/^Every model call takes a stream from its account/);
     expect($$(t.page.el, '.acard:not(.busy *)').map((c) => [visibleText(c), c.getAttribute('aria-pressed')])).toEqual([
       ['deepseek DEEPSEEK_API_KEY overseer, masters and watchdogs streams 3 / 8 2 of 2 req/s No 429 in 30 min.', 'false'],
-      ['driftwood DRIFTWOOD_API_KEY workers streams 24 / 64 1.6 of 2 req/s 13 429s in 30 min, rate cut to 1.6/s 2 min ago.', 'true'],
+      ['driftwood DRIFTWOOD_API_KEY, DRIFTWOOD_API_KEY_2 workers streams 24 / 64 3.6 of 4 req/s 13 429s in 30 min, rate cut to 1.6/s 2 min ago.', 'true'],
     ]);
     expect($(t.card('driftwood'), '.ac-note').className).toBe('ac-note an-warn');
     expect($(t.card('driftwood'), '.fill').style.width).toBe('38%');
@@ -64,14 +64,72 @@ describe('Providers page', () => {
     const t = setup({ search: 'account=driftwood' });
     t.page.update(loaded());
     const set = $(t.page.el, '.pv-set');
-    expect(shownText($(set, 'dl.set:not([aria-hidden])')).slice(0, 3)).toEqual([
-      'Endpoint: api.driftwood.example',
-      'API key: DRIFTWOOD_API_KEY read from the controller’s environment; the panel never sees it',
+    const rows = shownText($(set, 'dl.set:not([aria-hidden])'));
+    expect(rows.slice(0, 3)).toEqual([
+      'Endpoint: api.driftwood.example, eu.driftwood.example',
+      'API key: DRIFTWOOD_API_KEY, DRIFTWOOD_API_KEY_2 read from the controller’s environment; the panel never sees them',
       'Models: qwen-3.8-max',
     ]);
-    expect($(set, 'dd .mono').textContent).toBe('api.driftwood.example');
+    expect(rows).toContain(
+      'Reasoning: Off: reasoning is not sent back Most providers reject the field; set send_reasoning = true in andaime.toml if this server needs it',
+    );
+    expect(rows.find((r) => r.startsWith('Key k1:'))).toContain('DRIFTWOOD_API_KEY · api.driftwood.example');
+    expect(rows.find((r) => r.startsWith('Key k2:'))).toContain('DRIFTWOOD_API_KEY_2 · eu.driftwood.example');
+    expect(rows.find((r) => r.startsWith('Key k2:'))).toContain('quarantined after a refusal');
+    expect($(set, 'dd .mono').textContent).toBe('api.driftwood.example, eu.driftwood.example');
     expect(visibleText($(set, '.pv-live'))).toBe('Now 24 streams open, 6 calls waiting to start: the first waits on the request rate.');
     expect(visibleText(set)).toContain('to add or change one, edit [providers] there and restart it.');
+  });
+
+  it('shows a key pool’s endpoints, keys and effective reasoning without false not-set warnings', () => {
+    const base = must(PROVIDERS.providers[0]);
+    const pooled: ProvidersPage = {
+      ...PROVIDERS,
+      providers: [
+        {
+          ...base,
+          host: '',
+          api_key_env: null,
+          send_reasoning: false,
+          sends_reasoning: true,
+          keys: [
+            {
+              id: 'k1',
+              api_key_env: 'DEEPSEEK_API_KEY',
+              host: 'api.deepseek.com',
+              rate_scope: 'key',
+              billing_account: 'deepseek',
+              streams: 4,
+              weight: 1,
+              enabled: true,
+              ready: true,
+              quarantined: false,
+              in_use: 2,
+              sends_reasoning: true,
+              limiter: must(PROVIDERS.accounts[0]?.limiter),
+            },
+          ],
+        },
+        ...PROVIDERS.providers.slice(1),
+      ],
+    };
+    const t = setup({ search: 'account=deepseek' });
+    t.page.update(loaded(pooled));
+    expect(visibleText(t.card('deepseek'))).toContain('DEEPSEEK_API_KEY');
+    expect(visibleText(t.card('deepseek'))).not.toContain('no API key set');
+    const set = $(t.page.el, '.pv-set');
+    const rows = shownText($(set, 'dl.set:not([aria-hidden])'));
+    expect(rows.slice(0, 3)).toEqual([
+      'Endpoint: api.deepseek.com',
+      'API key: DEEPSEEK_API_KEY read from the controller’s environment; the panel never sees it',
+      'Models: deepseek-flash',
+    ]);
+    expect(rows.find((r) => r.startsWith('Reasoning:'))).toContain('On automatically for DeepSeek’s API');
+    expect(rows.find((r) => r.startsWith('Reasoning:'))).toContain('deepseek.com');
+    expect(rows.find((r) => r.startsWith('Key k1:'))).toContain('DEEPSEEK_API_KEY · api.deepseek.com');
+    expect(rows.find((r) => r.startsWith('Key k1:'))).toContain('sends reasoning back');
+    expect(visibleText(set)).not.toContain('not set');
+    expect(visibleText(set)).not.toContain('no API key set');
   });
 
   it('draws the last 30 minutes of the allowed rate, with the 429s, and words it for screen readers', () => {
@@ -84,9 +142,9 @@ describe('Providers page', () => {
     expect($(fig, '.rc-used').getAttribute('points')?.split(' ')).toHaveLength(30);
     expect($$(fig, '.rc-cuts line').map((l) => l.getAttribute('x1'))).toEqual(['350.3', '451', '551.7']);
     expect($(fig, '.rc-top').getAttribute('y1')).toBe('31.2');
-    expect(visibleText($(fig, '.rc-max'))).toBe('2/s');
+    expect(visibleText($(fig, '.rc-max'))).toBe('4/s');
     expect($(fig, '.rc-max').style.getPropertyValue('--y')).toBe('18.4%');
-    expect(visibleText($(fig, '.sr-only'))).toMatch(/^Over the last 30 minutes the allowed rate was between 1\.6 and 2/);
+    expect(visibleText($(fig, '.sr-only'))).toMatch(/^Over the last 30 minutes the allowed rate was between 3\.6 and 4/);
     expect(isHidden($(fig, 'p.note'))).toBe(true);
 
     t.page.update(loaded({ ...PROVIDERS, accounts: PROVIDERS.accounts.map((a) => ({ ...a, history: [] })) }));
@@ -122,8 +180,8 @@ describe('Providers page', () => {
       'Bulk lane · driftwood 24 of 24 streams in use',
     ]);
     const bulk = must($$(lanes, '.lanes li')[1]);
-    expect($$(bulk, '.sq span')).toHaveLength(4);
-    expect(visibleText($(bulk, '.ln-res'))).toBe('4 kept for the control lane, 0 in use');
+    expect($$(bulk, '.sq span')).toHaveLength(8);
+    expect(visibleText($(bulk, '.ln-res'))).toBe('8 kept for the control lane, 0 in use');
     expect(isHidden($(must($$(lanes, '.lanes li')[0]), '.ln-res'))).toBe(true);
     expect($(lanes, 'a').getAttribute('href')).toBe('/tasks?demo');
     expect(shownText($(lanes, 'dl.roles'))).toEqual([
@@ -218,6 +276,6 @@ describe('Providers page', () => {
     t.page.update({ ...state, overview: { ...DEMO, elapsed_ms: 1 } });
     expect(env.textContent).toBe('changed by hand');
     t.page.update({ ...state, providers: { ...PROVIDERS } });
-    expect(env.textContent).toBe('DRIFTWOOD_API_KEY');
+    expect(env.textContent).toBe('DRIFTWOOD_API_KEY, DRIFTWOOD_API_KEY_2');
   });
 });

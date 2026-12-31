@@ -2,7 +2,7 @@
 
 use super::ended::Ended;
 use andaime_core::ToolOutput;
-use andaime_store::ProofResult;
+use andaime_store::{NewProofRun, ProofResult};
 use serde_json::Value;
 use std::fmt::Write as _;
 
@@ -10,6 +10,14 @@ use std::fmt::Write as _;
 const DETAIL_CHARS: usize = 1500;
 /// So much is told of what a program printed that broke while a step waited for something.
 const BROKE_CHARS: usize = 1200;
+/// What a build says when it did not end in its time. Runs stored before it had a result of its own say the same.
+const BUILD_NOT_DONE: &str = "The product could not be built: the build was not done after ";
+
+/// Whether `run` says nothing because the build did not end in time, also where it was stored as `NotStarted`.
+pub(in crate::run::prove) fn too_slow(run: &NewProofRun) -> bool {
+    run.result == ProofResult::TimedOut
+        || (run.result == ProofResult::NotStarted && run.detail.starts_with(BUILD_NOT_DONE))
+}
 
 /// What one command said about the product.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,13 +44,35 @@ pub(in crate::run::prove) struct Seen {
     pub instead: bool,
     /// The stand-ins that were ended while the product started.
     pub ended: Vec<Ended>,
+    /// Where all steps worked: what the product asked each stand-in, and what came back, a line each that begins with
+    /// the stand-in's name.
+    pub heard: String,
 }
 
 impl Seen {
     /// A result that says nothing about any step.
     pub(in crate::run::prove) fn none(result: ProofResult, detail: String, log: String) -> Self {
-        let (notes, aside, left, ended) = Default::default();
-        Self { result, green: 0, detail, log, notes, aside, chance: None, left, refused: None, instead: false, ended }
+        let (notes, aside, left, ended, heard) = Default::default();
+        let (chance, refused) = (None, None);
+        Self { result, green: 0, detail, log, notes, aside, chance, left, refused, instead: false, ended, heard }
+    }
+
+    /// What the product asked the stand-in `name` while all steps worked, for a person. Empty where nothing is known.
+    pub(in crate::run::prove) fn asked_of(&self, name: &str) -> String {
+        let of_it = |line: &'_ str| line.strip_prefix(name)?.strip_prefix(": ").map(str::to_owned);
+        let talks: Vec<String> = self.heard.lines().filter_map(of_it).collect();
+        match talks.as_slice() {
+            [] => String::new(),
+            [one] if one == "nothing" => {
+                format!("\n\nWhile `{name}` was on, the product did not ask it anything either.")
+            }
+            all => format!(
+                "\n\nWhile `{name}` was on, the product asked it, and this came back:\n- {}\nIf that is no answer the real \
+                 service would give, such as 404 for an address that every real one has, then no honest product can use \
+                 `{name}`: the test is wrong, so call `finish` with `blocked` and say what the real one answers.",
+                all.join("\n- ")
+            ),
+        }
     }
 }
 
@@ -98,10 +128,8 @@ fn timed_out(out: &ToolOutput) -> bool {
 pub(in crate::run::prove) fn read_build(out: &ToolOutput, mark: &str, secs: u32) -> Result<Option<Seen>, String> {
     let failed = |detail: String, log: String| Ok(Some(Seen::none(ProofResult::NotStarted, detail, log)));
     if timed_out(out) {
-        return failed(
-            format!("The product could not be built: the build was not done after {secs} s."),
-            String::new(),
-        );
+        let detail = format!("{BUILD_NOT_DONE}{secs} s.");
+        return Ok(Some(Seen::none(ProofResult::TimedOut, detail, out.content.trim_end().to_owned())));
     }
     let parts = parts(&out.content, mark);
     let Some((words, log)) = parts.first() else { return Err(no_answer(out)) };
@@ -167,20 +195,26 @@ pub(in crate::run::prove) fn read_proof(out: &ToolOutput, mark: &str, steps: u32
         return Ok(Seen { aside, ..Seen::none(result, detail, log) });
     }
     let Some((code, said)) = of(&parts, "steps ") else { return Err(no_answer(out)) };
-    let Steps { green, notes, went, end, refused } =
+    let Steps { green, notes, heard, went, end, refused } =
         Steps::read(said, steps).map_err(|later| later + &broke(&parts))?;
     let (result, detail) = end.unwrap_or_else(|| at_the_end(green, steps, code, &parts));
-    // It comes last, for where there is little room the end of the log is shown.
-    let log = if went.is_empty() || result == ProofResult::Green {
-        log
-    } else {
-        format!("{log}--- what the test asked last, and what came back ---\n{went}")
-    };
+    let mut log = log;
+    // They come last, for where there is little room the end of the log is shown.
+    for (title, talks) in [(HEARD, &heard), (WENT, &went)] {
+        if !talks.is_empty() && result != ProofResult::Green {
+            let _ = write!(log, "{title}{talks}");
+        }
+    }
     let instead = of(&parts, "instead ").is_some();
     let ended = parts.iter().filter_map(|(words, _)| Ended::read(words.strip_prefix("ended ")?)).collect();
+    let heard = if result == ProofResult::Green { heard } else { String::new() };
     let seen = Seen::none(result, short(&detail), log);
-    Ok(Seen { green, notes: short(&notes), aside, refused, instead, ended, ..seen })
+    Ok(Seen { green, notes: short(&notes), aside, refused, instead, ended, heard, ..seen })
 }
+
+/// Stands before what a test asked last, and before what the product asked of outside services meanwhile.
+pub(in crate::run::prove) const WENT: &str = "--- what the test asked last, and what came back ---\n";
+const HEARD: &str = "--- what the product asked outside services during this step, and what they answered ---\n";
 
 /// All that the parts of one `kind` printed, each under its name.
 fn printed(parts: &[(&str, String)], kind: &str) -> String {
@@ -226,6 +260,8 @@ struct Steps {
     notes: String,
     /// What it asked the product, and what came back.
     went: String,
+    /// What the product asked the stand-ins in the last step, and what came back.
+    heard: String,
     /// What the first step that was not ok came to, with what was found there.
     end: Option<(ProofResult, String)>,
     refused: Option<String>,
@@ -245,6 +281,10 @@ impl Steps {
             }
             if let Some(talk) = line.strip_prefix("WENT ").filter(|_| all.end.is_none()) {
                 let _ = writeln!(all.went, "{}", talk.trim());
+                continue;
+            }
+            if let Some(talk) = line.strip_prefix("HEARD ").filter(|_| all.end.is_none()) {
+                let _ = writeln!(all.heard, "{}", talk.trim());
                 continue;
             }
             let Some(words) = line.strip_prefix("STEP ") else {

@@ -7,7 +7,7 @@ mod request;
 use super::add::TaskProblem;
 use super::halt::answer;
 use super::{NewTask, TASK_COLS, TaskRow, task_from_row};
-use crate::query::query_all;
+use crate::query::{query_all, query_value};
 use crate::{Store, StoreError};
 use request::Request;
 use rusqlite::params;
@@ -45,7 +45,36 @@ impl Default for HelperLimits {
 /// The hard cap on `max_helper_depth`.
 pub const MAX_HELPER_DEPTH: u8 = 4;
 
+/// The run's helper tasks in numbers: every helper row ever created, and how deep they nested.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HelperTotals {
+    pub total: u32,
+    pub max_depth: u8,
+}
+
 impl Store {
+    /// The run's helper tasks in numbers, merged and replaced included, from the helper index.
+    ///
+    /// # Errors
+    /// The read failed.
+    pub async fn helper_totals(&self, run_id: i64) -> Result<HelperTotals, StoreError> {
+        self.db
+            .read(move |c| {
+                let (total, depth): (u32, i64) = query_value(
+                    c,
+                    "SELECT COUNT(*), COALESCE(MAX(CAST(json_extract(data, '$.spawn_depth') AS INTEGER)), 0)
+                     FROM tasks
+                     WHERE run_id = ?1 AND json_valid(data) AND json_extract(data, '$.parent') IS NOT NULL",
+                    [run_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    "count helper tasks in the run",
+                )?;
+                let max_depth = u8::try_from(depth.clamp(0, i64::from(u8::MAX))).unwrap_or(0);
+                Ok(HelperTotals { total, max_depth })
+            })
+            .await
+    }
+
     /// `parent`'s helper tasks, in sequence order. Helpers have no dependencies.
     ///
     /// # Errors

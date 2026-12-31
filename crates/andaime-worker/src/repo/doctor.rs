@@ -115,25 +115,10 @@ impl RepoTool {
             "problem_count": problems.count,
             "ok": workspace_ok && problems.count == 0,
             "problems": problems.named,
-            "free_disk_mb": free_disk_mb(workspace),
+            "free_disk_mb": crate::caps::disk(workspace).free_mb,
             "toolchain": toolchain_report(),
         })
     }
-}
-
-/// Free space in MiB where `path` lives (0 where it cannot be measured).
-#[cfg(unix)]
-fn free_disk_mb(path: &Path) -> u64 {
-    match nix::sys::statvfs::statvfs(path) {
-        #[allow(clippy::useless_conversion, reason = "both are u64 on Linux, and narrower elsewhere")]
-        Ok(st) => u64::from(st.blocks_available()).saturating_mul(u64::from(st.fragment_size())) / (1024 * 1024),
-        Err(_) => 0,
-    }
-}
-
-#[cfg(not(unix))]
-fn free_disk_mb(_path: &Path) -> u64 {
-    0
 }
 
 /// The commands a generic worker base environment is expected to provide, and the argument that

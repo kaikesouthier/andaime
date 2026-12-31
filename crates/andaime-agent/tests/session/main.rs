@@ -16,6 +16,7 @@ mod compaction;
 mod fallback;
 mod half_prompts;
 mod pictures;
+mod reasoning;
 mod routes;
 mod script;
 mod turns;

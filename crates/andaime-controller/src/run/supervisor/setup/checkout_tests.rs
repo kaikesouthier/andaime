@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::run::supervisor::setup::testkit::{SetupLink, session_on, setup_world};
-use crate::run::supervisor::{RETIRED, aside};
+use crate::run::supervisor::{Mode, RETIRED, aside};
 use andaime_core::{ChatMessage, ContentPart};
 use andaime_store::{AgentState, NewTask, TaskData, TaskState};
 use serde_json::json;
@@ -174,4 +174,61 @@ async fn changes_left_open_in_a_kept_checkout_are_committed() {
         w.sup.begin(&w.agent, &w.task, &w.place, &Ctl::default()).await.expect("the session begins");
         assert_eq!(link.committed().len(), kept, "clean: {clean}");
     }
+}
+
+/// A checkout that fails because the worker's disk is full requeues the task and keeps the agent
+/// free (never paused for an owner); after a heartbeat with room the same claim checks out again
+/// with a fresh exec id. A session going on gets a resumable capacity hold instead.
+#[tokio::test]
+async fn a_full_disk_checkout_requeues_the_task_and_retries_once_the_worker_has_room() {
+    let link = SetupLink::new();
+    let w = setup_world(Arc::clone(&link)).await;
+    let _conn =
+        w.ctx.hub.attach_with_load("w-1", andaime_proto::Capabilities::default(), crate::hub::Hub::disk(120 * 1024));
+    link.fail_checkout_disk_once.store(true, Ordering::SeqCst);
+    let ctl = Ctl::default();
+    let err = match w.sup.begin(&w.agent, &w.task, &w.place, &ctl).await {
+        Err(e @ SupervisorError::WorkerUnavailable { .. }) => e,
+        other => panic!("expected WorkerUnavailable, got {:?}", other.err().map(|e| e.to_string())),
+    };
+    assert!(w.ctx.hub.worker_disk_low("w-1"), "the full disk holds the worker out at once");
+    assert!(w.ctx.hub.live_workers().iter().any(|w| w.id == "w-1" && w.short_of_disk()));
+
+    // What the drive loop does for a fresh session that could not start: requeue, not pause.
+    w.sup.worker_unavailable("builder-01", "T-001", Mode::Fresh, &err).await;
+    let task = w.store.task("T-001").await.unwrap().unwrap();
+    assert_eq!((task.state, task.owner.as_deref()), (TaskState::Ready, None));
+    let agent = w.store.agent("builder-01").await.unwrap().unwrap();
+    assert_eq!((agent.state, agent.task_id.as_deref(), agent.paused_reason.as_str()), (AgentState::Idle, None, ""));
+
+    // A heartbeat with room clears the hold, and the next try checks out anew with a fresh id.
+    w.ctx.hub.beat("w-1", crate::hub::Hub::disk(120 * 1024));
+    assert!(!w.ctx.hub.worker_disk_low("w-1"));
+    assert!(w.store.claim_task("T-001", "builder-01", task.data.clone()).await.unwrap());
+    w.store.set_agent_work("builder-01", Some("T-001"), Some("w-1")).await.unwrap();
+    w.store.set_agent_activity("builder-01", AgentState::Idle, "").await.unwrap();
+    let agent = w.store.agent("builder-01").await.unwrap().unwrap();
+    let task = w.store.task("T-001").await.unwrap().unwrap();
+    let (_, _, workspace, _) =
+        w.sup.begin(&agent, &task, &w.place, &ctl).await.expect("the healthy worker checks out again");
+    assert_eq!(workspace.as_deref(), Some("/work/agents/builder-01/T-001"));
+    let checkouts: Vec<String> = link.ids().into_iter().filter(|id| id.ends_with(".checkout")).collect();
+    assert_eq!(checkouts.len(), 2, "{checkouts:?}");
+    assert!(checkouts[1].contains(".r1.checkout"), "{checkouts:?}");
+
+    // A resumed or sent-back session keeps its task and waits with the resumable capacity hold.
+    let err = SupervisorError::WorkerUnavailable {
+        worker: "w-1".into(),
+        code: "fs_full".into(),
+        reason: "No space left on device".into(),
+    };
+    w.sup.worker_unavailable("builder-01", "T-001", Mode::Resume(1), &err).await;
+    let held = w.store.agent("builder-01").await.unwrap().unwrap();
+    assert_eq!(held.state, AgentState::Paused);
+    assert!(
+        held.paused_reason.starts_with(crate::run::supervisor::WORKER_UNAVAILABLE_PREFIX),
+        "{}",
+        held.paused_reason
+    );
+    assert_eq!(held.task_id.as_deref(), Some("T-001"), "the task stays its own");
 }

@@ -295,18 +295,22 @@ impl Reader {
         let dropped = page.said.dropped.as_ref().map(|what| format!("{status} dropped: {what}"));
         log(&dropped.unwrap_or_else(|| status.to_string()), page.body.len());
         site.known().silent = 0;
-        let start = String::from_utf8_lossy(page.body.get(..page.body.len().min(LOOKED_AT)).unwrap_or_default());
-        let check = block::detect(status, &headers, &start, web::title(&start));
-        let sign_in = || web::sign_in(url, &page.said, &start).filter(|_| self.limit.refusals_are_final);
-        if let Some(why) = refused(status, check.as_ref()).or_else(sign_in) {
-            return Err(self.stop(site, url, why, true).await);
+        // Only a page is held to the refusal and sign-in rules: a `robots.txt` that answers
+        // 401, 403 or any other 4xx is unavailable, which RFC 9309 takes as allowing access;
+        // a 5xx is handled in `read_robots` and blocks until it is reachable again.
+        if what == For::APage {
+            let start = String::from_utf8_lossy(page.body.get(..page.body.len().min(LOOKED_AT)).unwrap_or_default());
+            let check = block::detect(status, &headers, &start, web::title(&start));
+            let sign_in = || web::sign_in(url, &page.said, &start).filter(|_| self.limit.refusals_are_final);
+            if let Some(why) = refused(status, check.as_ref()).or_else(sign_in) {
+                return Err(self.stop(site, url, why, true).await);
+            }
         }
         if let Some(secs) = retry_after.filter(|_| status >= 500) {
             let pause = Duration::from_secs(secs).min(MOST_PAUSE).as_millis();
             let mut known = site.known();
             known.not_before = known.not_before.max(now_ms().saturating_add(i64::try_from(pause).unwrap_or(i64::MAX)));
         }
-        drop(start);
         Ok(page)
     }
 
@@ -357,7 +361,11 @@ impl Reader {
             (name.as_str().to_owned(), String::from_utf8_lossy(value.as_bytes()).into_owned())
         };
         let headers = response.headers().iter().map(named).collect();
-        if said.dropped.is_some() || (pages_only && leads_on) {
+        // A `robots.txt` is only read when it answers 200: a redirect is followed by its
+        // `Location` and any other status is judged by the status alone (RFC 9309 takes a 4xx as
+        // allowing and a 5xx as unknown), so a large or badly packed body cannot hold the site up.
+        let unread = said.dropped.is_some() || (pages_only && leads_on) || (what == For::Robots && said.status != 200);
+        if unread {
             // Unread: the connection is closed with what is still on its way.
             return Ok(Answer { page: Page { said, body: Bytes::new() }, retry_after, headers });
         }

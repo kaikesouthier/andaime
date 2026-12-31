@@ -9,8 +9,12 @@
     /^inline svg (showing|of|with|depicting|representing|illustrating)\b/i, /\[object \w+\]/, /\{\{[^{}]+\}\}|\{%[^%]+%\}|\$\{[^{}]+\}/,
   ];
   const BROKEN = /(^|[\s$€£:(])(undefined|NaN)($|[\s.,;:%)])/;
+  // The key of a text that is missing, such as `schedules.time_unknown`. No name of a file or a host ends like that. In
+  // letters of one width it is the name of a setting.
+  const KEY = /(?:^|[\s(])([a-z][a-z\d]*(?:\.[a-z\d]+)*\.[a-z\d]+(?:(?:_[a-z\d]+)+|[A-Z][A-Za-z\d]*))(?=$|[\s,;:)])/;
   const odd = (text) => PLACEHOLDER.map((p) => p.exec(text)?.[0]).find(Boolean) ||
     (text.length <= 60 ? BROKEN.exec(text)?.[2] : undefined);
+  const key = (text) => (text.length <= 60 ? KEY.exec(text)?.[1] : undefined);
   // What a program answered, and an address of the site itself, written out for people. Both are at home
   // in letters of one width.
   const ANSWER = /\{\s*"[\w-]+"\s*:.{0,40}/;
@@ -21,12 +25,13 @@
     if (t.el.closest(CODE)) continue;
     const typed = /mono|courier|consol|menlo|code/i.test(style(t.el).fontFamily);
     const address = !typed && !t.el.closest("a") && ADDRESS.exec(t.words)?.[1];
-    const what = odd(t.words) || (!typed && ANSWER.exec(t.words)?.[0]) || (address && led.some((p) => p.endsWith(address)) && address);
+    const what = odd(t.words) || (!typed && key(t.words)) || (!typed && ANSWER.exec(t.words)?.[0]) || (address && led.some((p) => p.endsWith(address)) && address);
     if (what) leftover.push({ what, where: name(t.el) });
   }
-  if (odd(doc.title)) leftover.push({ what: odd(doc.title), where: "the page's title" });
+  const title = odd(doc.title) || key(doc.title);
+  if (title) leftover.push({ what: title, where: "the page's title" });
   for (const el of elements) {
-    const what = odd(el.getAttribute("alt") || "") || (seen(el) && odd(el.getAttribute("placeholder") || ""));
+    const what = odd(el.getAttribute("alt") || "") || key(el.getAttribute("alt") || "") || (seen(el) && odd(el.getAttribute("placeholder") || ""));
     if (what) leftover.push({ what, where: `an attribute of \`${path(el)}\`` });
   }
   add("placeholder_text", leftover, (l) => `"${short(l.what)}" in ${l.where}`);

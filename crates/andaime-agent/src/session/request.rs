@@ -8,7 +8,7 @@ use crate::slots::SchedulerSlots;
 use crate::talk::Prompt;
 use crate::{pictures, reach, reply, shorten};
 use andaime_core::{ChatMessage, ChatRequest, ContentPart, ToolChoice};
-use andaime_provider::{Ceiling, estimate_prompt_tokens};
+use andaime_provider::{Ceiling, estimate_prompt_tokens_for};
 use std::sync::Arc;
 
 /// The largest answer a retry may ask for after an answer was cut off.
@@ -38,8 +38,9 @@ impl Session {
     /// would see only the end of them, so they are never sent.
     pub(super) fn messages_for(base: &ChatRequest, route: &ModelRoute) -> Option<Vec<ChatMessage>> {
         let messages = pictures::lay_out(&base.messages, route.accepts_images);
+        let replays_reasoning = route.replays_reasoning(&base.tools);
         match route.breaker.reach().limit() {
-            Some(limit) => shorten::fit(messages, reach::fixed_bytes(base), limit),
+            Some(limit) => shorten::fit(messages, reach::fixed_bytes(base), limit, replays_reasoning),
             None => Some(messages),
         }
     }
@@ -61,11 +62,13 @@ impl Session {
         if retry.more_tokens { route.max_tokens.saturating_mul(2).min(MAX_TOKENS_CEILING) } else { route.max_tokens }
     }
 
-    /// Tokens of the prompt of `req`: the rough count, corrected by what the last one came to when that was more.
-    pub(super) fn prompt_tokens(&self, req: &ChatRequest) -> u64 {
-        let rough = estimate_prompt_tokens(req);
-        match self.counted {
-            Some((taken_for, came_to)) if came_to > taken_for => {
+    /// Tokens of the prompt of `req` on `route`: the rough count (replayed reasoning counted only
+    /// when the route sends it), corrected by what the last one on this route came to when that
+    /// was more.
+    pub(super) fn prompt_tokens(&self, req: &ChatRequest, route: &ModelRoute) -> u64 {
+        let rough = estimate_prompt_tokens_for(req, route.provider.sends_reasoning());
+        match self.counted.get(&route.counted_key()) {
+            Some(&(taken_for, came_to)) if came_to > taken_for => {
                 rough.saturating_mul(came_to).div_ceil(taken_for.max(1))
             }
             _ => rough,
@@ -161,11 +164,12 @@ pub(super) struct Sent {
 }
 
 impl Sent {
-    pub(super) fn of(req: &ChatRequest) -> Self {
+    pub(super) fn of(route: &ModelRoute, req: &ChatRequest) -> Self {
         let picture = |p: &ContentPart| !matches!(p, ContentPart::Text { .. });
         let pictures =
             req.messages.iter().any(|m| matches!(m, ChatMessage::User { content } if content.iter().any(picture)));
-        Self { bytes: reach::text_bytes(req), pictures }
+        let replays_reasoning = route.replays_reasoning(&req.tools);
+        Self { bytes: reach::text_bytes(req, replays_reasoning), pictures }
     }
 }
 
@@ -180,7 +184,12 @@ pub(super) struct Asked<'a> {
 
 impl<'a> Asked<'a> {
     pub(super) fn of(route: &'a ModelRoute, req: &ChatRequest) -> Self {
-        Self { route, key: route_key(route), ceiling: Ceiling::of(req), sent: Sent::of(req) }
+        Self {
+            route,
+            key: route_key(route),
+            ceiling: Ceiling::of_for(req, route.provider.sends_reasoning()),
+            sent: Sent::of(route, req),
+        }
     }
 }
 

@@ -184,6 +184,17 @@ fn a_disk_is_nearly_full_when_little_is_left_as_such_and_for_its_size() {
     assert!(!short(8, 40), "a small disk with a fifth free");
 }
 
+#[test]
+fn a_disk_that_takes_few_more_files_is_nearly_full_too() {
+    let short = |free: u64, total: u64| {
+        let space = Load { disk_free_mb: 31 * 1024, disk_total_mb: 148 * 1024, ..Load::default() };
+        Load { disk_free_files: free, disk_total_files: total, ..space }.short_of_disk()
+    };
+    assert!(short(353_000, 9_822_000) && short(0, 1_300_000));
+    assert!(!short(2_740_000, 9_822_000) && !short(2_000_000, 60_000_000), "enough, however many it takes in all");
+    assert!(!short(0, 0), "a file system without such a limit");
+}
+
 /// What an old controller knows of a heartbeat: the fields it had then.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

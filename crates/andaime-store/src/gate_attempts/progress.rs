@@ -282,6 +282,43 @@ impl Store {
             .await
     }
 
+    /// Adds `failures_delta` to an active attempt's consecutive non-task failure streak without
+    /// ending it: a ready member of a failed batch stays ready to be checked in the next batch.
+    /// Returns the updated row, or `None` when the attempt was already terminal.
+    ///
+    /// # Errors
+    /// The write failed.
+    pub async fn attempt_failures_add(
+        &self,
+        attempt_id: i64,
+        failures_delta: u32,
+    ) -> Result<Option<GateAttemptRow>, StoreError> {
+        let result = self
+            .db
+            .write(move |c| {
+                let n = c
+                    .execute(
+                        "UPDATE gate_attempt SET failures = failures + ?2
+                         WHERE id = ?1 AND state IN ('running', 'ready', 'landing')",
+                        params![attempt_id, failures_delta],
+                    )
+                    .ctx("add gate attempt failures")?;
+                if n != 1 {
+                    return Err(StoreError::Refused("the attempt is already terminal"));
+                }
+                query_one(
+                    c,
+                    &format!("SELECT {ATTEMPT_COLS} FROM gate_attempt WHERE id = ?1"),
+                    [attempt_id],
+                    attempt_from_row,
+                    "read an attempt's failure streak",
+                )?
+                .ok_or(StoreError::Refused("the attempt disappeared"))
+            })
+            .await;
+        refused_none(result)
+    }
+
     /// Supersedes an active attempt, accumulating its move and failure counters. Returns the
     /// superseded row (with the cumulative counters) or `None` when the attempt was already
     /// terminal.

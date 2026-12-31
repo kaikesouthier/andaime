@@ -26,6 +26,7 @@ mod packages;
 mod store;
 
 pub(crate) use call::{Need, Start, cut_short, not_run, with_metadata, with_tools};
+pub(crate) use container::LABEL_INSTALL;
 pub(crate) use packages::LABEL_PACKAGES;
 pub(crate) use store::STORE_DIR;
 
@@ -47,8 +48,8 @@ use tokio::time::Instant;
 /// How long an install may take.
 pub(crate) const INSTALL_LIMIT: Duration = Duration::from_secs(600);
 /// What the installed tools, and the images with declared packages, may take on the disk.
-const STORE_LIMIT: u64 = 20 << 30;
-const IMAGES_LIMIT: u64 = 10 << 30;
+pub(crate) const STORE_LIMIT: u64 = 20 << 30;
+pub(crate) const IMAGES_LIMIT: u64 = 10 << 30;
 /// Installs that run at once.
 const INSTALLS: usize = 3;
 /// How long a failure answers for the same declaration without another try: a mistake stays one
@@ -313,7 +314,7 @@ impl Tools {
         waiter.done().await.unwrap_or_else(|| Err(Unready::unavailable("the install ended without a result")))
     }
 
-    fn installer(&self, base: &Base, user: &str) -> Installer {
+    pub(crate) fn installer(&self, base: &Base, user: &str) -> Installer {
         Installer {
             docker: self.docker.clone(),
             worker: self.worker.clone(),
@@ -419,12 +420,20 @@ impl Tools {
 
     /// Keeps the store and the images within their limits.
     async fn trim(&self, installer: &Installer) {
-        match self.store.trim(STORE_LIMIT) {
+        self.trim_to(Some(installer), STORE_LIMIT, IMAGES_LIMIT).await;
+    }
+
+    /// Keeps the store within `store_limit` bytes and, when the base image is known, the derived
+    /// package images within `images_limit`. The least recently used go first, never one in use.
+    pub(crate) async fn trim_to(&self, installer: Option<&Installer>, store_limit: u64, images_limit: u64) {
+        match self.store.trim(store_limit) {
             Ok(removed) if removed.is_empty() => {}
             Ok(removed) => tracing::info!(tools = %removed.join(" "), "removed tools that were not used for long"),
             Err(e) => tracing::warn!(error = %e, "could not remove tools that were not used for long"),
         }
-        packages::trim(installer, &self.store, IMAGES_LIMIT).await;
+        if let Some(installer) = installer {
+            packages::trim(installer, &self.store, images_limit).await;
+        }
     }
 }
 

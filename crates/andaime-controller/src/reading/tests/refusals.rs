@@ -104,6 +104,77 @@ async fn a_refusal_that_is_final_outlives_every_release() {
 }
 
 #[tokio::test]
+async fn a_robots_txt_that_refuses_or_asks_to_sign_in_does_not_stop_the_site() {
+    for (status, strict) in [(403, false), (401, true)] {
+        let world = if strict { strict_world(20).await } else { world().await };
+        world.set_robots(status, "not for robots");
+        let read = world.read("one", "a.test", "/page").await.unwrap();
+        assert_eq!(text(&read), "this is /page", "{status}");
+        let site = world.of("a.test");
+        assert_eq!(site.stopped, None, "{status}: the site is not left alone");
+        assert_eq!((site.refused, site.failed), (0, 0), "{status}");
+        assert_eq!(world.pages("a.test"), ["/page"], "{status}");
+        // The robots.txt that said nothing is kept as none: the next page asks no more for it.
+        assert_eq!(world.read("one", "a.test", "/other").await.unwrap().page.said.status, 200);
+        assert_eq!(world.asked().iter().filter(|a| a.target == "/robots.txt").count(), 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_robots_txt_that_fails_blocks_the_site_until_it_answers_again() {
+    let world = world().await;
+    world.set_robots(503, "busy");
+    let no = world.read("one", "a.test", "/page").await.unwrap_err();
+    let No::Failed { host, why } = &no else { panic!("not a failure: {no:?}") };
+    assert_eq!(host, "a.test");
+    assert!(why.contains("robots.txt answered 503"), "{why}");
+    assert_eq!(world.pages("a.test"), Vec::<String>::new(), "no page was asked for");
+    let site = world.of("a.test");
+    assert_eq!((site.stopped, site.refused), (None, 0));
+    // When its robots.txt answers again, the next read goes through.
+    world.set_robots(200, "User-agent: *\nAllow: /\n");
+    assert_eq!(text(&world.read("one", "a.test", "/page").await.unwrap()), "this is /page");
+}
+
+#[tokio::test]
+async fn a_robots_txt_that_is_not_ok_is_not_read_so_its_big_body_cannot_block_the_site() {
+    // A soft 404 (an SPA's big 404 page) and a redirect without a target: RFC 9309 takes a 4xx
+    // as allowing, and a redirect is judged by its Location, so neither body is read.
+    let big = "x".repeat(robots::MOST + 1);
+    for status in [404, 302] {
+        let world = world().await;
+        world.set_robots(status, &big);
+        let read = world.read("one", "a.test", "/page").await.unwrap();
+        assert_eq!(text(&read), "this is /page", "{status}");
+        let site = world.of("a.test");
+        assert_eq!(site.stopped, None, "{status}: the site is not left alone");
+        assert_eq!((site.refused, site.failed), (0, 0), "{status}");
+        assert_eq!(world.asked().iter().filter(|a| a.target == "/robots.txt").count(), 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_robots_txt_redirect_is_followed_without_reading_its_big_body() {
+    let world = world().await;
+    world.set_robots(302, &"x".repeat(robots::MOST + 1));
+    *world.sites.robots_location.lock().unwrap() = Some("/robots-real.txt".into());
+    let read = world.read("one", "a.test", "/page").await.unwrap();
+    assert_eq!(text(&read), "this is /page");
+    let targets: Vec<String> = world.asked().into_iter().filter(|a| a.host == "a.test").map(|a| a.target).collect();
+    assert_eq!(targets, ["/robots.txt", "/robots-real.txt", "/page"], "{targets:?}");
+}
+
+#[tokio::test]
+async fn a_robots_txt_that_fails_still_blocks_the_site_when_its_body_is_big() {
+    let world = world().await;
+    world.set_robots(503, &"x".repeat(robots::MOST + 1));
+    let no = world.read("one", "a.test", "/page").await.unwrap_err();
+    let No::Failed { why, .. } = &no else { panic!("not a failure: {no:?}") };
+    assert!(why.contains("robots.txt answered 503"), "{why}");
+    assert!(world.pages("a.test").is_empty(), "no page was asked for");
+}
+
+#[tokio::test]
 async fn a_site_that_only_gave_no_answer_can_be_released_all_the_same() {
     let world = strict_world(20).await;
     for _ in 0..3 {

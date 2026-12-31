@@ -8,8 +8,9 @@
 mod answer;
 mod ended;
 
-pub(super) use answer::{BROKE, STAND_IN, Seen, Tried, read_build, read_proof, read_try};
+pub(super) use answer::{BROKE, STAND_IN, Seen, Tried, WENT, read_build, read_proof, read_try, too_slow};
 
+use super::clock;
 use super::travel::Carry;
 use super::{Proof, Recipe, Service};
 use base64::Engine as _;
@@ -24,9 +25,12 @@ const LOG_BYTES: usize = 3000;
 /// The most of a long text that one command lays into a checkout, packed, in bytes.
 const PART_BYTES: usize = 48 * 1024;
 /// The most of the proof's own lines that is read, in bytes.
-const STEP_BYTES: usize = 12_000;
+const STEP_BYTES: usize = 24_000;
 /// How long a restart in the middle may take beyond the start itself, in seconds.
 const STOP_SECS: u32 = 15;
+
+/// What a stand-in is started with, up to its name: Python reads [`super::HEARS`] before it.
+const NOTES: &str = r#"export PYTHONPATH="$PROOF/.heard${PYTHONPATH:+:$PYTHONPATH}" HEARD="${PROOF%/*}/heard"#;
 
 /// Starts and stops the product's programs. `W` is the run's folder.
 const LIB: &str = r#"
@@ -209,8 +213,14 @@ pub(crate) fn lay_over(dir: &str, files: &BTreeMap<String, String>) -> String {
     s
 }
 
-fn put_service(s: &mut String, service: &Service) {
-    let _ = writeln!(s, "printf '%s\\n' {} > \"$W/do/{}\"", word(&service.start), service.name);
+/// The same as [`put_service`] for a stand-in: what it is asked, and what it answers, is noted in a file with its name.
+fn put_stand_in(s: &mut String, service: &Service, first: &str) {
+    put_service(s, service, &format!("{first}{NOTES}/{}\"\n", service.name));
+}
+
+/// Lays down how `service` is started, with `first` before it.
+fn put_service(s: &mut String, service: &Service, first: &str) {
+    let _ = writeln!(s, "printf '%s\\n' {} > \"$W/do/{}\"", word(&format!("{first}{}", service.start)), service.name);
     put_ready(s, service);
 }
 
@@ -238,7 +248,7 @@ pub(super) fn prove(recipe: &Recipe, proof: &Proof, carry: &Carry, mark: &str, s
     let mut s = String::from("W=$(mktemp -d) || exit 97\n");
     s.push_str("export PROOF=\"$W/files\" RUN=\"$W/run\" RESTART=\"$W/restart\"\n");
     let _ = writeln!(s, "export SEED={} GO_ON_TO={}", word(seed), recipe.go_on_to);
-    s.push_str("mkdir -p \"$PROOF\" \"$RUN\" \"$W/log\" \"$W/pid\" \"$W/do\"\n");
+    s.push_str("mkdir -p \"$PROOF\" \"$RUN\" \"$W/log\" \"$W/pid\" \"$W/do\" \"$W/heard\"\n");
     carry.write(&mut s, (recipe, proof), mark);
     // What plays a program that the product starts itself is found under that program's name.
     s.push_str("[ ! -d \"$PROOF/bin\" ] || { chmod -R a+x \"$PROOF/bin\"; export PATH=\"$PROOF/bin:$PATH\"; }\n");
@@ -249,10 +259,13 @@ pub(super) fn prove(recipe: &Recipe, proof: &Proof, carry: &Carry, mark: &str, s
     for (name, value) in &env {
         let _ = writeln!(s, "export {name}={}", setting(value, &env));
     }
-    for service in recipe.stand_ins.iter().chain(&recipe.start) {
-        put_service(&mut s, service);
+    let first = if clock::is_moved(proof) { format!("{}\n", clock::READS) } else { String::new() };
+    if !first.is_empty() {
+        s.push_str(clock::MAKE);
     }
-    let _ = writeln!(s, "printf '%s\\n' {} > \"$W/do/proof.run\"", word(&proof.run));
+    recipe.stand_ins.iter().for_each(|service| put_stand_in(&mut s, service, &first));
+    recipe.start.iter().for_each(|service| put_service(&mut s, service, &first));
+    let _ = writeln!(s, "printf '%s\\n' {} > \"$W/do/proof.run\"", word(&format!("{first}{}", proof.run)));
     let (own, back) = (names(recipe.start.iter()), names(recipe.start.iter().rev()));
     let aside = names(recipe.stand_ins.iter());
     let _ = writeln!(

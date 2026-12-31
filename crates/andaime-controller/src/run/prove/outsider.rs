@@ -20,7 +20,7 @@ mod desk;
 use self::desk::{Bench, Desk};
 use super::round::Site;
 use super::session::Job;
-use super::{Pretend, Proof, Recipe, brief};
+use super::{Pretend, Proof, Recipe, brief, ready};
 use crate::run::gate::GateExec;
 use crate::run::gate::settle::enqueue_dir_clean;
 use crate::run::{RunCtx, repo};
@@ -297,6 +297,7 @@ impl Asked<'_> {
             steps: self.row.steps(),
             proof: self.proof.clone(),
             recipe: self.recipe.clone(),
+            ready: ready::files(self.row, FOLDER),
             until: Instant::now() + if there { RUNS_AT_MOST } else { BUDGET.saturating_sub(TO_THE_END) },
             turn: AtomicU32::new(0),
             gone: gone.clone(),
@@ -370,6 +371,7 @@ impl Asked<'_> {
             );
         }
         s.push_str(&self.stand_ins());
+        s.push_str(&ready::explained(self.row, FOLDER));
         if !self.goal.trim().is_empty() {
             let _ = write!(s, "\n## What the whole project is for\n\n{}\n", brief::head(self.goal.trim(), 1_500));
         }

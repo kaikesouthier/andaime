@@ -73,10 +73,12 @@ pub(super) fn need(row: &OutcomeRow, last: &ProofRunRow, tasks: &[TaskRow], main
 }
 
 /// Whether nobody gets on with a piece of work of the machine's own: its builder handed it back, the
-/// merge gate held it more often than it may be handed out again, or it has been paused for long.
+/// merge gate held it more often than it may be handed out again, or it has been paused for long. So long the overseer
+/// has to decide about a part of a piece that was split.
 pub(in crate::run::prove) fn lost(task: &TaskRow, now: i64) -> bool {
-    (task.own_piece() || task.builds_slice())
-        && (paused_for(task, PAUSED_MS, now) || task.state == TaskState::Paused && task.data.recovery_escalated)
+    let own = task.own_piece() || task.builds_slice();
+    own && task.state == TaskState::Paused && task.data.recovery_escalated
+        || (own || task.part_of_piece()) && paused_for(task, PAUSED_MS, now)
 }
 
 /// Whether `task` has been paused for `ms` at `now`.

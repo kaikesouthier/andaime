@@ -303,13 +303,16 @@ owner --request PATCH --data '{"team": {"build": 6, "research": 1, "plan": 1}, "
 | `team` | How many always build, research and plan. At least one must build. |
 | `max_agents` | How far the team may grow while work waits, 256 at most. |
 | `wave_tasks` | How many documents the research at the beginning may write: 0 for none, or 20 to 1000. |
-| `weight` | This project's part of the models when several want them: 2 gets twice what 1 gets. |
+| `weight` | This project's part of the models when several want them, counted by the time it is answered: 2 gets twice what 1 gets. |
 | `model` | One of the models of `[roles.worker]`, or several with commas between them: all agents of this project work with these and no other. `""`: with all again. |
 | `ai_only` | The only AI servers (names of `[providers]`, or of models) that get anything of this project, whoever asks: also what steers, plans and reviews. When they are full or away the project waits. `[]`: no such limit. |
 | `fills_in` | For material that nobody should trust, such as the code of malware: the agents only read, and write nothing but answers, into the folders you name here. See "Only read, never run" below. `[]`: they work as usual. |
 | `reviewer` | `false`: no agent reviews the work, your checks decide alone. Only where `fills_in` is set and the project has a check. |
 | `critic` | `false`: once a goal works, nobody looks for more than it asks. No red team, no other type of agent, none of the critic's questions. For work whose goals are all you want, such as a collection of tables. |
 | `as_written` | `true`: the tasks you hand in keep their title, text and test. The agents that steer may still change where such a task works and when it goes on, but not what it asks, and they put no other task in its place. When its test is wrong, only you can mend it: hand in a better one. |
+
+If your project is described in `andaime.toml`, Andaime does not write your change into that file. It remembers it, and
+goes by it until you change the same line in the file yourself.
 
 More agents are not always quicker. They share your provider's speed, the workers' processors and the merge gate. If
 agents wait, the Overview says for what.
@@ -754,7 +757,7 @@ Logs: `journalctl -u andaime-controller` and `journalctl -u andaime-worker`.
 | Agents of a project from `andaime.toml` are paused from the start | Its repository was empty when they began. | Import a repository first, then resume them on **Agents**. |
 | Every change comes back from the gate | Usually a check that fails for everybody. | Open one change, read the check's output, and run that command yourself. |
 | The browser warns about the certificate | It is the controller's own. | See [Open the panel to other computers](#open-the-panel-to-other-computers). |
-| A worker's disk is full | Checkouts and packages. | It gets no new work while it is nearly full, and tidies up by itself. Give it more room if it stays so. |
+| A worker's disk is full | Checkouts, caches, tools, Docker build cache and old gate folders. | The worker sweeps stale checkouts (finished, replaced, old-run, moved or retired agents), orphaned git directories, unused Docker images/build cache and its npm/pip caches by itself every five minutes, refuses heavy calls before reaching zero, and gets no new work while short of disk (`df -i` shows the file count). Check `journalctl -u andaime-worker` for `worker disk hygiene`; `deploy/install-worker.sh` also caps the systemd journal at 1 GiB. Give it more room if it stays short. |
 | You lost the owner token | It is in a file. | `sudo -u andaime-controller andaime owner-token` |
 
 If this does not help, [write to us](https://github.com/kaikesouthier/andaime/issues/new?template=bug_report.yml).

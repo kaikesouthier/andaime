@@ -2,6 +2,7 @@
 
 use super::at_work;
 use crate::run::RunEvent;
+use crate::run::gate::{crowded, strained};
 use crate::run::supervisor::{REASONS_SHOWN, Supervisor, SupervisorError, WAITING};
 use crate::sandbox::fit;
 use andaime_proto::SandboxCaps;
@@ -27,8 +28,10 @@ impl Supervisor {
                 slots: w.capabilities.slots,
                 cpus: w.capabilities.cpus,
                 memory_mb: w.capabilities.memory_mb,
+                memory_used_mb: w.load.memory_used_mb,
+                load_avg_1m: w.load.load_avg_1m,
                 build: w.capabilities.build.build,
-                short_of_disk: w.load.short_of_disk(),
+                short_of_disk: w.short_of_disk(),
             };
             (w.id, knows)
         })
@@ -55,6 +58,8 @@ impl Supervisor {
                     slots: h.slots,
                     cpus: h.cpus,
                     memory_mb: h.memory_mb,
+                    memory_used_mb: h.memory_used_mb,
+                    load_avg_1m: h.load_avg_1m,
                     short_of_disk: h.short_of_disk,
                     ..has
                 };
@@ -79,6 +84,11 @@ impl Supervisor {
         load: &HashMap<&'w str, WorkerLoad>,
     ) -> Option<&'w str> {
         let mut fitting = self.fitting(agent, workers).unwrap_or_default();
+        // Never onto a worker whose disk is nearly full: it waits for one with room.
+        fitting.retain(|w| !hub.get(*w).is_some_and(|h| h.short_of_disk));
+        if fitting.is_empty() {
+            return None;
+        }
         // On one that is about to be updated as well it would have to move again.
         let leaves = |w: &str| self.inner.ctx.hub.leaves(w);
         if fitting.iter().any(|w| !leaves(w)) {
@@ -221,10 +231,21 @@ pub(super) struct HubWorker {
     pub(super) slots: u32,
     pub(super) cpus: u32,
     pub(super) memory_mb: u64,
+    /// Memory in use at its last heartbeat; 0 when unknown.
+    pub(super) memory_used_mb: u64,
+    /// Its one-minute load average at its last heartbeat; 0 when unknown.
+    pub(super) load_avg_1m: f32,
     /// The build of the version it runs.
     build: u64,
-    /// Its disk is nearly full.
-    short_of_disk: bool,
+    /// Its disk is nearly full (or a recent write found it full).
+    pub(super) short_of_disk: bool,
+}
+
+/// Whether a worker reports more than three quarters of its memory in use, or a load above twice
+/// its processors: the gate's [`crowded`] and [`strained`] thresholds. Unknown readings (no total
+/// memory or no processors) are no pressure.
+fn is_pressured(memory_used_mb: u64, memory_mb: u64, load_avg_1m: f32, cpus: u32) -> bool {
+    crowded(memory_used_mb, memory_mb) || strained(load_avg_1m, cpus)
 }
 
 /// How many calls a worker can run at once.
@@ -242,6 +263,10 @@ pub(super) struct WorkerLoad {
     pub(super) slots: u32,
     pub(super) cpus: u32,
     pub(super) memory_mb: u64,
+    /// Memory in use at its last heartbeat; 0 when unknown.
+    pub(super) memory_used_mb: u64,
+    /// Its one-minute load average at its last heartbeat; 0 when unknown.
+    pub(super) load_avg_1m: f32,
     /// Its disk is nearly full.
     pub(super) short_of_disk: bool,
 }
@@ -259,15 +284,42 @@ impl WorkerLoad {
         }
     }
 
-    /// Lower is a better target. One with room on its disk leads, then slot pressure; ties favour fewer assigned agents, fewer
-    /// calls, then more configured capacity (capacity, cores, memory).
-    fn rank(self) -> (bool, u128, u32, u32, Reverse<u32>, Reverse<u32>, Reverse<u64>) {
+    /// Whether its memory is nearly full or what runs there outruns its processors. Unknown
+    /// readings are no pressure.
+    pub(super) fn pressured(self) -> bool {
+        is_pressured(self.memory_used_mb, self.memory_mb, self.load_avg_1m, self.cpus)
+    }
+
+    /// Lower is a better target. One with room on its disk and no pressure from memory or load
+    /// leads, then slot pressure; ties favour fewer assigned agents, fewer calls, then more
+    /// configured capacity (capacity, cores, memory).
+    fn rank(self) -> Rank {
         const SCALE: u128 = 1_000_000;
         let work = u128::from(self.agents.saturating_add(self.calls));
-        let pressure = work * SCALE / u128::from(self.capacity());
-        let (cpus, memory) = (Reverse(self.cpus), Reverse(self.memory_mb));
-        (self.short_of_disk, pressure, self.agents, self.calls, Reverse(self.capacity()), cpus, memory)
+        Rank {
+            short_of_disk: self.short_of_disk,
+            pressured: self.pressured(),
+            pressure: work * SCALE / u128::from(self.capacity()),
+            agents: self.agents,
+            calls: self.calls,
+            capacity: Reverse(self.capacity()),
+            cpus: Reverse(self.cpus),
+            memory_mb: Reverse(self.memory_mb),
+        }
     }
+}
+
+/// How placement orders workers: lower is a better target.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Rank {
+    short_of_disk: bool,
+    pressured: bool,
+    pressure: u128,
+    agents: u32,
+    calls: u32,
+    capacity: Reverse<u32>,
+    cpus: Reverse<u32>,
+    memory_mb: Reverse<u64>,
 }
 
 /// Of `fitting`, the workers that run the newest version and have room for one more agent at work;

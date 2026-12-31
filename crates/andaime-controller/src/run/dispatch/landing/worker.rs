@@ -3,7 +3,7 @@
 use super::{LandError, Lander};
 use crate::run::gate::settle;
 use crate::run::repo::{self, REPO_TIMEOUT, RepoRunError, first_line, new_ulid};
-use crate::sandbox::sandboxes;
+use crate::sandbox::{cannot_sandbox, sandboxes};
 use andaime_proto::Sandbox;
 use serde_json::Value;
 
@@ -33,22 +33,39 @@ impl Lander {
     }
 
     /// The sandbox the project's checks run in, in the checkout `dir`: the one the gate would give
-    /// them. `None` when the run has none, or the worker is too old for it.
+    /// them. `None` when the run has none; an error when the worker cannot run a checkout's sandbox
+    /// now, never a call without it, for there the tools a repository declares are not brought.
     pub(super) fn sandbox(&self, worker: &str, dir: &str) -> Result<Option<Sandbox>, LandError> {
-        let able = || sandboxes(self.link.worker_caps(worker).as_ref());
-        let Some(plan) = self.ctx.settings.sandbox.as_ref().filter(|_| able()) else { return Ok(None) };
-        plan.gate_sandbox(dir).map_err(|e| LandError::Worker(format!("the checkout {dir} gets no sandbox: {e}")))
+        let Some(plan) = self.ctx.settings.sandbox.as_ref() else { return Ok(None) };
+        let sandbox = plan
+            .gate_sandbox(dir)
+            .map_err(|e| LandError::Worker(format!("the checkout {dir} gets no sandbox: {e}")))?;
+        if sandbox.is_some()
+            && let Some(caps) = self.link.worker_caps(worker)
+            && !sandboxes(Some(&caps))
+        {
+            return Err(LandError::Worker(cannot_sandbox(worker, &caps.sandbox)));
+        }
+        Ok(sandbox)
     }
 
-    /// A worker for the merges and checks, away from the gate's if there is another.
+    /// A worker for the merges and checks, away from the gate's if there is another. A worker that
+    /// cannot run a checkout's sandbox is not one when the project runs its checks in sandboxes.
     pub(super) async fn worker(&self) -> Result<String, LandError> {
         let busy: Vec<String> = self.gate_work().await?.into_iter().filter_map(|w| w.worker).collect();
-        let broken = |w: &String| self.link.worker_caps(w).is_some_and(|c| c.sandbox.gate && !c.sandbox.ready);
         let sandboxed = self.ctx.settings.sandbox.is_some();
+        let broken = |w: &String| sandboxed && self.link.worker_caps(w).is_some_and(|c| !sandboxes(Some(&c)));
         let mut online = self.link.online();
-        online.retain(|w| !self.ctx.settings.exclude_workers.contains(w) && !(sandboxed && broken(w)));
+        online.retain(|w| !self.ctx.settings.exclude_workers.contains(w) && !broken(w));
         let free = online.iter().find(|w| !busy.contains(w)).or(online.first());
-        free.cloned().ok_or_else(|| LandError::Worker("no worker is online".into()))
+        free.cloned().ok_or_else(|| {
+            let why = if sandboxed {
+                "no worker is online that can run a checkout in a sandbox"
+            } else {
+                "no worker is online"
+            };
+            LandError::Worker(why.into())
+        })
     }
 
     pub(super) async fn merge(

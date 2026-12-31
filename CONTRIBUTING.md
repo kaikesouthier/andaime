@@ -95,10 +95,10 @@ A **skill** is a good first contribution. [skills/README.md](skills/README.md) s
 
 The number says what an update means for you, by [Semantic Versioning](https://semver.org). While the first number is 0:
 
-| Change | Next number after 0.3.0 |
+| Change | Next number after 0.4.0 |
 |---|---|
-| Only faults mended | 0.3.1 |
-| Something new, or a setting, a command or the database works in another way | 0.4.0 |
+| Only faults mended | 0.4.1 |
+| Something new, or a setting, a command or the database works in another way | 0.5.0 |
 
 From 1.0.0 on, what breaks an existing setup raises the first number, and something new the second.
 

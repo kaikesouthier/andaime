@@ -47,7 +47,9 @@ export interface ProjectSwitcher {
 
 const STATUS_TEXT: Readonly<Record<ProjectStatus, string>> = {
   running: 'Running',
+  starting: 'Starting',
   paused: 'Paused',
+  stopping: 'Stopping',
   created: 'Not started',
   done: 'Done',
   archived: 'Archived',
@@ -64,6 +66,8 @@ function statusLine(p: ProjectSummary): string {
   const run = p.run > 0 ? `run ${String(p.run)}` : 'no run yet';
   if (p.status === 'done') return `${run} · finished`;
   if (p.status === 'archived') return `${run} · archived`;
+  if (p.status === 'starting') return 'starting the run';
+  if (p.status === 'stopping') return 'stopping the run';
   return p.phase === '' ? run : `${run} · ${p.phase}`;
 }
 

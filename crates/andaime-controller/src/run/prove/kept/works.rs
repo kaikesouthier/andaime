@@ -24,6 +24,7 @@ fn silent(last: &ProofRunRow) -> bool {
     match last.run.result {
         ProofResult::NotStarted => last.run.detail != round::NOTHING_THERE,
         ProofResult::Broken => !last.run.detail.starts_with(STAND_IN),
+        ProofResult::TimedOut => true,
         _ => false,
     }
 }

@@ -3,10 +3,10 @@
 use super::{Step, Stepped, Turn, wait};
 use crate::git::MAIN;
 use crate::run::gate::end::End;
-use crate::run::gate::failure::{FailureClass, class_of};
+use crate::run::gate::failure::{self, FailureClass, class_of};
 use crate::run::gate::{
-    AttemptOutcome, Gate, GateError, LandOutcome, MoveDelta, MoveKind, UnmergedCause, UnmergedOutcome, chance,
-    move_cause, unmerged_cause,
+    AttemptOutcome, Gate, GateError, LandOutcome, MoveDelta, MoveKind, UnmergedCause, UnmergedOutcome, move_cause,
+    unmerged_cause,
 };
 use andaime_store::{GateAttemptRow, GateRow, Level, TaskRow};
 
@@ -29,8 +29,19 @@ impl Gate {
             }
             AttemptOutcome::Stale { .. } => self.main_moved(turn, attempt).await,
             AttemptOutcome::WorkerGone(why) => {
-                self.give_up(attempt, "worker_gone", &why).await?;
-                if self.eligible().is_empty() { Err(wait(why)) } else { Ok(()) }
+                let row = self.give_up(attempt, "worker_gone", &why).await?;
+                if self.hold_if_bounded(&turn.entry, &turn.task, "worker_gone", row.as_ref(), &why).await? {
+                    return Err(End::With(Step::Done));
+                }
+                // A worker gone from the eligible set is not chosen again, so another one (if
+                // any) takes the entry at once. One that still claims to host the gate is waited
+                // for instead of being asked again in a tight loop.
+                let eligible = self.eligible();
+                let still_there = attempt.worker_id.as_deref().is_some_and(|w| eligible.iter().any(|e| e == w));
+                if still_there || eligible.is_empty() {
+                    return Err(wait(why));
+                }
+                Ok(())
             }
             AttemptOutcome::Infra(e) => self.not_checked(turn, attempt, &e).await,
             AttemptOutcome::Wait(why) => Err(wait(why)),
@@ -53,7 +64,14 @@ impl Gate {
             LandOutcome::Merged { .. } => Err(End::With(Step::Done)),
             LandOutcome::Paused => Err(End::With(Step::Paused)),
             LandOutcome::Stale { kind, .. } => self.moved(&entry, &task, attempt, kind).await,
-            LandOutcome::Superseded { .. } => Ok(()),
+            LandOutcome::Superseded { .. } => {
+                if let Some(row) = self.ctx.store.gate_attempt(attempt.id).await?
+                    && self.hold_if_bounded(&entry, &task, &row.cause, Some(&row), &row.reason).await?
+                {
+                    return Err(End::With(Step::Done));
+                }
+                Ok(())
+            }
             LandOutcome::Refused { reason } => Err(wait(reason)),
         }
     }
@@ -97,19 +115,28 @@ impl Gate {
         let failures = row.as_ref().map_or(1, |r| r.failures);
         self.metrics.record_failure_class(FailureClass::WorkerInfra.as_str());
         self.event(Level::Warn, &task.id, format!("The gate could not check {}", task.id), why.clone()).await;
-        if self.hold_after_infra(&turn.entry, task, failures, &why).await? {
+        if self.hold_after_fault(&turn.entry, task, "infra", Some(attempt.id), failures, &why).await? {
             return Err(End::With(Step::Done));
         }
         Err(wait(why))
     }
 
     /// The attempt ended itself for `cause`. If the next one would meet the same, it has to wait.
-    async fn superseded(&self, turn: &Turn, attempt: &GateAttemptRow, cause: &'static str, reason: String) -> Stepped {
-        if let Some(a) = self.ctx.store.gate_attempt(attempt.id).await?
+    async fn superseded(
+        &mut self,
+        turn: &Turn,
+        attempt: &GateAttemptRow,
+        cause: &'static str,
+        reason: String,
+    ) -> Stepped {
+        let bounded = failure::bounds_retries(cause);
+        let row = if let Some(a) = self.ctx.store.gate_attempt(attempt.id).await?
             && a.state.is_active()
         {
-            self.committer.supersede(&a, cause, &reason, MoveDelta::NONE, u32::from(cause == "infra")).await?;
-        }
+            self.committer.supersede(&a, cause, &reason, MoveDelta::NONE, u32::from(bounded)).await?
+        } else {
+            None
+        };
         let class = class_of(cause);
         self.metrics.record_failure_class(class.as_str());
         // A baseline-red main or environment fault is not the task's: the entry stays
@@ -117,17 +144,21 @@ impl Gate {
         if cause == "baseline_red_main" {
             let key = format!("baseline:{}", reason.split("): ").next().unwrap_or(&reason));
             self.tell_fault(&turn.task, &key, "gate.baseline_red_main", &reason).await;
+            let base = row.as_ref().and_then(|r| r.base_sha.clone()).unwrap_or_default();
+            let tries = self.baseline_tries(&turn.entry, &base).await?;
+            self.tell_main_still_red(&turn.task.id, "entry", &base, tries, &reason).await;
             return Err(wait(reason));
         }
         if class == FailureClass::Environment {
             self.tell_fault(&turn.task, &format!("env:{reason}"), "gate.environment_fault", &reason).await;
-            return Err(wait(reason));
         }
-        // A worker fault does not count toward the entry's hold budget; back off
-        // before the next round instead of re-merging immediately in this step. The
-        // same goes for an audit model that went away during the attempt, and for tests
-        // that fail with everybody's work.
-        if matches!(cause, "worker_fault" | "worker_lost_checkout" | "audit_unavailable" | chance::EVERYBODYS) {
+        // Non-task faults are bounded: the entry waits a short while between tries, and is held
+        // for the overseer at `HOLD_AFTER` in a row without charging the task's send-backs.
+        // State changes that clear on the next attempt (plan, branch) take a new attempt at once.
+        if bounded {
+            if self.hold_if_bounded(&turn.entry, &turn.task, cause, row.as_ref(), &reason).await? {
+                return Err(End::With(Step::Done));
+            }
             return Err(wait(reason));
         }
         Ok(())

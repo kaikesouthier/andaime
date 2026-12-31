@@ -62,8 +62,8 @@ impl Assembler {
         }
         // Andaime asks for one choice; a server that sends more gets its first one used.
         if let Some(choice) = chunk.choices.and_then(|c| c.into_iter().next()) {
-            if let Some(delta) = choice.delta {
-                if let Some(text) = delta.reasoning_content.filter(|t| !t.is_empty()) {
+            if let Some(mut delta) = choice.delta {
+                if let Some(text) = delta.take_reasoning() {
                     self.produced = true;
                     out.push_back(StreamEvent::ReasoningDelta { text });
                 }

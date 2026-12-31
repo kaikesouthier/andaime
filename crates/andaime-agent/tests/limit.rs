@@ -178,7 +178,7 @@ impl Journal for Book {
         self.bad.lock().unwrap().extend(bad.iter().map(|b| b.kind));
     }
 
-    async fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {}
+    async fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {}
 
     async fn activity(&self, _activity: Activity<'_>) {}
 }

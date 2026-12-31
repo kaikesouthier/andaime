@@ -167,7 +167,7 @@ pub struct ProjectSection {
     /// How many gate attempts one worker may check at once (1 to 16). 1 (default) gives each the
     /// machine; more suit workers with cores to spare, whose checks run in their own sandboxes.
     pub gate_per_worker: u32,
-    /// Maximum open gate entries; 0 = automatic (`max(2, 2 * gate_parallelism)`).
+    /// Maximum open gate entries; 0 = automatic (`max(2, 2 * gate_parallelism * gate_batch_size)`).
     pub gate_queue_limit: u32,
     /// Maximum build tasks in `Running + Gate + SentBack`; 0 = automatic.
     pub gate_wip_limit: u32,

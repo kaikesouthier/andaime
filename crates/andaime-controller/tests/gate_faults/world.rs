@@ -30,6 +30,21 @@ pub(super) struct World {
 /// Project `demo` with one commit on main; T-001 finished on `task/T-001` (it adds `a.txt`)
 /// and in the gate; T-002 waits for it.
 pub(super) async fn world(audit: Option<Vec<Answer>>, max_send_backs: u32, max_turns: u32) -> World {
+    world_of(audit, max_send_backs, max_turns, 1, "cargo build").await
+}
+
+/// The same with the landing lane on (`gate_batch_size > 1`) and the check `check`.
+pub(super) async fn world_batch(batch_size: u32, check: &str) -> World {
+    world_of(None, 3, 50, batch_size, check).await
+}
+
+async fn world_of(
+    audit: Option<Vec<Answer>>,
+    max_send_backs: u32,
+    max_turns: u32,
+    gate_batch_size: u32,
+    check: &str,
+) -> World {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let src = dir.path().join("src");
@@ -71,19 +86,14 @@ pub(super) async fn world(audit: Option<Vec<Answer>>, max_send_backs: u32, max_t
         standards: None,
         pages: andaime_controller::run::pages::Pages::default(),
         done_test: None,
-        checks: vec![Check {
-            name: "build".into(),
-            command: "cargo build".into(),
-            timeout_secs: 600,
-            ..Check::default()
-        }],
+        checks: vec![Check { name: "build".into(), command: check.into(), timeout_secs: 600, ..Check::default() }],
         clusters: Vec::new(),
         exclude_workers: vec!["controller-box".into()],
         max_send_backs,
         lease_policy: andaime_store::LeasePolicy::Legacy,
         max_conflict_send_backs: 0,
-        gate_parallelism: 1,
-        gate_batch_size: 1,
+        gate_parallelism: if gate_batch_size > 1 { 2 } else { 1 },
+        gate_batch_size,
         gate_per_worker: 1,
         gate: andaime_controller::run::GateSettings::default(),
         pool: andaime_controller::run::scale::PoolSettings::default(),

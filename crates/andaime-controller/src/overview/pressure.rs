@@ -2,8 +2,10 @@
 
 use super::thresholds::PROVIDER_WINDOW_SECS;
 use andaime_agent::SchedulerSnapshot;
-use andaime_provider::LimiterSnapshot;
+use andaime_provider::{Limiter, LimiterSnapshot};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// Provider queue pressure, from limiter and scheduler snapshots and limiter telemetry.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -124,14 +126,19 @@ pub fn pressure_from_schedulers(schedulers: &[SchedulerSnapshot]) -> ProviderPre
         p.in_use = p.in_use.saturating_add(s.in_use);
         p.longest_wait_ms = p.longest_wait_ms.max(s.waiting.iter().map(|w| w.waited_ms).max().unwrap_or(0));
     }
-    p.in_line = in_line(schedulers);
+    p.in_line = in_line(schedulers, &[]);
     p
 }
 
-/// The agents that wait in line for an answer, and for how long, in milliseconds.
+/// The agents that wait in line for an answer, and for how long, in milliseconds: for a stream of ours, or with one for
+/// their turn at the account. An account that gives fewer answers at once than it is set to has nearly all of them in
+/// the second line. Seen live: with 116 there, whoever looked at the first one saw nobody wait.
 #[must_use]
-pub fn in_line(schedulers: &[SchedulerSnapshot]) -> BTreeMap<String, u64> {
-    schedulers.iter().flat_map(|s| s.waiting.iter().map(|w| (w.agent.clone(), w.waited_ms))).collect()
+pub fn in_line(schedulers: &[SchedulerSnapshot], limiters: &[Arc<Limiter>]) -> BTreeMap<String, u64> {
+    let ours = schedulers.iter().flat_map(|s| s.waiting.iter().map(|w| (w.agent.clone(), w.waited_ms)));
+    let at_accounts = limiters.iter().flat_map(|limiter| limiter.in_line());
+    let ms = |waited: Duration| u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);
+    ours.chain(at_accounts.map(|(agent, waited)| (agent, ms(waited)))).collect()
 }
 
 /// Provider pressure from limiter snapshots and the current turns-per-minute rate.

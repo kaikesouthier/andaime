@@ -2,7 +2,8 @@
 
 use crate::world::world;
 use andaime_controller::git::MAIN;
-use andaime_controller::run::gate::Step;
+use andaime_controller::run::RunEvent;
+use andaime_controller::run::gate::{HOLD_AFTER, Step};
 use andaime_controller::run::repo;
 use andaime_store::{AttemptCarry, AttemptState, GateState, TaskState};
 use std::sync::atomic::Ordering;
@@ -118,8 +119,52 @@ async fn a_merge_whose_base_is_not_on_main_is_a_worker_fault_not_a_stale_move() 
     assert_eq!(attempts.len(), 1);
     let row = &attempts[0];
     assert_eq!((row.state, row.cause.as_str()), (AttemptState::Superseded, "worker_fault"));
-    assert_eq!((row.failures, row.moves, row.external_moves), (0, 0, 0), "no failure or move budget burned");
+    assert_eq!(
+        (row.failures, row.moves, row.external_moves),
+        (1, 0, 0),
+        "it counts toward the non-task fault bound, with no move budget burned"
+    );
     assert_eq!(row.base_sha.as_deref(), None, "no candidate was recorded");
+}
+
+/// A worker fault that keeps happening is bounded: the entry waits, is never charged to the
+/// task, and after `HOLD_AFTER` in a row is held with the reason for the overseer.
+#[tokio::test]
+async fn a_worker_fault_that_keeps_happening_is_bounded_and_held_without_charging_the_task() {
+    let w = world().await;
+    let main = w.main();
+    let orphan = w.bare.commit_on("orphan-base", &main, "an orphan base");
+    *w.fake.base_override.lock().unwrap() = Some(orphan);
+    let mut events = w.ctx.events.subscribe();
+    let mut gate = w.gate();
+    for _ in 1..HOLD_AFTER {
+        let step = gate.step().await.unwrap();
+        assert!(matches!(&step, Step::Wait(why) if why.contains("not on main's history")), "{step:?}");
+        let task = w.task().await;
+        assert_eq!((task.state, task.data.send_backs), (TaskState::Gate, 0), "not held or charged");
+    }
+    assert_eq!(gate.step().await.unwrap(), Step::Done, "held at the last try");
+    assert_eq!(w.main(), main, "main never moved");
+    let task = w.task().await;
+    assert_eq!((task.state, task.data.send_backs), (TaskState::Paused, 0), "held, never sent back");
+    let entry = w.entry().await;
+    assert_eq!(entry.state, GateState::SentBack, "the held entry is closed");
+    assert!(entry.reason.contains("could not check T-001 5 times in a row"), "{}", entry.reason);
+    assert!(entry.reason.contains("not on main's history"), "{}", entry.reason);
+    let attempts = w.ctx.store.gate_attempts(w.gate_id).await.unwrap();
+    assert_eq!(attempts.len(), usize::try_from(HOLD_AFTER).unwrap(), "one attempt per try");
+    let last = attempts.iter().max_by_key(|a| a.attempt_no).unwrap();
+    assert_eq!((last.cause.as_str(), last.failures), ("worker_fault", HOLD_AFTER));
+    let events_seen = w.ctx.store.recent_events(50).await.unwrap();
+    assert!(events_seen.iter().any(|e| e.title.contains("held by the gate")), "{events_seen:?}");
+    let escalations: Vec<String> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| match e {
+            RunEvent::Escalation { agent, reason } if agent == "gate" => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(escalations.len(), 1, "{escalations:?}");
+    assert!(escalations[0].contains("not on main's history"), "{escalations:?}");
 }
 
 #[tokio::test]

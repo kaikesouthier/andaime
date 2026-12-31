@@ -1,6 +1,7 @@
 //! A waiting entry gets an attempt on a worker, or an attempt is taken from its worker again.
 
 use super::env::identity_of;
+use super::failure;
 use super::select::carry_for_next;
 use super::{Gate, GateError, MoveDelta, attempt_exec_prefix};
 use crate::run::{RunEvent, repo};
@@ -39,11 +40,17 @@ impl Gate {
     }
 
     /// Stops what the worker of `attempt` still runs for it, and supersedes it for `cause`. The entry waits for another.
-    pub(super) async fn give_up(&self, attempt: &GateAttemptRow, cause: &str, reason: &str) -> Result<(), GateError> {
+    /// Returns the superseded row (with its cumulative failure streak) when it did.
+    pub(super) async fn give_up(
+        &self,
+        attempt: &GateAttemptRow,
+        cause: &str,
+        reason: &str,
+    ) -> Result<Option<GateAttemptRow>, GateError> {
         let worker = attempt.worker_id.as_deref().unwrap_or_default();
         let prefix = attempt_exec_prefix(&attempt.task_id, attempt.gate_id, attempt.attempt_no);
         let _ = self.exec.abandon_prefix(worker, &prefix, reason).await;
-        self.committer.supersede(attempt, cause, reason, MoveDelta::NONE, 0).await?;
-        Ok(())
+        let failures = u32::from(failure::bounds_retries(cause));
+        self.committer.supersede(attempt, cause, reason, MoveDelta::NONE, failures).await
     }
 }

@@ -8,7 +8,7 @@ use crate::run::overseer::digest::gate::GateQueue;
 use crate::run::overseer::digest::is_overseer;
 use crate::run::plan::quote;
 use andaime_agent::SchedulerSnapshot;
-use andaime_store::{AgentRow, AgentState, LeasePolicy, TaskRow};
+use andaime_store::{AgentRow, AgentState, HelperTotals, LeasePolicy, TaskRow};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
@@ -22,7 +22,9 @@ const HOLDER_LEASES_SHOWN: usize = 5;
 /// What the hints are made of.
 pub(in crate::run::overseer::digest) struct Hints<'a> {
     pub(in crate::run::overseer::digest) agents: &'a [AgentRow],
+    /// The run's open tasks.
     pub(in crate::run::overseer::digest) tasks: &'a [TaskRow],
+    pub(in crate::run::overseer::digest) helpers: HelperTotals,
     /// The tasks that a live session works on.
     pub(in crate::run::overseer::digest) working: &'a HashSet<String>,
     pub(in crate::run::overseer::digest) pools: Vec<SchedulerSnapshot>,
@@ -144,7 +146,7 @@ impl Hints<'_> {
     }
 
     fn helpers(&self) -> String {
-        let line = helper_summary(self.tasks, self.agents, self.online, self.working, self.policy);
+        let line = helper_summary(self.tasks, self.helpers, self.agents, self.online, self.working, self.policy);
         if line.is_empty() { line } else { line + "\n" }
     }
 

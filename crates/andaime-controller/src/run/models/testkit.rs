@@ -99,11 +99,16 @@ pub(super) enum Reply {
 pub(super) struct KeyClient {
     calls: AtomicU32,
     replies: std::sync::Mutex<std::collections::VecDeque<Reply>>,
+    sends_reasoning: bool,
 }
 
 impl KeyClient {
     pub(super) fn new(replies: Vec<Reply>) -> Arc<Self> {
-        Arc::new(Self { calls: AtomicU32::new(0), replies: std::sync::Mutex::new(replies.into()) })
+        Self::with_reasoning(replies, false)
+    }
+
+    pub(super) fn with_reasoning(replies: Vec<Reply>, sends_reasoning: bool) -> Arc<Self> {
+        Arc::new(Self { calls: AtomicU32::new(0), replies: std::sync::Mutex::new(replies.into()), sends_reasoning })
     }
 
     pub(super) fn calls(&self) -> u32 {
@@ -115,6 +120,10 @@ impl KeyClient {
 impl Provider for KeyClient {
     fn id(&self) -> &str {
         "driftwood"
+    }
+
+    fn sends_reasoning(&self) -> bool {
+        self.sends_reasoning
     }
 
     async fn stream(&self, _: ChatRequest, _: CancellationToken) -> Result<EventStream, ProviderError> {

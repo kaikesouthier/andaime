@@ -6,6 +6,7 @@ use crate::git::{MAIN, full_sha};
 use crate::run::host::WorkerLink;
 use crate::run::repo::{self, REPO_TIMEOUT, shell_input};
 use crate::run::{RunCtx, gate::attempt::checkout_matches};
+use crate::sandbox::{cannot_sandbox, sandboxes};
 use andaime_core::ToolOutput;
 use andaime_proto::{Capabilities, Sandbox};
 use andaime_store::{NewExec, Preflight};
@@ -34,14 +35,17 @@ pub(super) struct Site<'a> {
     sandbox: Option<Sandbox>,
 }
 
-/// What the worker can do, if that is enough for a preflight.
-fn able(link: &dyn WorkerLink, worker: &str) -> Result<Capabilities, String> {
+/// What the worker can do, if that is enough for a preflight. A preflight runs in the checkout's
+/// sandbox when the project has sandboxes, so a worker that cannot run that sandbox runs none of it.
+fn able(ctx: &RunCtx, link: &dyn WorkerLink, worker: &str) -> Result<Capabilities, String> {
     let caps = link.worker_caps(worker).ok_or("the worker did not report its capabilities")?;
-    if caps.checkout_commit && caps.verify_checkout {
-        Ok(caps)
-    } else {
-        Err("the worker cannot materialize a verified clean checkout".to_owned())
+    if !caps.checkout_commit || !caps.verify_checkout {
+        return Err("the worker cannot materialize a verified clean checkout".to_owned());
     }
+    if ctx.settings.sandbox.is_some() && !sandboxes(Some(&caps)) {
+        return Err(cannot_sandbox(worker, &caps.sandbox));
+    }
+    Ok(caps)
 }
 
 /// Goes on if the controller's repository has the commit, and the task's branch is there.
@@ -86,7 +90,7 @@ impl<'a> Site<'a> {
         preflight: &mut Preflight,
     ) -> Result<Self, String> {
         let project = &ctx.settings.project;
-        let caps = able(link.as_ref(), ask.worker)?;
+        let caps = able(ctx, link.as_ref(), ask.worker)?;
         pushed(ctx, ask).await?;
         let base = started_from(ctx, ask.sha).await?;
         preflight.base.clone_from(&base);
@@ -97,9 +101,12 @@ impl<'a> Site<'a> {
         let dir = repo::preflight_dir(project, ask.task_id, ask.sha, &repo::new_ulid());
         let mut site = Self { ctx, link, ask, caps, base, tree, deadline, dir, sandbox: None };
         site.in_time()?;
-        if let Some(plan) = ctx.settings.sandbox.as_ref().filter(|_| site.caps.sandbox.gate) {
-            let sandbox = plan.gate_sandbox(&site.dir);
-            site.sandbox = sandbox.map_err(|e| format!("the preflight checkout gets no sandbox: {e}"))?;
+        if let Some(plan) = ctx.settings.sandbox.as_ref() {
+            let sandbox = plan
+                .gate_sandbox(&site.dir)
+                .map_err(|e| format!("the preflight checkout gets no sandbox: {e}"))?
+                .ok_or_else(|| "the preflight checkout gets no sandbox".to_owned())?;
+            site.sandbox = Some(sandbox);
         }
         Ok(site)
     }

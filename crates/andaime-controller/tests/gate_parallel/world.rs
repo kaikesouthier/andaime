@@ -147,7 +147,8 @@ impl Models for NoModels {
         Err(Unavailable::NotConfigured(role))
     }
 
-    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &andaime_core::Usage) {}
+    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &andaime_core::Usage) {
+    }
 
     fn spend(&self) -> Vec<Spend> {
         Vec::new()

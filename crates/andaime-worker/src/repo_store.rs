@@ -17,6 +17,7 @@
 //!   link cannot be made the pack is copied; and if nothing helps, the git directory fetches all of
 //!   it from the controller.
 
+use super::RepoTool;
 use super::git::{Checkout, FETCH, Git, Out, arg};
 use super::remove::{collect_dirs_sync, remove_entry};
 use super::shape::valid_project;
@@ -273,10 +274,12 @@ impl Git<'_> {
             tracing::warn!(dir = %dir.display(), %why, "the packs of a store could not be folded");
         }
     }
+}
 
+impl RepoTool {
     /// Takes away the stores nobody needs now ([`UNUSED`], [`OLD`]). One in use stays.
     pub(super) async fn sweep_stores(&self) {
-        let stores = &self.tool.stores;
+        let stores = &self.stores;
         let short = crate::caps::load(0, andaime_proto::EgressTotals::default(), &stores.dir).short_of_disk();
         let unused = if short { UNUSED_SHORT } else { UNUSED };
         let Ok(mut entries) = tokio::fs::read_dir(&stores.dir).await else { return };

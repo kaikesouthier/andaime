@@ -19,7 +19,9 @@
 //! first time and on quite another the second: on the same files, none of them failed twice.
 //!
 //! A check that ran out of its time before any test failed says nothing about the change either: on a
-//! crowded worker the same check takes several times as long. It runs once more too, whoever's it is.
+//! crowded worker the same check takes several times as long. It runs once more too, whoever's it is. One that does so
+//! again and again has a test that waits in vain: that is repaired like the tests below. Seen live: one check in twelve
+//! of a project stood still for a quarter of an hour, always at the same place, and nobody was asked to see to it.
 //!
 //! A test that is known to fail by chance is repaired by a task the machine makes ([`super::repair`]).
 //! While that is open, a failure of such tests alone holds nobody up, as long as it says what it said
@@ -49,7 +51,7 @@ pub(super) use book::{change, read_book};
 pub(in crate::run) use failed::no_worse;
 pub(crate) use failed::reported;
 pub(super) use failed::{comparable, failed_lines, seen, unknown};
-pub(super) use known::{Book, Known};
+pub(super) use known::{Book, Known, hanging};
 #[cfg(test)]
 pub(super) use main_too::REPAIRS;
 pub(super) use main_too::{EVERYBODYS, main_failed, main_fails_too, main_passed, passed, repairs, tell_given_up};

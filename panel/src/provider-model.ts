@@ -6,6 +6,7 @@ import { fmtCount, fmtDollars, fmtNum, fmtSpan, fmtWait, pct, plural } from './f
 import type {
   Account,
   Bound,
+  KeyView,
   LadderSettings,
   ModelRef,
   ModelRole,
@@ -30,9 +31,33 @@ export const ROLE_LABEL: Readonly<Record<ModelRole, string>> = {
   worker: 'Workers',
 };
 
-/** The providers billing to an account. */
+/** The providers billing to an account, by their own account or any of their keys'. */
 export function accountProviders(page: ProvidersPage, account: string): ProviderView[] {
-  return page.providers.filter((p) => p.account === account);
+  return page.providers.filter(
+    (p) => p.account === account || (p.keys ?? []).some((k) => k.billing_account === account),
+  );
+}
+
+/** A provider's keys that bill to `account`, or all its keys when no account is given. */
+function providerKeys(p: ProviderView, account?: string): readonly KeyView[] {
+  const keys = p.keys ?? [];
+  if (account === undefined || keys.length === 0) return keys;
+  const mine = keys.filter((k) => k.billing_account === account);
+  return mine.length > 0 ? mine : keys;
+}
+
+/** The API key variable names a provider uses: its keys', else the provider's own. */
+function providerEnvNames(p: ProviderView, account?: string): string[] {
+  const keys = providerKeys(p, account);
+  const names = keys.length > 0 ? keys.map((k) => k.api_key_env) : [p.api_key_env];
+  return [...new Set(names.filter((n): n is string => n !== null))];
+}
+
+/** The endpoint hosts a provider uses: its keys' (resolved) hosts, else the provider's own. */
+function providerHosts(p: ProviderView, account?: string): string[] {
+  const keys = providerKeys(p, account);
+  const hosts = keys.length > 0 ? keys.map((k) => k.host) : [p.host];
+  return [...new Set(hosts.filter((h) => h !== ''))];
 }
 
 /** "a, b and c" */
@@ -71,12 +96,17 @@ export interface AccountCard {
 }
 
 export function accountCard(page: ProvidersPage, a: Account): AccountCard {
-  const envs = [...new Set(accountProviders(page, a.id).flatMap((p) => (p.api_key_env === null ? [] : [p.api_key_env])))];
+  const providers = accountProviders(page, a.id);
+  const envs = [...new Set(providers.flatMap((p) => providerEnvNames(p, a.id)))];
   const env = envs.length === 0 ? 'no API key set' : envs.join(', ');
   const roles = accountRoles(page, a.id);
   const l = a.limiter;
   if (!l) {
-    return { id: a.id, env, roles, streams: 'streams —', rate: 'not in use', share: 0, note: 'Not configured: it needs an endpoint and an API key.', level: 'off' };
+    const hasKeys = providers.some((p) => (p.keys ?? []).length > 0);
+    const note = hasKeys
+      ? 'Not configured: none of its provider keys has an endpoint and an API key.'
+      : 'Not configured: it needs an endpoint and an API key.';
+    return { id: a.id, env, roles, streams: 'streams —', rate: 'not in use', share: 0, note, level: 'off' };
   }
   const n429 = recent429s(a);
   const cut = l.last_cut;
@@ -125,27 +155,92 @@ export interface Setting {
   readonly note?: string;
 }
 
+const REASONING_AUTO_NOTE = 'DeepSeek’s own API (deepseek.com) needs it whenever tools are offered; send_reasoning is off in andaime.toml';
+const REASONING_OFF_NOTE = 'Most providers reject the field; set send_reasoning = true in andaime.toml if this server needs it';
+
+/** How reasoning passes back for a provider: configured, automatic on DeepSeek's API, mixed or off. */
+export function reasoningSetting(p: ProviderView, account?: string): Setting {
+  const key = 'Reasoning';
+  if (p.send_reasoning) {
+    return { key, value: 'On: reasoning goes back as reasoning_content', note: 'send_reasoning = true in andaime.toml' };
+  }
+  const enabled = providerKeys(p, account).filter((k) => k.enabled);
+  if (enabled.length > 0) {
+    const on = enabled.filter((k) => k.sends_reasoning).length;
+    if (on === 0) return { key, value: 'Off: reasoning is not sent back', note: REASONING_OFF_NOTE };
+    if (on === enabled.length) {
+      return { key, value: 'On automatically for DeepSeek’s API', note: REASONING_AUTO_NOTE };
+    }
+    return {
+      key,
+      value: 'On for keys on deepseek.com, off for the others',
+      note: 'Set send_reasoning = true in andaime.toml to send reasoning back to every key',
+    };
+  }
+  if (p.sends_reasoning) return { key, value: 'On automatically for DeepSeek’s API', note: REASONING_AUTO_NOTE };
+  return { key, value: 'Off: reasoning is not sent back', note: REASONING_OFF_NOTE };
+}
+
+/** One key slot's row: its variable, endpoint, health, streams, weight and limiter. */
+function keySetting(prefix: string, k: KeyView): Setting {
+  const env = k.api_key_env ?? 'no API key variable';
+  const host = k.host === '' ? 'no endpoint' : k.host;
+  const state = !k.enabled
+    ? 'disabled'
+    : k.quarantined
+      ? 'quarantined after a refusal'
+      : k.ready
+        ? 'ready'
+        : 'not ready: endpoint or key variable not set';
+  const parts = [
+    state,
+    `bills to ${k.billing_account}`,
+    k.rate_scope === 'account' ? 'shared account limiter' : 'its own limiter',
+    `${fmtCount(k.in_use)} in flight`,
+    `${plural(k.streams, 'stream')}, weight ${fmtCount(k.weight)}`,
+  ];
+  if (k.limiter) {
+    const l = k.limiter;
+    const paused = l.paused_ms > 0 ? `, paused for ${fmtWait(l.paused_ms)}` : '';
+    parts.push(`limiter ${fmtCount(l.in_use)} of ${fmtCount(l.max_concurrency)} streams, ${fmtNum(l.rps)} of ${fmtNum(l.max_rps)} req/s${paused}`);
+  } else {
+    parts.push('no limiter');
+  }
+  parts.push(k.sends_reasoning ? 'sends reasoning back' : 'does not send reasoning back');
+  return { key: `${prefix}Key ${k.id}`, value: `${env} · ${host}`, mono: true, note: parts.join(' · ') };
+}
+
 /** The account's limits and models, as andaime.toml sets them. */
 export function accountSettings(page: ProvidersPage, a: Account): Setting[] {
   const providers = accountProviders(page, a.id);
   const out: Setting[] = [];
   for (const p of providers) {
     const prefix = providers.length > 1 ? `${p.id}: ` : '';
-    out.push({ key: `${prefix}Endpoint`, value: p.host === '' ? 'not set' : p.host, mono: p.host !== '' });
+    const hosts = providerHosts(p, a.id);
     out.push(
-      p.api_key_env === null
-        ? { key: `${prefix}API key`, value: 'not set' }
-        : {
-            key: `${prefix}API key`,
-            value: p.api_key_env,
-            mono: true,
-            note: p.ready ? 'read from the controller’s environment; the panel never sees it' : 'not set in the controller’s environment',
-          },
+      hosts.length === 0
+        ? { key: `${prefix}Endpoint`, value: 'not set', mono: false }
+        : { key: `${prefix}Endpoint`, value: hosts.join(', '), mono: true },
     );
+    const envs = providerEnvNames(p, a.id);
+    const keys = providerKeys(p, a.id);
+    if (envs.length === 0) {
+      out.push({ key: `${prefix}API key`, value: 'not set' });
+    } else {
+      const note = p.ready
+        ? `read from the controller’s environment; the panel never sees ${envs.length > 1 ? 'them' : 'it'}`
+        : keys.length > 0
+          ? 'none of its keys is ready: check the key variables and endpoints'
+          : 'not set in the controller’s environment';
+      out.push({ key: `${prefix}API key`, value: envs.join(', '), mono: true, note });
+    }
     const fast = p.fast_model !== null && p.fast_model !== p.model ? ` · fast: ${p.fast_model}` : '';
     out.push({ key: `${prefix}Models`, value: `${p.model}${fast}`, mono: true });
     out.push({ key: `${prefix}Context`, value: `${fmtCount(p.context_window)} tokens in, ${fmtCount(p.max_tokens)} out` });
     out.push({ key: `${prefix}Lane`, value: p.lane === 'control' ? 'Control: overseer, masters and watchdogs go first' : 'Bulk: worker turns, after the control lane' });
+    const reasoning = reasoningSetting(p, a.id);
+    out.push({ ...reasoning, key: `${prefix}${reasoning.key}` });
+    for (const k of keys) out.push(keySetting(prefix, k));
   }
   const l = a.limiter;
   if (l) {

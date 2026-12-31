@@ -5,9 +5,12 @@ use super::lens::TYPES;
 use super::look::Look;
 use super::memory::{Judged, came_of, changed_nothing};
 use super::of::Of;
+use super::part::Last;
 use super::{Critic, GateError, remembered};
 use crate::run::RunCtx;
-use andaime_store::{Level, StoreError, TaskRow};
+use crate::run::prove::mend;
+use andaime_store::{Level, StoreError, TaskRow, TaskState};
+use std::fmt::Write as _;
 
 /// So often does the same fault come back to the builders. After that the owner hears of it.
 const BACK: u32 = 2;
@@ -31,7 +34,20 @@ pub(in crate::run::prove) async fn faults_of(ctx: &RunCtx, task: &TaskRow) -> Re
     Ok(lens.and_then(|lens| lens.hands).map(|hands| Faults { probes, secs: hands.secs }))
 }
 
+/// Whether the work of `task` is on main.
+fn is_in(task: &TaskRow) -> bool {
+    task.state == TaskState::Merged
+}
+
 impl Critic {
+    /// Whether whoever had `last` landed it and knew that something of it still happens.
+    async fn stands(&self, last: Option<&TaskRow>) -> Result<bool, StoreError> {
+        match last.filter(|last| is_in(last)) {
+            Some(last) => mend::stands_by_it(&self.ctx, last).await,
+            None => Ok(false),
+        }
+    }
+
     /// Notes what is gone of what was found, and has what still happens mended once more. When nothing is
     /// left of it, main stays the one that was judged, so that the next one looks for more.
     pub(super) async fn tried_again(
@@ -56,12 +72,23 @@ impl Critic {
             let why = came_of(last).unwrap_or_default();
             self.say(Level::Warn, part.stays(&there, &format!("Whoever had it leaves it as it is: {why}"))).await;
             judged.back = 0;
-        } else if judged.back == BACK {
-            let why = format!("{} tasks were to mend it, the last of them {}.", BACK + 1, judged.task);
+        } else if judged.back >= if self.stands(last.as_ref()).await? { 1 } else { BACK } {
+            let mut why = format!("{} tasks were to mend it, the last of them {}.", judged.back + 1, judged.task);
+            let said = last.as_ref().and_then(came_of);
+            if let Some(said) = &said {
+                let _ = write!(why, " Whoever had that one says: {said}");
+            }
             self.say(Level::Warn, part.stays(&there, &why)).await;
+            // The old script convinced nobody. Whoever comes next sees for themselves, with one of their own.
+            judged.doubts(&there, said.as_deref().unwrap_or("nobody could mend it"));
             judged.back = 0;
         } else {
-            match self.ask(look, part.shown(&there, Some(&judged.task))).await? {
+            let last = Last {
+                id: &judged.task,
+                landed: last.as_ref().is_none_or(is_in),
+                says: last.as_ref().and_then(came_of),
+            };
+            match self.ask(look, part.shown(&there, Some(&last))).await? {
                 Some(task) => {
                     judged.back += 1;
                     judged.task = task;

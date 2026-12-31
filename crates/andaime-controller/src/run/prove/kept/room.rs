@@ -10,6 +10,8 @@ pub(super) const AT_ONCE: usize = 8;
 const ON_ONE: usize = 2;
 /// And so many short ones of what is carried, beside those, each on another worker.
 pub(super) const SHORT_AT_ONCE: usize = 6;
+/// So many places on other workers help those that take long, each on another one.
+const BESIDE_AT_ONCE: usize = 6;
 /// So many places are there beside the exams of new tests, each on another worker.
 const EXAMS_AT_ONCE: usize = 6;
 
@@ -20,6 +22,8 @@ pub(in crate::run::prove) enum Sort {
     Batch,
     /// The short trial of what is carried.
     Carried,
+    /// A place that helps with the trial of a batch.
+    Beside,
     /// A place beside an exam.
     Exam,
 }
@@ -30,6 +34,7 @@ impl Sort {
         match self {
             Self::Batch => (AT_ONCE, ON_ONE),
             Self::Carried => (SHORT_AT_ONCE, 1),
+            Self::Beside => (BESIDE_AT_ONCE, 1),
             Self::Exam => (EXAMS_AT_ONCE, 1),
         }
     }

@@ -87,7 +87,7 @@ impl Config {
     }
 
     /// Each provider account with its limits, in order: one limiter each. For an explicit key
-    /// pool each billing account of its keys appears with the first key's limits.
+    /// pool each enabled key's billing account appears with the first enabled key's limits.
     #[must_use]
     pub fn accounts(&self) -> BTreeMap<String, Limits> {
         let mut out = BTreeMap::new();
@@ -96,6 +96,9 @@ impl Config {
                 out.entry(p.account_id(id).to_owned()).or_insert_with(|| p.limits.clone());
             } else {
                 for key in p.resolved_keys(id) {
+                    if !key.enabled {
+                        continue;
+                    }
                     out.entry(key.billing_account).or_insert(key.limits);
                 }
             }

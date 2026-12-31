@@ -78,10 +78,9 @@ pub(super) fn stats(read: &Read, rates: &GateRates, setup: GateSetup, workers: &
         checking: entries(GateState::Checking),
         active_attempts: count(read.active_attempts.len()),
         cap,
-        // Mirrors the gate scheduler's effective cap: configured parallelism clamped to the
-        // what the eligible workers can check (at least one, so an offline fleet is reported as no
-        // worker).
-        cap_effective: cap.min(workers.eligible.max(1).saturating_mul(per_worker)),
+        // Mirrors the gate scheduler's effective cap: configured parallelism clamped to what the
+        // eligible workers can check (at least one, so an offline fleet is reported as no worker).
+        cap_effective: cap.min(workers.eligible.saturating_mul(per_worker).max(1)),
         batch: setup.batch.max(1),
         per_worker,
         oldest_wait_ms: oldest(read).map_or(0, |g| now.saturating_sub(g.entered_at).max(0)),

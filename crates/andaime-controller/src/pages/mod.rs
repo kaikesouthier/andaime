@@ -29,10 +29,9 @@ pub mod skills;
 use crate::auth::{Auth, ResolvedProject, SystemPlaybooksRead, SystemProvidersRead, SystemSettingsRead, TaskRead};
 use crate::config::{Config, Env, WebProxy, WebProxySummary};
 pub(crate) use crate::panel::day_start;
-use crate::panel::{ApiError, DemoQuery, PanelState};
+use crate::panel::{ApiError, ApiRoutes, DemoQuery, PanelState};
 use andaime_store::{StoreError, now_ms};
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -295,14 +294,19 @@ pub fn demo_updates() -> Result<Value, PageError> {
 
 /// The pages' routes, merged into the panel's.
 pub fn routes() -> Router<PanelState> {
-    Router::new()
-        .route("/api/providers", get(providers_page))
-        .route("/api/network", get(network_page))
-        .route("/api/improve", get(improve_page))
-        .route("/api/playbooks/{name}/{hash}", get(playbook_text_handler))
-        .route("/api/settings", get(settings_page))
-        .route("/api/skills", get(skills_page))
-        .route("/api/skills/{name}", get(skill_detail))
+    api_routes().into_router()
+}
+
+/// The pages' routes, with the `(method, path)` pairs they register.
+pub(crate) fn api_routes() -> ApiRoutes<PanelState> {
+    ApiRoutes::new()
+        .get("/api/providers", providers_page)
+        .get("/api/network", network_page)
+        .get("/api/improve", improve_page)
+        .get("/api/playbooks/{name}/{hash}", playbook_text_handler)
+        .get("/api/settings", settings_page)
+        .get("/api/skills", skills_page)
+        .get("/api/skills/{name}", skill_detail)
 }
 
 async fn answer(st: &PanelState, page: Page, q: &DemoQuery, project: &str) -> Result<Json<Value>, ApiError> {
@@ -413,7 +417,7 @@ mod tests {
         for (url, host) in [
             ("https://api.deepseek.com/v1", "api.deepseek.com"),
             ("https://API.Example.com:8443/v1?key=sk-secret#x", "api.example.com"),
-            ("http://user:sk-secret@llm.internal/v1", "llm.internal"),
+            ("http://user:password@llm.internal/v1", "llm.internal"),
             ("http://[::1]:9/v1", "[::1]"),
             ("http://127.0.0.1:9", "127.0.0.1"),
             ("  https://host.example  ", "host.example"),

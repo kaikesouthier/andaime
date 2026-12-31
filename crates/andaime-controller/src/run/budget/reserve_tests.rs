@@ -12,7 +12,7 @@ use std::time::Duration;
 fn requests_are_admitted_while_spend_and_reservations_stay_under_the_cap() {
     let clock = ManualClock::new(NOON);
     let b = Arc::new(Budget::new(&config(""), &Env::default(), clock));
-    b.record(UsageRole::Plan, "deepseek", "m", &costing(4.0));
+    b.record(UsageRole::Plan, "deepseek", "m", None, &costing(4.0));
     // 1M prompt tokens at $1 and 250k output at $2: $1.50 at most.
     let first = b.reserve("deepseek", 1_000_000, 250_000).unwrap();
     assert!((first.dollars() - 1.5).abs() < 1e-9, "{}", first.dollars());
@@ -22,9 +22,9 @@ fn requests_are_admitted_while_spend_and_reservations_stay_under_the_cap() {
     assert!(b.reserve("bulk", u64::MAX, u64::MAX).is_ok(), "an unbudgeted provider is always admitted");
     // The request ends having cost less: the room comes back.
     drop(first);
-    b.record(UsageRole::Plan, "deepseek", "m", &costing(0.5));
+    b.record(UsageRole::Plan, "deepseek", "m", None, &costing(0.5));
     let second = b.reserve("deepseek", 1, 1).unwrap();
-    b.record(UsageRole::Plan, "deepseek", "m", &costing(0.5));
+    b.record(UsageRole::Plan, "deepseek", "m", None, &costing(0.5));
     assert_eq!(b.reserve("deepseek", 1, 1).unwrap_err(), over, "at the cap nothing starts");
     assert_eq!(b.state("deepseek"), SpendState::Capped);
     drop(second);
@@ -37,7 +37,7 @@ fn requests_are_admitted_while_spend_and_reservations_stay_under_the_cap() {
 fn reservations_outlive_the_day_they_were_made_on() {
     let clock = ManualClock::new(NOON);
     let b = Arc::new(Budget::new(&config(""), &Env::default(), Arc::clone(&clock) as Arc<dyn Clock>));
-    b.record(UsageRole::Plan, "deepseek", "m", &costing(4.9));
+    b.record(UsageRole::Plan, "deepseek", "m", None, &costing(4.9));
     let late = b.reserve("deepseek", 0, 50_000).unwrap();
     clock.advance(Duration::from_secs(12 * 3600));
     assert_eq!(b.state("deepseek"), SpendState::Normal, "a new day");
@@ -65,9 +65,10 @@ fn every_provider_of_a_budgeted_account_spends_from_its_budget() {
         UsageRole::Plan,
         "deepseek-fast",
         "deepseek-flash",
+        None,
         &Usage { output_tokens: 2_000_000, ..Usage::default() },
     );
-    b.record(UsageRole::Plan, "deepseek", "deepseek-v4-pro", &costing(3.0));
+    b.record(UsageRole::Plan, "deepseek", "deepseek-v4-pro", None, &costing(3.0));
     let spend = b.spend();
     assert_eq!(spend.len(), 1, "one budget for the account");
     assert_eq!((spend[0].provider.as_str(), spend[0].state), ("deepseek", SpendState::Capped));

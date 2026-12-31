@@ -181,7 +181,17 @@ impl Supervisor {
             Ok(out) => out,
             Err(repo::RepoRunError::Cancelled) => return Err(SupervisorError::Stopped),
             Err(e) => {
+                let disk_full = e.is_disk_full();
                 self.record_repo_fault(&place.worker, &agent.id, &e).await;
+                let quarantined = self.inner.ctx.hub.worker_quarantined(&place.worker).await;
+                if disk_full || quarantined {
+                    let code = e.fault_code().unwrap_or_else(|| "worker_quarantined".into());
+                    return Err(SupervisorError::WorkerUnavailable {
+                        worker: place.worker.clone(),
+                        code,
+                        reason: repo::first_line(&e.to_string()),
+                    });
+                }
                 return Err(asked.unusable(e.to_string()));
             }
         };

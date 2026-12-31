@@ -1,14 +1,27 @@
 //! Agents leave a worker that goes, and go on elsewhere where their work was left.
 
 use super::agents_at_work;
+use super::choose::HubWorker;
 use crate::run::host::{evacuated_from, gone_with};
 use crate::run::plan::CONTROL_CLUSTER;
 use crate::run::prove::ahead;
-use crate::run::supervisor::{EVACUATION_PAUSED_PREFIX, Evacuation, Mode, Supervisor, SupervisorError};
+use crate::run::supervisor::{
+    EVACUATION_CHECKPOINT_FAILED, EVACUATION_NO_ALTERNATIVE, EVACUATION_PAUSED_PREFIX, Evacuation, Mode, Supervisor,
+    SupervisorError, WORKER_UNAVAILABLE_PREFIX,
+};
 use crate::run::{RunEvent, repo, run_paused};
 use andaime_proto::SandboxCaps;
-use andaime_store::{AgentRow, AgentState, Level, NewEvent, StoreError};
-use std::collections::BTreeSet;
+use andaime_store::{AgentRow, AgentState, Level, NewEvent, StoreError, now_ms};
+use futures::{FutureExt as _, StreamExt as _, stream};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::PoisonError;
+
+/// So many agents of a run leave at once. Saving the work of one can take more than a minute. Seen live: 45 agents left
+/// a worker one after another, which took 19 minutes, and all calls of those that waited for their turn were held.
+const LEAVE_AT_ONCE: usize = 8;
+
+/// How a worker says that an agent has nothing there: it has not begun, or its folder was cleared away.
+const NO_CHECKOUT: &str = "is not a checkout on this worker";
 
 impl Supervisor {
     /// Evacuates every agent off `worker` before a drain or repair: stops each live session,
@@ -38,41 +51,98 @@ impl Supervisor {
         let gate = self.lease_gate();
         let _holding = gate.lock().await;
         let mut report = Evacuation::default();
-        // Healthy alternatives: self.workers() excludes draining, quarantined and excluded ones.
+        // Decide who can leave under the hub's placement lock, as placement and a pool scale do,
+        // so no other run takes the same room meanwhile. Checkpointing runs outside the lock;
+        // each move checks its destination again under the lock before it takes it.
+        let leaving: Vec<AgentRow> = {
+            let _placing = ctx.hub.placing().await;
+            // Healthy alternatives: self.workers() excludes draining, quarantined and excluded ones.
+            let alternatives: Vec<(String, SandboxCaps)> =
+                self.workers().into_iter().filter(|(w, _)| w != worker).collect();
+            let hub = self.hub_workers();
+            let others = self.others_agents().await?;
+            let agents = ctx.store.agents(ctx.run_id).await?;
+            let load = self.loads(&alternatives, &hub, &others, &agents).await?;
+            let working = agents_at_work(&others, &agents);
+            let on_worker: Vec<AgentRow> = agents
+                .into_iter()
+                .filter(|a| a.worker_id.as_deref() == Some(worker) && a.cluster != CONTROL_CLUSTER && !a.is_retired())
+                .filter(|a| !busy.contains(&a.id))
+                .collect();
+            let mut leaving = Vec::new();
+            for agent in on_worker {
+                if self.target(&agent, &alternatives, &hub, &working, &load).is_none() {
+                    self.stay_without_alternative(&agent, worker, &mut report).await?;
+                    continue;
+                }
+                leaving.push(agent);
+            }
+            leaving
+        };
+        let moves: Vec<_> = leaving.iter().map(|agent| self.move_to(agent, worker).boxed()).collect();
+        let (mut moves, mut failed) = (stream::iter(moves).buffer_unordered(LEAVE_AT_ONCE), None);
+        while let Some(left) = moves.next().await {
+            match left {
+                Ok(one) => report.add(one),
+                Err(e) => failed = failed.or(Some(e)),
+            }
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        self.end_evacuation(worker, &report).await;
+        Ok(report)
+    }
+
+    /// Moves `agent` from `worker` to where it can go now. Its work is checkpointed first,
+    /// outside the hub's placement lock; the destination is chosen and taken again under it.
+    async fn move_to(&self, agent: &AgentRow, worker: &str) -> Result<Evacuation, SupervisorError> {
+        let mut report = Evacuation::default();
+        if !self.checkpoint(agent, worker, &mut report).await? {
+            return Ok(report);
+        }
+        if !self.assign_moved(agent, worker, &mut report).await? {
+            return Ok(report);
+        }
+        report.moved = 1;
+        let now = self.inner.ctx.store.agent(&agent.id).await?;
+        let held = |now: &AgentRow| matches!(now.state, AgentState::Paused | AgentState::Stopped);
+        if let Some(now) = now.filter(|now| !held(now))
+            && let Err(e) = self.carry_on(&now).await
+        {
+            // It is asked once more when all have left.
+            tracing::warn!(agent = %agent.id, error = %e, "an agent that left a worker could not go on at once");
+        }
+        Ok(report)
+    }
+
+    /// Picks `agent`'s destination again under the hub's placement lock, after its work was
+    /// checkpointed, and moves it there. Holds it here if no healthy alternative can take it now.
+    async fn assign_moved(
+        &self,
+        agent: &AgentRow,
+        worker: &str,
+        report: &mut Evacuation,
+    ) -> Result<bool, SupervisorError> {
+        let ctx = &self.inner.ctx;
+        let _placing = ctx.hub.placing().await;
+        let Some(current) = ctx.store.agent(&agent.id).await? else { return Ok(false) };
+        if current.worker_id.as_deref() != Some(worker) || current.is_retired() {
+            return Ok(false);
+        }
         let alternatives: Vec<(String, SandboxCaps)> =
             self.workers().into_iter().filter(|(w, _)| w != worker).collect();
         let hub = self.hub_workers();
         let others = self.others_agents().await?;
         let agents = ctx.store.agents(ctx.run_id).await?;
-        let mut load = self.loads(&alternatives, &hub, &others, &agents).await?;
-        let mut working = agents_at_work(&others, &agents);
-        let on_worker: Vec<AgentRow> = agents
-            .into_iter()
-            .filter(|a| a.worker_id.as_deref() == Some(worker) && a.cluster != CONTROL_CLUSTER && !a.is_retired())
-            .filter(|a| !busy.contains(&a.id))
-            .collect();
-        for agent in on_worker {
-            let Some(target) = self.target(&agent, &alternatives, &hub, &working, &load) else {
-                self.stay_without_alternative(&agent, worker, &mut report).await?;
-                continue;
-            };
-            if !self.checkpoint(&agent, worker, &mut report).await? {
-                continue;
-            }
-            self.move_checkpointed(&agent, worker, target).await?;
-            report.moved = report.moved.saturating_add(1);
-            if agent.task_id.is_some() {
-                *working.entry(target.to_owned()).or_default() += 1;
-            }
-            if let Some(n) = load.get_mut(worker) {
-                n.agents = n.agents.saturating_sub(1);
-            }
-            if let Some(n) = load.get_mut(target) {
-                n.agents = n.agents.saturating_add(1);
-            }
-        }
-        self.end_evacuation(worker, &report).await;
-        Ok(report)
+        let load = self.loads(&alternatives, &hub, &others, &agents).await?;
+        let working = agents_at_work(&others, &agents);
+        let Some(target) = self.target(&current, &alternatives, &hub, &working, &load) else {
+            self.stay_without_alternative(&current, worker, report).await?;
+            return Ok(false);
+        };
+        self.move_checkpointed(&current, worker, target).await?;
+        Ok(true)
     }
 
     /// Says how it went, and lets those that moved go on.
@@ -111,7 +181,7 @@ impl Supervisor {
             self.stop_session(&agent.id).await;
         }
         if agent.task_id.is_some() || live {
-            let reason = format!("{EVACUATION_PAUSED_PREFIX}{worker}: no healthy alternative worker can take it");
+            let reason = no_alternative_reason(worker);
             self.hold_here(agent, &reason, report).await?;
         } else if ctx.store.unplace_agent(&agent.id).await? {
             report.skipped = report.skipped.saturating_add(1);
@@ -136,13 +206,27 @@ impl Supervisor {
         worker: &str,
         report: &mut Evacuation,
     ) -> Result<bool, SupervisorError> {
+        match self.try_checkpoint(agent, worker).await? {
+            Checkpointed::Pushed => Ok(true),
+            Checkpointed::Skipped => Ok(false),
+            Checkpointed::Failed(reason) => {
+                self.hold_here(agent, &reason, report).await?;
+                report.errors.push(format!("{}: {reason}", agent.id));
+                Ok(false)
+            }
+        }
+    }
+
+    /// Pushes what `agent` has of its task on `worker`, without changing its hold on failure. One
+    /// with no checkout there has nothing to push; one whose task moved on is skipped.
+    async fn try_checkpoint(&self, agent: &AgentRow, worker: &str) -> Result<Checkpointed, SupervisorError> {
         let ctx = &self.inner.ctx;
         if self.live().contains_key(&agent.id) {
             self.stop_session(&agent.id).await;
         }
         self.give_up_calls(worker, &agent.id, &evacuated_from(worker)).await?;
-        let Some(task_id) = agent.task_id.as_deref() else { return Ok(true) };
-        let Some(task) = ctx.store.task(task_id).await? else { return Ok(false) };
+        let Some(task_id) = agent.task_id.as_deref() else { return Ok(Checkpointed::Pushed) };
+        let Some(task) = ctx.store.task(task_id).await? else { return Ok(Checkpointed::Skipped) };
         let exec = repo::commit_exec(
             format!("evac.{}", repo::new_ulid()),
             worker,
@@ -154,18 +238,29 @@ impl Supervisor {
         );
         let cancel = ctx.shutdown.child_token();
         match repo::run(self.inner.link.as_ref(), exec, None, &cancel).await {
-            Ok(_) => Ok(true),
+            Ok(_) => Ok(Checkpointed::Pushed),
             Err(repo::RepoRunError::Cancelled) => Err(SupervisorError::Stopped),
             Err(e) => {
                 let failed = repo::first_line(&e.to_string());
-                let reason = format!("{EVACUATION_PAUSED_PREFIX}{worker}: checkpoint failed: {failed}");
-                self.hold_here(agent, &reason, report).await?;
-                if report.errors.len() < 10 {
-                    report.errors.push(format!("{}: {reason}", agent.id));
+                if failed.contains(NO_CHECKOUT) {
+                    return Ok(Checkpointed::Pushed);
                 }
-                Ok(false)
+                Ok(Checkpointed::Failed(checkpoint_failed_reason(worker, &failed)))
             }
         }
+    }
+
+    /// Whether `worker` can take agents now: connected and taking work, and not short of disk.
+    fn worker_has_room(&self, worker: &str, hub: &HashMap<String, HubWorker>) -> bool {
+        if hub.get(worker).is_some_and(|h| h.short_of_disk) {
+            return false;
+        }
+        // A connected worker in the hub also says whether it drains or is quarantined; a fake
+        // link with no hub connection is judged by its own online list alone.
+        if let Some(live) = self.inner.ctx.hub.live_workers().into_iter().find(|w| w.id == worker) {
+            return !live.draining && !live.short_of_disk() && self.workers().iter().any(|(w, _)| w == worker);
+        }
+        self.workers().iter().any(|(w, _)| w == worker)
     }
 
     /// Places `agent`, whose work is pushed, on `target`, and says so.
@@ -192,15 +287,29 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Tells the owner that `agents` of `worker` can go nowhere else.
+    /// Tells the owner that `agents` of `worker` can go nowhere else, at most once per quiet
+    /// period for this run: the hold resumes by itself when a worker has room.
     async fn say_no_alternative(&self, worker: &str, agents: u32) {
+        let now = now_ms();
+        let told = {
+            let mut last = self.inner.evac_told.lock().unwrap_or_else(PoisonError::into_inner);
+            let quiet =
+                last.get(worker).is_some_and(|at| now.saturating_sub(*at) < crate::run::supervisor::NO_ALT_QUIET_MS);
+            if !quiet {
+                last.insert(worker.to_owned(), now);
+            }
+            quiet
+        };
+        if told {
+            return;
+        }
         let event = NewEvent {
             level: Level::Warn,
             kind: "worker",
             subject: worker.to_owned(),
-            title: format!("Worker {worker} needs the owner: no alternative worker for {agents} agent(s)"),
-            detail: "They stay paused with their tasks and checkouts until the worker is repaired and undrained, \
-                     or another healthy worker connects."
+            title: format!("Worker {worker} has no healthy alternative for {agents} agent(s)"),
+            detail: "They wait paused with their tasks and checkouts and go on by themselves as soon as another \
+                     healthy worker can take them or this one is repaired and undrained."
                 .into(),
             link: "fleet",
         };
@@ -226,35 +335,46 @@ impl Supervisor {
         let ctx = &self.inner.ctx;
         let gate = self.lease_gate();
         let _holding = gate.lock().await;
-        let mut workers = self.workers();
-        workers.retain(|(w, _)| w != worker && !just_back.contains(w));
-        if workers.is_empty() || run_paused(ctx).await {
-            return Ok(Vec::new());
-        }
-        let hub = self.hub_workers();
-        let others = self.others_agents().await?;
-        let agents = ctx.store.agents(ctx.run_id).await?;
-        let mut load = self.loads(&workers, &hub, &others, &agents).await?;
-        let mut working = agents_at_work(&others, &agents);
+        // Choose who can leave under the hub's placement lock, as placement does; each one
+        // chooses and takes its destination again under the lock before it moves.
+        let leaving: Vec<AgentRow> = {
+            let _placing = ctx.hub.placing().await;
+            let mut workers = self.workers();
+            workers.retain(|(w, _)| w != worker && !just_back.contains(w));
+            if workers.is_empty() || run_paused(ctx).await {
+                return Ok(Vec::new());
+            }
+            let hub = self.hub_workers();
+            let others = self.others_agents().await?;
+            let agents = ctx.store.agents(ctx.run_id).await?;
+            let load = self.loads(&workers, &hub, &others, &agents).await?;
+            let working = agents_at_work(&others, &agents);
+            let mut leaving = Vec::new();
+            for agent in agents.iter().filter(|a| goes_on_at(a, worker)) {
+                if self.target(agent, &workers, &hub, &working, &load).is_none() {
+                    continue;
+                }
+                if ctx.hub.is_connected(worker) {
+                    break;
+                }
+                leaving.push(agent.clone());
+            }
+            leaving
+        };
         let mut left = Vec::new();
         let mut stopped = false;
-        for agent in agents.iter().filter(|a| goes_on_at(a, worker)) {
-            let Some(target) = self.target(agent, &workers, &hub, &working, &load) else { continue };
+        for agent in &leaving {
             if ctx.hub.is_connected(worker) {
                 break;
             }
             stopped = true;
-            match self.leave(agent, worker, target).await {
+            match self.leave(agent, worker, just_back).await {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(e) => {
                     tracing::warn!(agent = %agent.id, %worker, error = %e, "an agent could not leave a worker that is gone");
                     continue;
                 }
-            }
-            *working.entry(target.to_owned()).or_default() += 1;
-            if let Some(n) = load.get_mut(target) {
-                n.agents = n.agents.saturating_add(1);
             }
             left.push(agent.id.clone());
         }
@@ -264,9 +384,15 @@ impl Supervisor {
         Ok(left)
     }
 
-    /// Moves `agent` from `worker`, which is gone, to `target`. Returns whether it did: its session
-    /// may have ended as it was stopped, with its task or with a hold.
-    async fn leave(&self, agent: &AgentRow, worker: &str, target: &str) -> Result<bool, SupervisorError> {
+    /// Moves `agent` from `worker`, which is gone, to the best healthy alternative now, under
+    /// the hub's placement lock. Returns whether it did: its session may have ended as it was
+    /// stopped, with its task or with a hold.
+    async fn leave(
+        &self,
+        agent: &AgentRow,
+        worker: &str,
+        just_back: &BTreeSet<String>,
+    ) -> Result<bool, SupervisorError> {
         let ctx = &self.inner.ctx;
         let Some(task_id) = agent.task_id.as_deref() else { return Ok(false) };
         let Some(task) = ctx.store.task(task_id).await? else { return Ok(false) };
@@ -287,7 +413,27 @@ impl Supervisor {
         if let Mode::Resume(_) = self.mode(&agent.id, task_id).await? {
             self.tell(&agent.id, &lost(&branch, pushed.as_deref(), &base)).await;
         }
-        ctx.store.set_agent_worker(&agent.id, Some(target)).await?;
+        let _placing = ctx.hub.placing().await;
+        if ctx.hub.is_connected(worker) {
+            return Ok(false);
+        }
+        let mut workers = self.workers();
+        workers.retain(|(w, _)| w != worker && !just_back.contains(w));
+        if workers.is_empty() || run_paused(ctx).await {
+            return Ok(false);
+        }
+        let hub = self.hub_workers();
+        let others = self.others_agents().await?;
+        let agents = ctx.store.agents(ctx.run_id).await?;
+        let load = self.loads(&workers, &hub, &others, &agents).await?;
+        let working = agents_at_work(&others, &agents);
+        let Some(now) = ctx.store.agent(&agent.id).await? else { return Ok(false) };
+        if !goes_on_at(&now, worker) || now.task_id != agent.task_id {
+            return Ok(false);
+        }
+        let Some(target) = self.target(&now, &workers, &hub, &working, &load) else { return Ok(false) };
+        let target = target.to_owned();
+        ctx.store.set_agent_worker(&agent.id, Some(&target)).await?;
         // It waits for its session now, which nobody has to be told as a recovery.
         ctx.store.set_agent_activity(&agent.id, AgentState::Idle, "").await?;
         ctx.emit(RunEvent::Agent { id: agent.id.clone() });
@@ -315,12 +461,17 @@ impl Supervisor {
     /// The store failed.
     pub async fn resume_evacuation_paused(&self, worker: &str) -> Result<Vec<String>, SupervisorError> {
         let ctx = &self.inner.ctx;
+        let hub = self.hub_workers();
+        if !self.worker_has_room(worker, &hub) {
+            return Ok(Vec::new());
+        }
         let agents = ctx.store.agents(ctx.run_id).await?;
+        let expected = no_alternative_reason(worker);
         let mut resumed = Vec::new();
         for agent in agents.into_iter().filter(|a| {
             a.worker_id.as_deref() == Some(worker)
                 && a.state == AgentState::Paused
-                && a.paused_reason.starts_with(EVACUATION_PAUSED_PREFIX)
+                && a.paused_reason.as_str() == expected.as_str()
         }) {
             match self.resume(&agent.id).await {
                 Ok(true) => resumed.push(agent.id),
@@ -332,6 +483,149 @@ impl Supervisor {
         }
         Ok(resumed)
     }
+
+    /// Lets agents paused for want of a healthy worker go on once `worker` has room: those held
+    /// with no evacuation alternative on any worker (resumed in place if their own worker now has
+    /// room, or checkpointed and moved to a healthy one), and those whose session could not start
+    /// because its worker's disk was full or quarantined. An agent whose checkpoint still fails
+    /// keeps its hold; one held for a failed checkpoint is never touched.
+    ///
+    /// # Errors
+    /// The store failed, or the run stopped while checkpointing.
+    pub(crate) async fn resume_waiting_for_worker(&self, worker: &str) -> Result<Vec<String>, SupervisorError> {
+        let ctx = &self.inner.ctx;
+        let agents = ctx.store.agents(ctx.run_id).await?;
+        let mut resumed = Vec::new();
+        for agent in agents {
+            if agent.state != AgentState::Paused || self.live().contains_key(&agent.id) {
+                continue;
+            }
+            let evacuated = is_no_alternative_hold(&agent.paused_reason);
+            let capacity = agent.paused_reason.starts_with(WORKER_UNAVAILABLE_PREFIX);
+            if !evacuated && !capacity {
+                continue;
+            }
+            let Some(own) = agent.worker_id.clone() else { continue };
+            let hub = self.hub_workers();
+            if self.worker_has_room(&own, &hub) {
+                self.resume_and_note(&agent.id, &mut resumed).await;
+                continue;
+            }
+            // Move only to a worker that has room now (the one whose recovery called this sweep).
+            if !self.worker_has_room(worker, &hub) {
+                continue;
+            }
+            if capacity {
+                // Its checkout was never made: no local work to push before moving it.
+                if let Some(target) = self.pick_healthy_target(&agent, &own).await? {
+                    ctx.store.set_agent_worker(&agent.id, Some(&target)).await?;
+                    self.inner.link.remove_sandbox(&own, &agent.id).await;
+                    ctx.emit(RunEvent::Agent { id: agent.id.clone() });
+                    self.resume_and_note(&agent.id, &mut resumed).await;
+                }
+            } else {
+                if self.move_waiting_checked(&agent, &own).await? {
+                    resumed.push(agent.id);
+                }
+            }
+        }
+        Ok(resumed)
+    }
+
+    /// `agent`'s id in `resumed` when `resume` lifted its hold.
+    async fn resume_and_note(&self, agent: &str, resumed: &mut Vec<String>) {
+        match self.resume(agent).await {
+            Ok(true) => resumed.push(agent.to_owned()),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(%agent, error = %e, "could not resume an agent waiting for a worker"),
+        }
+    }
+
+    /// The best healthy worker other than `own` for `agent`, if any has room now.
+    async fn pick_healthy_target(&self, agent: &AgentRow, own: &str) -> Result<Option<String>, SupervisorError> {
+        let ctx = &self.inner.ctx;
+        let _placing = ctx.hub.placing().await;
+        let mut alternatives: Vec<(String, SandboxCaps)> =
+            self.workers().into_iter().filter(|(w, _)| w != own).collect();
+        let hub = self.hub_workers();
+        alternatives.retain(|(w, _)| !hub.get(w).is_some_and(|h| h.short_of_disk));
+        let others = self.others_agents().await?;
+        let agents = ctx.store.agents(ctx.run_id).await?;
+        let load = self.loads(&alternatives, &hub, &others, &agents).await?;
+        let working = agents_at_work(&others, &agents);
+        Ok(self.target(agent, &alternatives, &hub, &working, &load).map(str::to_owned))
+    }
+
+    /// Moves an agent held for want of a healthy alternative off `own`: checkpoints its work on
+    /// `own` (which may still be draining or quarantined, as long as it is connected), then takes
+    /// a healthy destination under the placement lock and resumes it there. A failed checkpoint
+    /// leaves its no-alternative hold as it is, for a later try.
+    async fn move_waiting_checked(&self, agent: &AgentRow, own: &str) -> Result<bool, SupervisorError> {
+        let ctx = &self.inner.ctx;
+        if !self.inner.link.connected(own) {
+            return Ok(false);
+        }
+        match self.try_checkpoint(agent, own).await? {
+            Checkpointed::Pushed => {}
+            Checkpointed::Skipped => return Ok(false),
+            Checkpointed::Failed(reason) => {
+                tracing::info!(agent = %agent.id, %own, %reason, "the work is not saved yet; the agent keeps waiting");
+                return Ok(false);
+            }
+        }
+        let target = {
+            let _placing = ctx.hub.placing().await;
+            let Some(current) = ctx.store.agent(&agent.id).await? else { return Ok(false) };
+            if current.state != AgentState::Paused
+                || current.worker_id.as_deref() != Some(own)
+                || !is_no_alternative_hold(&current.paused_reason)
+            {
+                return Ok(false);
+            }
+            let mut alternatives: Vec<(String, SandboxCaps)> =
+                self.workers().into_iter().filter(|(w, _)| w != own).collect();
+            let hub = self.hub_workers();
+            alternatives.retain(|(w, _)| !hub.get(w).is_some_and(|h| h.short_of_disk));
+            let others = self.others_agents().await?;
+            let agents = ctx.store.agents(ctx.run_id).await?;
+            let load = self.loads(&alternatives, &hub, &others, &agents).await?;
+            let working = agents_at_work(&others, &agents);
+            let Some(target) = self.target(&current, &alternatives, &hub, &working, &load).map(str::to_owned) else {
+                return Ok(false);
+            };
+            self.move_checkpointed(&current, own, &target).await?;
+            target
+        };
+        tracing::info!(agent = %agent.id, %own, %target, "a waiting agent moved to a healthy worker");
+        let mut resumed = Vec::new();
+        self.resume_and_note(&agent.id, &mut resumed).await;
+        Ok(!resumed.is_empty())
+    }
+}
+
+/// How pushing an agent's work before it moves ended.
+enum Checkpointed {
+    Pushed,
+    Skipped,
+    Failed(String),
+}
+
+/// The pause reason of an agent held on its worker because no healthy alternative could take it.
+fn no_alternative_reason(worker: &str) -> String {
+    format!("{EVACUATION_PAUSED_PREFIX}{worker}: {EVACUATION_NO_ALTERNATIVE}")
+}
+
+/// Whether `reason` is the hold of an agent no healthy alternative could take (of any worker).
+fn is_no_alternative_hold(reason: &str) -> bool {
+    reason
+        .strip_prefix(EVACUATION_PAUSED_PREFIX)
+        .and_then(|rest| rest.split_once(": "))
+        .is_some_and(|(_, why)| why == EVACUATION_NO_ALTERNATIVE)
+}
+
+/// The pause reason of an agent whose work could not be checkpointed before leaving.
+fn checkpoint_failed_reason(worker: &str, failed: &str) -> String {
+    format!("{EVACUATION_PAUSED_PREFIX}{worker}: {EVACUATION_CHECKPOINT_FAILED}{failed}")
 }
 
 /// Whether `agent` is at work on `worker`: it has a task and nobody holds it.

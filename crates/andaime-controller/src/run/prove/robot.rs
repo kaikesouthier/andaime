@@ -1,4 +1,4 @@
-//! The robot customer that lies beside every test. Its parts are the files in `robot/`, one subject each. Where it is
+//! The robot customer that lies beside every test, and what notes for it how stand-ins are asked. Its parts are the files in `robot/`, one subject each. Where it is
 //! used it is one file, which a test imports and its writer reads from top to bottom as its documentation: so the order
 //! of the parts is the order in which it is read, and they are joined when Andaime is built.
 //!
@@ -14,6 +14,8 @@ pub(super) const ROBOT_TEXT: &str = concat!(
     "\n\n",
     include_str!("robot/talks.py"),
     "\n\n",
+    include_str!("robot/heard.py"),
+    "\n\n",
     include_str!("robot/programs.py"),
     "\n\n",
     include_str!("robot/fields.py"),
@@ -28,5 +30,13 @@ pub(super) const ROBOT_TEXT: &str = concat!(
     "\n\n",
     include_str!("robot/around.py"),
     "\n\n",
+    include_str!("robot/measure.py"),
+    "\n\n",
+    include_str!("robot/later.py"),
+    "\n\n",
     include_str!("robot/steps.py"),
 );
+
+/// The file, below `$PROOF`, that Python reads before a stand-in. It notes what that is asked and what it answers.
+pub(super) const HEARS: &str = ".heard/sitecustomize.py";
+pub(super) const HEARS_TEXT: &str = include_str!("heard/sitecustomize.py");

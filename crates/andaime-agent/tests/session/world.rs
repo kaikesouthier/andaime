@@ -78,6 +78,8 @@ pub(super) struct Book {
     pub(super) usage: Mutex<Vec<(String, String, Usage)>>,
     /// The role of each entry of `usage`.
     pub(super) roles: Mutex<Vec<UsageRole>>,
+    /// The key of each entry of `usage`; `None` for a legacy provider.
+    pub(super) keys: Mutex<Vec<Option<String>>>,
     /// What streamed in, and when an answer was stored: `start`, `text`, `call read`, `dropped`, `stored`.
     pub(super) streamed: Mutex<Vec<String>>,
     /// What it was said to do: `queued`, `thinking`, `tool`.
@@ -128,9 +130,10 @@ impl Journal for Book {
         self.bad.lock().unwrap().push((bad.iter().map(|b| b.kind).collect(), resolution));
     }
 
-    async fn usage(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
+    async fn usage(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage) {
         self.usage.lock().unwrap().push((provider.into(), model.into(), *usage));
         self.roles.lock().unwrap().push(role);
+        self.keys.lock().unwrap().push(key.map(str::to_owned));
     }
 
     async fn activity(&self, activity: Activity<'_>) {

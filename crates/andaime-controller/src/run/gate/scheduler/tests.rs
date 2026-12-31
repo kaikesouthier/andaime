@@ -6,9 +6,10 @@ use crate::git::MAIN;
 use crate::hub::HubEvent;
 use crate::run::RunEvent;
 use crate::run::gate::GateError;
+use crate::run::gate::HOLD_AFTER;
 use crate::run::gate::metrics::SlotTable;
 use crate::run::gate::parts::Before;
-use andaime_store::TaskState;
+use andaime_store::{FailureClass, LeasePolicy, RecoveryLimits, TaskState, now_ms};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
@@ -346,4 +347,277 @@ async fn the_owner_hears_once_that_the_tests_run_twice() {
     let said: Vec<_> = said.into_iter().filter(|e| e.title.starts_with("The same tests run twice")).collect();
     assert_eq!(said.len(), 1);
     assert_eq!((said[0].level, said[0].detail.as_str()), (Level::Warn, "give both the same command"));
+}
+
+/// Adds a task, enters it into the gate and supersedes its first attempt with `cause` after
+/// `failures` non-task failures, as a streak for the next attempt to carry.
+async fn superseded_attempt(
+    s: &GateScheduler,
+    cause: &str,
+    failures: u32,
+) -> (andaime_store::TaskRow, andaime_store::GateRow, andaime_store::GateAttemptRow) {
+    let store = &s.gate.ctx.store;
+    let run = s.gate.ctx.run_id;
+    let task = open_task(s).await;
+    let gate = store.gate_enter(run, &task).await.unwrap();
+    let dir = format!("gate-attempts/demo/{gate}.0.test");
+    let branch = format!("gate/{task}.{gate}.0.test");
+    let attempt = store
+        .claim_gate_attempt(gate, 0, 0, "w-01", &dir, &branch, "fp", "", andaime_store::AttemptCarry::default())
+        .await
+        .unwrap()
+        .unwrap();
+    let row = store.attempt_supersede(attempt.id, cause, "the cause", 0, 0, failures).await.unwrap().unwrap();
+    let entry = store.gate_row(gate).await.unwrap().unwrap();
+    let task = store.task(&task).await.unwrap().unwrap();
+    (task, entry, row)
+}
+
+/// Every bounded non-task fault holds the entry at `HOLD_AFTER` with no send-back charged and
+/// tells the overseer; one short still waits. Baseline red main and task faults never hold it.
+#[tokio::test]
+async fn bounded_non_task_faults_hold_at_the_bound_without_charging_the_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = scheduler(dir.path(), super::super::tests::test_settings()).await;
+    let store = &s.gate.ctx.store;
+    for cause in [
+        "infra",
+        "env_command_not_found",
+        "env_missing_module",
+        "env_toolchain",
+        "env_changed",
+        "worker_fault",
+        "worker_lost_checkout",
+        "worker_gone",
+        "audit_unavailable",
+        "everybodys_tests",
+    ] {
+        let (task, entry, row) = superseded_attempt(&s, cause, HOLD_AFTER - 1).await;
+        assert!(
+            !s.gate.hold_if_bounded(&entry, &task, cause, Some(&row), "the cause").await.unwrap(),
+            "{cause}: below the bound the entry waits"
+        );
+        assert_eq!(
+            (
+                store.task(&task.id).await.unwrap().unwrap().state,
+                store.gate_row(entry.id).await.unwrap().unwrap().state
+            ),
+            (andaime_store::TaskState::Gate, andaime_store::GateState::Checking),
+            "{cause}: still waiting"
+        );
+        let (task, entry, row) = superseded_attempt(&s, cause, HOLD_AFTER).await;
+        let mut events = s.gate.ctx.events.subscribe();
+        assert!(
+            s.gate.hold_if_bounded(&entry, &task, cause, Some(&row), "the cause").await.unwrap(),
+            "{cause}: held at the bound"
+        );
+        let after = store.task(&task.id).await.unwrap().unwrap();
+        assert_eq!(
+            (after.state, after.data.send_backs, after.data.conflict_send_backs),
+            (andaime_store::TaskState::Paused, 0, 0),
+            "{cause}: never charged"
+        );
+        assert!(after.data.recovery_escalated, "{cause}: recovery leaves a gate hold alone");
+        let paused_at = after.data.paused_at.unwrap_or_else(|| panic!("{cause}: paused_at is recorded"));
+        let failure = after.data.last_failure.clone().unwrap_or_else(|| panic!("{cause}: failure is recorded"));
+        assert_eq!(
+            (failure.class, failure.cause.as_str(), failure.attempt_id, failure.at),
+            (FailureClass::from_gate_cause(cause), cause, Some(row.id), paused_at),
+            "{cause}: the real cause and attempt are recorded"
+        );
+        assert_eq!(after.data.held_for, vec![failure.clone()], "{cause}: held_for keeps why");
+        assert_eq!(
+            store.gate_failure_of_task(&task.id).await.unwrap(),
+            Some((failure.class.as_str().to_owned(), cause.to_owned())),
+            "{cause}: the stored class is the real one"
+        );
+        let limits = RecoveryLimits { max_reissues_per_lineage: 5, paused_retry_after_ms: 0 };
+        let actions =
+            store.recover_paused_tasks(s.gate.ctx.run_id, &limits, now_ms() + 1, LeasePolicy::Legacy).await.unwrap();
+        assert!(actions.is_empty(), "{cause}: recovery leaves it paused: {actions:?}");
+        assert_eq!(store.task(&task.id).await.unwrap().unwrap().state, TaskState::Paused, "{cause}");
+        assert_eq!(
+            store.gate_row(entry.id).await.unwrap().unwrap().state,
+            andaime_store::GateState::SentBack,
+            "{cause}: the held entry is closed"
+        );
+        let escalated = std::iter::from_fn(|| events.try_recv().ok()).any(
+            |e| matches!(e, RunEvent::Escalation { agent, reason } if agent == "gate" && reason.contains("paused")),
+        );
+        assert!(escalated, "{cause}: the overseer hears of the hold");
+        let recent = store.recent_events(50).await.unwrap();
+        assert!(
+            recent.iter().any(|e| e.subject == task.id.as_str() && e.title.contains("held by the gate")),
+            "{cause}: {recent:?}"
+        );
+    }
+    for cause in [
+        "baseline_red_main",
+        "check",
+        "done_test",
+        "conflict",
+        "task_branch_changed",
+        "plan_changed",
+        "below_fails",
+        "main_moved_external",
+    ] {
+        let (task, entry, row) = superseded_attempt(&s, cause, HOLD_AFTER).await;
+        assert!(
+            !s.gate.hold_if_bounded(&entry, &task, cause, Some(&row), "why").await.unwrap(),
+            "{cause} must never hold the task"
+        );
+        let after = store.task(&task.id).await.unwrap().unwrap();
+        assert_eq!((after.state, after.data.send_backs), (andaime_store::TaskState::Gate, 0), "{cause}");
+        assert_eq!(
+            store.gate_row(entry.id).await.unwrap().unwrap().state,
+            andaime_store::GateState::Checking,
+            "{cause}"
+        );
+    }
+}
+
+/// Baseline red main keeps waiting on main, is never held or charged, and after
+/// `HOLD_AFTER` tries on the same main the owner is told once that main needs repair. Another
+/// main starts its own count.
+#[tokio::test]
+async fn baseline_red_main_keeps_waiting_and_tells_the_owner_after_the_threshold() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = scheduler(dir.path(), super::super::tests::test_settings()).await;
+    let (store, run) = (&s.gate.ctx.store, s.gate.ctx.run_id);
+    let task_id = open_task(&s).await;
+    let gate = store.gate_enter(run, &task_id).await.unwrap();
+    let base = "0123456789abcdef0123456789abcdef01234567";
+    let mut events = s.gate.ctx.events.subscribe();
+    for attempt_no in 0..HOLD_AFTER {
+        let dir = format!("gate-attempts/demo/{gate}.{attempt_no}.test");
+        let branch = format!("gate/{task_id}.{gate}.{attempt_no}.test");
+        let attempt = store
+            .claim_gate_attempt(
+                gate,
+                attempt_no,
+                0,
+                "w-01",
+                &dir,
+                &branch,
+                "fp",
+                "",
+                andaime_store::AttemptCarry::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(store.attempt_record_candidate(attempt.id, base, base, "merged", "tree").await.unwrap());
+        assert!(
+            store.attempt_supersede(attempt.id, "baseline_red_main", "red on main", 0, 0, 0).await.unwrap().is_some()
+        );
+        let entry = store.gate_row(gate).await.unwrap().unwrap();
+        let tries = s.gate.baseline_tries(&entry, base).await.unwrap();
+        assert_eq!(tries, attempt_no + 1, "tries on the same main are counted");
+        assert_eq!(store.task(&task_id).await.unwrap().unwrap().state, andaime_store::TaskState::Gate, "never held");
+        let reason = "The configured check `build` fails on the base main tree";
+        s.gate.tell_main_still_red(&task_id, "entry", base, tries, reason).await;
+        s.gate.tell_main_still_red(&task_id, "entry", base, tries, reason).await;
+        let recent = store.recent_events(50).await.unwrap();
+        let told = recent.iter().filter(|e| e.title == "gate.baseline_red_main_stuck").count();
+        if tries < HOLD_AFTER {
+            assert_eq!(told, 0, "not told before the threshold ({tries})");
+        } else {
+            assert_eq!(told, 1, "told once at the threshold");
+        }
+    }
+    let escalations: Vec<String> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| match e {
+            RunEvent::Escalation { agent, reason } if agent == "gate" => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(escalations.len(), 1, "{escalations:?}");
+    assert!(escalations[0].contains("still fails the gate's checks by itself after 5 tries"), "{escalations:?}");
+    let other = "abcdef0123456789abcdef0123456789abcdef01";
+    let entry = store.gate_row(gate).await.unwrap().unwrap();
+    assert_eq!(s.gate.baseline_tries(&entry, other).await.unwrap(), 0, "another main starts its own count");
+    let task = store.task(&task_id).await.unwrap().unwrap();
+    assert_eq!((task.state, task.data.send_backs), (andaime_store::TaskState::Gate, 0), "never charged");
+}
+
+/// A pooled ready attempt that keeps failing to land for a bounded fault (its merge candidate
+/// vanished: a worker fault) counts the failures on new attempts, and the landing lane holds the
+/// entry at `HOLD_AFTER` instead of looping for ever.
+#[tokio::test]
+async fn a_pooled_landing_fault_is_bounded_and_holds_the_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = RunSettings { gate_batch_size: 2, ..super::super::tests::test_settings() };
+    let mut s = scheduler(dir.path(), settings).await;
+    let (store, run) = (s.gate.ctx.store.clone(), s.gate.ctx.run_id);
+    let task = open_task(&s).await;
+    let gate = store.gate_enter(run, &task).await.unwrap();
+    let mut data = store.task(&task).await.unwrap().unwrap().data;
+    data.branch = format!("task/{task}");
+    data.files = vec!["a.txt".into()];
+    data.actual_files = data.files.clone();
+    store.set_task_data(&task, &data).await.unwrap();
+    let task_row = store.task(&task).await.unwrap().unwrap();
+    let main = s.gate.ctx.repos.rev("demo", MAIN).await.unwrap().unwrap();
+    let repo = s.gate.ctx.repos.path("demo").unwrap();
+    let home = dir.path().join("home");
+    let git = |args: &[&str]| super::super::tests::test_git(&repo, &home, args);
+    let tree = git(&["rev-parse", &format!("{main}^{{tree}}")]);
+    let head = git(&["commit-tree", &tree, "-p", &main, "-m", "work"]);
+    git(&["update-ref", &format!("refs/heads/task/{task}"), &head]);
+    let fp = crate::run::repo::plan_fingerprint(&s.gate.ctx.settings, &task_row);
+    for round in 0..HOLD_AFTER {
+        let latest = store.latest_gate_attempt(gate).await.unwrap();
+        let carry = match latest.as_ref() {
+            Some(row)
+                if row.state == andaime_store::AttemptState::Superseded
+                    && crate::run::gate::failure::bounds_retries(&row.cause) =>
+            {
+                andaime_store::AttemptCarry::from_latest(Some(row))
+            }
+            _ => andaime_store::AttemptCarry::default(),
+        };
+        let dir = format!("gate-attempts/demo/{gate}.{round}.test");
+        let branch = format!("gate/{task}.{gate}.{round}.test");
+        let attempt =
+            store.claim_gate_attempt(gate, round, 0, "w-01", &dir, &branch, &fp, "", carry).await.unwrap().unwrap();
+        // The recorded merge candidate is the task head, not the two-parent merge of main and it.
+        assert!(store.attempt_record_candidate(attempt.id, &main, &head, &head, &tree).await.unwrap());
+        assert!(
+            store
+                .attempt_ready(attempt.id, &[], None, None, None, &andaime_store::AttemptTimings::default())
+                .await
+                .unwrap()
+        );
+        s.land_ready(false).await.unwrap();
+        let last = store.gate_attempt(attempt.id).await.unwrap().unwrap();
+        assert_eq!(
+            (last.state, last.cause.as_str(), last.failures),
+            (andaime_store::AttemptState::Superseded, "worker_fault", round + 1),
+            "try {}",
+            round + 1
+        );
+    }
+    let task_row = store.task(&task).await.unwrap().unwrap();
+    assert_eq!((task_row.state, task_row.data.send_backs), (TaskState::Paused, 0), "held, never sent back");
+    let entry = store.gate_row(gate).await.unwrap().unwrap();
+    assert_eq!(entry.state, andaime_store::GateState::SentBack, "the held entry is closed");
+    assert!(entry.reason.contains(&format!("could not check {task} {HOLD_AFTER} times in a row")), "{}", entry.reason);
+    assert!(entry.reason.contains("merge candidate"), "{}", entry.reason);
+    let attempts = store.gate_attempts(gate).await.unwrap();
+    assert_eq!(attempts.len(), usize::try_from(HOLD_AFTER).unwrap(), "one attempt per landing try");
+    assert!(
+        attempts.iter().all(|a| a.state == andaime_store::AttemptState::Superseded && a.cause == "worker_fault"),
+        "{attempts:?}"
+    );
+    let last = attempts.iter().max_by_key(|a| a.attempt_no).unwrap();
+    assert_eq!(last.failures, HOLD_AFTER);
+    let failure = task_row.data.last_failure.clone().expect("the hold records its cause");
+    assert_eq!(
+        (failure.class, failure.cause.as_str(), failure.attempt_id),
+        (FailureClass::WorkerInfra, "worker_fault", Some(last.id))
+    );
+    assert_eq!(task_row.data.held_for, vec![failure]);
+    assert!(task_row.data.recovery_escalated, "automatic recovery leaves the held task alone");
+    let recent = store.recent_events(50).await.unwrap();
+    assert!(recent.iter().any(|e| e.title.contains("held by the gate")), "{recent:?}");
 }

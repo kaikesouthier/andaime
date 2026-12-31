@@ -19,7 +19,7 @@ impl PoolBalancer {
         let gate_rows = ctx.store.gate_rows(ctx.run_id, 200).await?;
         let busy = self.supervisor.running();
         let working = self.supervisor.working_on();
-        let limits = FlowLimits::for_settings(&ctx.settings);
+        let limits = FlowLimits::for_run(ctx);
         let configured = configured_clusters(&ctx.settings);
         let flow = FlowSnapshot::snapshot(
             &tasks,

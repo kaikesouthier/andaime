@@ -112,8 +112,8 @@ impl Journal for Timed {
         self.journal.bad_turns(bad, resolution).await;
     }
 
-    async fn usage(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
-        self.journal.usage(role, provider, model, usage).await;
+    async fn usage(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage) {
+        self.journal.usage(role, provider, model, key, usage).await;
     }
 
     async fn activity(&self, activity: Activity<'_>) {

@@ -167,7 +167,8 @@ impl Tool for BrowseTool {
     }
 }
 
-/// Lets the browser load a page only when the web rules allow it.
+/// Lets the browser load a page only when the web rules allow it, and lets a page it shows
+/// request only what those rules allow it to.
 struct WebGate<'a> {
     web: &'a Web,
 }
@@ -177,6 +178,10 @@ impl Gate for WebGate<'_> {
     async fn admit(&mut self, url: &Url) -> Result<(), String> {
         // The browser sends the request as soon as this returns: the turn ends here.
         self.web.admit(url).await.map(drop).map_err(|stop| stop.message())
+    }
+
+    async fn admit_resource(&mut self, url: &Url) -> Result<(), String> {
+        self.web.admit_resource(url).await.map_err(|stop| stop.message())
     }
 }
 

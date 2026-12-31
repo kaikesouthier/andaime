@@ -118,11 +118,11 @@ impl Of {
         }
     }
 
-    /// The same for what was seen to happen, also after the task `last` that was to mend it.
-    pub(super) fn shown(&self, probes: &[trial::Probe], last: Option<&str>) -> String {
+    /// The same for what was seen to happen.
+    pub(super) fn shown(&self, probes: &[trial::Probe]) -> String {
         match self {
             Self::Page(_) => String::new(),
-            Self::Part(part) => part.shown(probes, last),
+            Self::Part(part) => part.shown(probes, None),
         }
     }
 

@@ -163,6 +163,18 @@ async fn the_words_of_a_deleted_project_are_in_no_file() {
     assert!(words("stays_builder-01") > 0, "the other project is whole");
 }
 
+/// A project's usage-by-key rows go with the project's other rows.
+#[tokio::test]
+async fn a_deleted_project_takes_its_usage_by_key_rows_with_it() {
+    let (_dir, s) = two_projects().await;
+    assert_eq!(s.usage_by_key_on("gone-40").await.unwrap().len(), 1);
+    assert_eq!(s.usage_by_key_on("stays-41").await.unwrap().len(), 1);
+    s.update_project_state("gone", ProjectState::Archived).await.unwrap();
+    s.delete_project("gone").await.unwrap().unwrap();
+    assert!(s.usage_by_key_on("gone-40").await.unwrap().is_empty(), "the deleted project's rows are gone");
+    assert_eq!(s.usage_by_key_on("stays-41").await.unwrap().len(), 1, "the other project's rows stay");
+}
+
 #[tokio::test]
 async fn a_deleted_project_leaves_nothing_and_the_others_lose_nothing() {
     let (_dir, s) = two_projects().await;

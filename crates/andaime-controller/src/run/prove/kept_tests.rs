@@ -1,5 +1,7 @@
 //! What a batch is told of that worked on main, on a pretend worker, and what never holds it up.
 
+#[path = "kept_tests/beside.rs"]
+mod beside;
 #[path = "kept_tests/waits.rs"]
 mod waits;
 
@@ -8,11 +10,12 @@ use super::place::PICKY;
 use super::room::{AT_ONCE, InLine, Room, SHORT_AT_ONCE, Sort, places};
 use super::*;
 use crate::git::MAIN;
+use crate::run::prove::apart::Apart;
 use crate::run::prove::loop_tests::Loop;
 use andaime_store::{BatchBinding, BatchTimings, NewTask, TaskData};
 use andaime_store::{BatchState, NewProofRun, ProofResult, TaskRow};
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// All these share one worker, which takes one trial at a time.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -220,6 +223,30 @@ async fn an_outcome_that_main_lost_since_the_last_round_blames_nobody() {
     assert!(told.is_some() && count(&calls, ".main.A.1") == 1, "{told:?} {calls:?}");
     let (told, calls) = l.tried(4, &main, &["T-3", "T-4"]).await;
     assert!(told.is_some() && !calls.iter().any(|c| c.contains(".main.")), "{told:?} {calls:?}");
+}
+
+/// Seen live: main failed an outcome while a batch was tried, and the round that came to it said so 75 minutes later.
+#[tokio::test]
+async fn what_main_fails_as_well_is_tried_there_again_at_once() {
+    let _one = ONE.lock().await;
+    let l = works(&["A", "B"]).await;
+    let ctx = &l.kit.ctx;
+    let (apart, mut failed) =
+        (Apart::new(ctx.clone(), Arc::clone(&l.bench) as Arc<dyn GateExec>).await.unwrap(), HashMap::new());
+    assert!(apart.due(&failed).await.unwrap().is_empty());
+
+    l.green(&[("A", 1)]);
+    assert_eq!(l.tried(1, &l.main().await, &["T-1"]).await.0, None);
+    let shaky = ctx.store.meta(&format!("shaky.{}", ctx.run_id)).await.unwrap().unwrap();
+    assert!(shaky.contains("\"A\"") && !shaky.contains("\"B\""), "it worked on these very files: {shaky}");
+    let due = apart.due(&failed).await.unwrap();
+    assert_eq!(due.iter().map(|(case, ..)| case.row.id.as_str()).collect::<Vec<_>>(), ["A"]);
+    for (case, round, recipe) in due {
+        let done = apart.one(&case, &round, &recipe).await;
+        apart.ended(&case.row.id, done, &mut failed).await.unwrap();
+    }
+    assert!(apart.due(&failed).await.unwrap().is_empty() && failed.is_empty(), "now it is known");
+    assert_eq!(on_main_now(ctx).await.unwrap().2, ["B"], "and no batch is held to it");
 }
 
 /// Seen live: a recipe got one more stand-in, and until the next round no outcome worked with it as far as
@@ -481,4 +508,29 @@ async fn what_has_to_change_is_said_in_one_sentence_for_each_outcome() {
     {
         assert!(says(nothing).await.is_empty(), "{nothing}");
     }
+}
+
+/// A build that does not end in time says nothing of the change, and is not remembered as main not building.
+#[tokio::test]
+async fn a_build_that_does_not_end_in_time_holds_no_batch_back_and_says_nothing_of_main() {
+    let _one = ONE.lock().await;
+    let l = works(&["A", "B"]).await;
+    let main = l.main().await;
+
+    // The batch's own build does not end in time: the batch lands on its checks.
+    *l.bench.timed_out.lock().unwrap() = &[".build"];
+    let (told, calls) = l.tried(1, &main, &["T-1"]).await;
+    assert_eq!(told, None, "a timeout is no fault of the change: {calls:?}");
+    assert_eq!([count(&calls, ".build"), count(&calls, ".main.build")], [1, 0], "{calls:?}");
+
+    // The batch fails to build, and main's build times out too: main is asked again and not said to be unbuildable.
+    *l.bench.timed_out.lock().unwrap() = &[".main.build"];
+    *l.bench.unbuilt.lock().unwrap() = true;
+    for batch in [2, 3] {
+        let (told, calls) = l.tried(batch, &main, &["T-1"]).await;
+        assert_eq!((told, count(&calls, ".main.build")), (None, 1), "main is asked each time: {calls:?}");
+        assert_eq!(Book::of(&l.kit.ctx).await.unwrap().said(&main, 1, super::book::NOTHING), None);
+    }
+    *l.bench.unbuilt.lock().unwrap() = false;
+    *l.bench.timed_out.lock().unwrap() = &[];
 }

@@ -220,6 +220,47 @@ async fn a_service_error_is_reported_without_the_key() {
     assert!(err.message.contains("free checkbox") && !err.created);
 }
 
+#[tokio::test]
+async fn a_redirect_is_not_followed_so_the_key_is_not_replayed() {
+    // A solving service that answers the createTask POST (with the key in its body) by pointing
+    // at another server: the redirect must fail rather than replay the body there.
+    let sink = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sink_url = format!("http://{}/createTask", sink.local_addr().unwrap());
+    let redirect = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redirect_url = format!("http://{}", redirect.local_addr().unwrap());
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&hits);
+    tokio::spawn(async move {
+        let Ok((mut socket, _)) = redirect.accept().await else { return };
+        let (_head, body) = read_request(&mut socket).await;
+        seen.lock().unwrap().push(body);
+        // A valid-looking answer keeps the redirect itself the only reason it fails.
+        let out = r#"{"errorId":0,"taskId":1}"#;
+        let response = format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: {sink_url}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+            out.len()
+        );
+        let _ = socket.write_all(response.as_bytes()).await;
+    });
+    let solver = Solver::default()
+        .with_key(Service::TwoCaptcha, "secret-key")
+        .with_service(Service::TwoCaptcha)
+        .with_endpoint(Service::TwoCaptcha, redirect_url, Duration::from_millis(5));
+    let err = solve(&solver, Service::TwoCaptcha, &task(Kind::Turnstile)).await.unwrap_err();
+    assert!(err.created, "a request went out, so it may have made a task at the service");
+    assert!(err.message.contains("307") && err.message.contains("not followed"), "{}", err.message);
+    assert!(!err.message.contains("secret-key"), "{}", err.message);
+    {
+        let hits = hits.lock().unwrap();
+        assert_eq!(hits.len(), 1, "only the addressed service saw the POST");
+        assert_eq!(hits[0]["clientKey"], "secret-key");
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), sink.accept()).await.is_err(),
+        "the redirect target never received the POST, so the key was not replayed"
+    );
+}
+
 #[test]
 fn debug_redacts_the_api_keys() {
     let solver =

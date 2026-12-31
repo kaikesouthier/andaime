@@ -61,6 +61,7 @@ impl Executor {
         output: Option<OutputSink>,
         waits: &(dyn Fn(u32) + Send + Sync),
     ) -> Result<ToolOutput, ToolOutput> {
+        self.admit_room(&call).await?;
         self.start_on_disk(&call.tool).await?;
         let Call { exec_id, tool, input, cwd, timeout, sandbox, web_proxy, services } = call;
         let place = match sandbox {
@@ -300,6 +301,9 @@ impl Executor {
             out.content = format!("{}\n[{e}]", out.content);
             out.is_error = true;
         }
+        // The idle hour counts from the call's end: a long call may have outlasted the time its
+        // container was marked used when the call began.
+        self.sandboxes.mark_used(agent);
         drop(held);
         out
     }

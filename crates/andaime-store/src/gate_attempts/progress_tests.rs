@@ -35,3 +35,16 @@ async fn candidate_is_write_once_and_checks_progress_and_ready_are_conditional()
     );
     assert!(!s.attempt_landing(a.id).await.unwrap());
 }
+
+#[tokio::test]
+async fn failures_add_bumps_an_active_attempt_without_ending_it() {
+    let (_d, s, _run, gate) = fixture().await;
+    let a = claim(&s, gate, 0, "w-01", "d", "b", "fp").await.unwrap();
+    let row = s.attempt_failures_add(a.id, 1).await.unwrap().expect("active");
+    assert_eq!((row.state, row.failures), (AttemptState::Running, 1));
+    let row = s.attempt_failures_add(a.id, 2).await.unwrap().expect("still active");
+    assert_eq!(row.failures, 3);
+    let failed = s.attempt_supersede(a.id, "infra", "why", 0, 0, 1).await.unwrap().expect("superseded");
+    assert_eq!((failed.state, failed.failures), (AttemptState::Superseded, 4));
+    assert!(s.attempt_failures_add(a.id, 1).await.unwrap().is_none(), "terminal attempts take nothing");
+}

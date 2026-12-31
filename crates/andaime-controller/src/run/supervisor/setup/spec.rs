@@ -3,9 +3,9 @@
 use crate::run::dispatch::priority_of;
 use crate::run::first::urgent;
 use crate::run::host::{READ_ONLY_TOOLS, WEB_FETCH, offered};
-use crate::run::prove::mend;
 use crate::run::prove::tool::PROVE;
 use crate::run::prove::write::TRY_TEST;
+use crate::run::prove::{is_missing, mend};
 use crate::run::search::{WEB_SEARCH, may_search};
 use crate::run::supervisor::{Supervisor, SupervisorError};
 use crate::run::tools::NOTE;
@@ -17,15 +17,29 @@ use andaime_proto::Sandbox;
 use andaime_store::{AgentRow, StoreError, TaskRow};
 use std::collections::HashSet;
 
-/// How urgent the turns of `task`'s agent are, when `unblocks` others wait for it: ordinary work goes
-/// before its like when others wait, when it is nearly landed and only repairs what the gate
-/// sent it back for, and when it repairs what broke for everybody. What only improves something goes beside ordinary
-/// work once the gate sent it back: it is nearly done.
-fn urgency(task: &TaskRow, unblocks: u32) -> Priority {
+/// How urgent the turns of `task`'s agent are: ordinary work goes before its like when something waits for it
+/// (`awaited`), when it is nearly landed and only repairs what the gate sent it back for, and when it repairs what broke
+/// for everybody. What only improves something goes beside ordinary work once the gate sent it back: it is nearly done.
+/// A piece of a goal that does not work (`goal`) goes before what would be as urgent without it.
+///
+/// Seen live: 111 of 117 goals worked, and the pieces of the last six waited in one line with four times as many others,
+/// three and a half minutes for each answer of half a minute.
+fn urgency(task: &TaskRow, awaited: bool, goal: bool) -> Priority {
+    let sent_back = task.data.send_backs > 0;
     match priority_of(&task.priority) {
-        Priority::Normal if unblocks > 0 || task.data.send_backs > 0 || urgent(task) => Priority::Path,
-        Priority::Improve if task.data.send_backs > 0 => Priority::Normal,
+        Priority::Normal if awaited || sent_back || urgent(task) => of_goal(Priority::Path, goal),
+        given @ (Priority::Path | Priority::Normal) => of_goal(given, goal),
+        Priority::Improve if sent_back => Priority::Normal,
         given => given,
+    }
+}
+
+/// How urgent work is that would be `own`, as a piece of a goal that does not work if it is one.
+fn of_goal(own: Priority, goal: bool) -> Priority {
+    match own {
+        Priority::Path if goal => Priority::Goal,
+        Priority::Normal if goal => Priority::Path,
+        own => own,
     }
 }
 
@@ -56,9 +70,17 @@ impl Supervisor {
     /// How urgent the turns of `task`'s agent are now, and how many tasks wait for it.
     pub(in crate::run::supervisor) async fn urgency_of(&self, task: &TaskRow) -> Result<(Priority, u32), StoreError> {
         let ctx = &self.inner.ctx;
-        let unblocks = ctx.store.tasks(ctx.run_id).await?.iter().filter(|t| t.deps.contains(&task.id)).count();
-        let unblocks = u32::try_from(unblocks).unwrap_or(u32::MAX);
-        Ok((urgency(task, unblocks), unblocks))
+        let unblocks = ctx.store.count_task_dependents(ctx.run_id, &task.id).await?;
+        let goal = is_missing(ctx, task).await?;
+        // The goal itself waits for the last piece of it.
+        let more = match task.data.outcome.as_deref() {
+            Some(outcome) if goal && unblocks == 0 => {
+                ctx.store.has_other_open_outcome_task(ctx.run_id, outcome, &task.id).await?
+            }
+            _ => false,
+        };
+        let awaited = unblocks > 0 || (goal && !more);
+        Ok((urgency(task, awaited, goal), unblocks))
     }
 
     pub(super) async fn spec(

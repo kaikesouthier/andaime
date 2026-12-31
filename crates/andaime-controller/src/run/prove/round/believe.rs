@@ -93,6 +93,11 @@ impl Prover {
         }
         match self.asked_elsewhere(case, round, recipe, elsewhere).await {
             Ok(Some((worker, mut other))) => {
+                if other.result == ProofResult::TimedOut {
+                    tracing::warn!(outcome = %row.id, worker = %round.worker, other = %worker,
+                        "the build on the other worker did not end in time, which says nothing");
+                    return Ok(own);
+                }
                 tracing::warn!(outcome = %row.id, worker = %round.worker, found = %own.1.result, other = %worker,
                     says = %other.result, "an outcome that worked, or a product that started, did not, so another worker was asked");
                 let slow = self.exec.worker_info(&round.worker).is_some_and(|w| w.strained);

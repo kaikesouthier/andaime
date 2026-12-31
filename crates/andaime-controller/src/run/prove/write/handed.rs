@@ -1,8 +1,8 @@
 //! The draft of a writer, as it stands in its folder.
 
 use super::desk::Desk;
-use super::one_by_one;
 use super::try_test::{Tried, remember, tried};
+use super::{measures, one_by_one, which_form};
 use crate::run::host::WorkerLink;
 use crate::run::prove::beside::Given;
 use crate::run::prove::draft::Draft;
@@ -101,6 +101,8 @@ async fn handed(
     let texts = files.into_iter().filter_map(|(name, bytes)| Some((name, String::from_utf8(bytes).ok()?)));
     let files: BTreeMap<String, String> = texts.collect();
     note += &one_by_one::told(&files);
+    note += &which_form::told(&files);
+    note += &measures::told(&files);
     note += &doors::note(&doors::of_the_product(&draft.proof, &recipe));
     Ok(Handed { draft, recipe, digest, worker, files, note })
 }

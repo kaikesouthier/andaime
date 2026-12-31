@@ -42,10 +42,11 @@ impl Case {
 
 /// Whether `run` still says how an outcome stands, now that the recipe is `recipe` and its test `proof`. Every
 /// test that brings a stand-in makes a new recipe, and what a step showed holds then too. What did not start
-/// or failed by itself may be mended by it, and what worked is tried once more before it counts.
+/// or failed by itself may be mended by it, what worked is tried once more before it counts, and a build that
+/// did not end in its time says nothing at all.
 pub(in crate::run::prove) fn holds(run: &NewProofRun, recipe: u32, proof: u32) -> bool {
     let of_a_step = matches!(run.result, ProofResult::Wrong | ProofResult::CouldNotAct);
-    run.proof == proof && (run.recipe == recipe || of_a_step)
+    run.proof == proof && (run.recipe == recipe || of_a_step) && !crate::run::prove::script::too_slow(run)
 }
 
 /// Whether an outcome that does not work needs more of `row` than works today.

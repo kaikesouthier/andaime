@@ -195,7 +195,7 @@ async fn parallel_worker_revoke_or_disconnect_is_worker_gone_not_send_back() {
         .await;
     let attempts = w.ctx.store.gate_attempts(gate).await.unwrap();
     let first = attempts.iter().find(|a| a.attempt_no == 0).unwrap();
-    assert_eq!((first.state, first.cause.as_str(), first.failures), (AttemptState::Superseded, "worker_gone", 0));
+    assert_eq!((first.state, first.cause.as_str(), first.failures), (AttemptState::Superseded, "worker_gone", 1));
     let second = attempts.iter().find(|a| a.attempt_no == 1).unwrap();
     assert_eq!(second.state, AttemptState::Merged);
     assert_eq!(second.worker_id.as_deref(), Some("w-02"));
@@ -350,6 +350,132 @@ async fn parallel_worker_rejection_or_enospc_is_infra_not_send_back() {
     let held = || metrics.snapshot(&andaime_controller::run::gate::SlotTable::default());
     wait_until("the hold is counted", || async { held().failures_by_class.get("worker_infra").copied() == Some(1) })
         .await;
+    w.ctx.shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(10), handle).await;
+}
+
+/// An environment fault in a check is not the task's: it counts toward the entry's bound,
+/// nothing is charged to the task's send-backs, and after `HOLD_AFTER` in a row the entry is
+/// held for the overseer.
+#[tokio::test]
+async fn parallel_environment_fault_is_bounded_and_held_without_charging_the_task() {
+    let w = world(1, vec![worker_cfg("w-01", 4, true)]).await;
+    let (task, _, gate) = w.add_task("a", &["a.txt"], "a.txt", "a\n", "").await;
+    let task_row = w.ctx.store.task(&task).await.unwrap().unwrap();
+    let fp = repo::plan_fingerprint(&w.ctx.settings, &task_row);
+    let env_tag = w.env_tag("w-01");
+    let old = w
+        .ctx
+        .store
+        .claim_gate_attempt(
+            gate,
+            0,
+            0,
+            "w-01",
+            "gate-attempts/demo/old",
+            "gate/T-001.old",
+            &fp,
+            &env_tag,
+            AttemptCarry::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(w.ctx.store.attempt_supersede(old.id, "env_command_not_found", "old", 0, 0, 4).await.unwrap().is_some());
+    w.fake.failing.lock().unwrap().insert("cargo build".into());
+    *w.fake.failure.lock().unwrap() = "sh: 1: cargo: not found".into();
+    let before = w.main();
+    let (handle, _metrics, _control) = spawn_scheduler(&w, w.ctx.clone(), None, None, None);
+    wait_until("the entry is held after HOLD_AFTER environment faults", || async {
+        w.ctx.store.gate_row(gate).await.unwrap().unwrap().state == GateState::SentBack
+    })
+    .await;
+    let entry = w.ctx.store.gate_row(gate).await.unwrap().unwrap();
+    assert!(entry.reason.contains("could not check T-001 5 times in a row"), "{}", entry.reason);
+    assert!(entry.reason.contains("not found"), "{}", entry.reason);
+    let task_row = w.ctx.store.task(&task).await.unwrap().unwrap();
+    assert_eq!(
+        (task_row.state, task_row.data.send_backs),
+        (TaskState::Paused, 0),
+        "environment faults never charge the task"
+    );
+    assert_eq!(w.main(), before, "the merge never landed");
+    let attempts = w.ctx.store.gate_attempts(gate).await.unwrap();
+    assert_eq!(attempts.len(), 2, "one seeded and one retried attempt: the retries are bounded");
+    let last = attempts.iter().find(|a| a.attempt_no == 1).expect("the retried attempt");
+    assert_eq!((last.cause.as_str(), last.failures), ("env_command_not_found", 5));
+    wait_until("the hold is told", || async {
+        w.ctx.store.recent_events(50).await.unwrap().iter().any(|e| e.title.contains("held by the gate"))
+    })
+    .await;
+    let events = w.ctx.store.recent_events(50).await.unwrap();
+    assert!(events.iter().any(|e| e.title == "gate.environment_fault"), "{events:?}");
+    w.ctx.shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(10), handle).await;
+}
+
+/// A worker that keeps saying it is gone while still listed does not spin the scheduler: each
+/// failure counts toward the entry's bound and at `HOLD_AFTER` the entry is held without
+/// charging the task.
+#[tokio::test]
+async fn parallel_worker_gone_is_bounded_and_held_without_charging_the_task() {
+    let w = world(1, vec![worker_cfg("w-01", 4, true)]).await;
+    let (task, _, gate) = w.add_task("a", &["a.txt"], "a.txt", "a\n", "").await;
+    let task_row = w.ctx.store.task(&task).await.unwrap().unwrap();
+    let fp = repo::plan_fingerprint(&w.ctx.settings, &task_row);
+    let env_tag = w.env_tag("w-01");
+    let old = w
+        .ctx
+        .store
+        .claim_gate_attempt(
+            gate,
+            0,
+            0,
+            "w-01",
+            "gate-attempts/demo/old",
+            "gate/T-001.old",
+            &fp,
+            &env_tag,
+            AttemptCarry::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(w.ctx.store.attempt_supersede(old.id, "worker_gone", "old", 0, 0, 4).await.unwrap().is_some());
+    w.fake.set_gone_calls(1);
+    let before = w.main();
+    let (handle, _metrics, _control) = spawn_scheduler(&w, w.ctx.clone(), None, None, None);
+    wait_until("the entry is held after HOLD_AFTER worker-gone faults", || async {
+        w.ctx.store.gate_row(gate).await.unwrap().unwrap().state == GateState::SentBack
+    })
+    .await;
+    let entry = w.ctx.store.gate_row(gate).await.unwrap().unwrap();
+    assert!(entry.reason.contains("could not check T-001 5 times in a row"), "{}", entry.reason);
+    assert!(entry.reason.contains("cannot host the gate"), "{}", entry.reason);
+    let task_row = w.ctx.store.task(&task).await.unwrap().unwrap();
+    assert_eq!(
+        (task_row.state, task_row.data.send_backs),
+        (TaskState::Paused, 0),
+        "worker_gone never charges the task"
+    );
+    assert_eq!(w.main(), before, "the merge never landed");
+    let attempts = w.ctx.store.gate_attempts(gate).await.unwrap();
+    assert_eq!(attempts.len(), 2, "one seeded and one retried attempt: the retries are bounded");
+    let last = attempts.iter().find(|a| a.attempt_no == 1).expect("the retried attempt");
+    assert_eq!((last.cause.as_str(), last.failures), ("worker_gone", 5));
+    assert!(
+        w.fake
+            .abandoned
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(worker, prefix)| worker == "w-01" && prefix.starts_with(&format!("gate.{task}.{gate}.1."))),
+        "the gone attempt's open execs were abandoned"
+    );
+    wait_until("the hold is told", || async {
+        w.ctx.store.recent_events(50).await.unwrap().iter().any(|e| e.title.contains("held by the gate"))
+    })
+    .await;
     w.ctx.shutdown.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(10), handle).await;
 }

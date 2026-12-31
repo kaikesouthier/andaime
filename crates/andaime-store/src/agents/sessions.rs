@@ -302,6 +302,34 @@ impl Store {
             .await
     }
 
+    /// Lets `agent` go of `task` without holding it for a failure: the task goes back to the
+    /// queue only if `agent` still has it running, the agent's task clears, and a free agent
+    /// becomes idle (a pause or stop it already has stays). Used when a session could not start
+    /// because its worker was full or quarantined, so the task is simply tried again later.
+    /// Returns whether the task went back.
+    ///
+    /// # Errors
+    /// The write failed.
+    pub async fn release_agent_task(&self, agent: &str, task: &str) -> Result<bool, StoreError> {
+        let (agent, task) = (agent.to_owned(), task.to_owned());
+        self.db
+            .write(move |c| {
+                let now = now_ms();
+                let released = crate::tasks::release(c, &task, &agent)?;
+                c.execute(
+                    "UPDATE agents SET doing = '', updated_at = ?3,
+                         state = CASE WHEN state IN ('paused', 'stopped') THEN state ELSE 'idle' END,
+                         paused_reason = CASE WHEN state IN ('paused', 'stopped') THEN paused_reason ELSE '' END,
+                         task_id = CASE WHEN task_id = ?2 THEN NULL ELSE task_id END
+                     WHERE id = ?1",
+                    params![agent, task, now],
+                )
+                .ctx("release an agent's task")?;
+                Ok(released)
+            })
+            .await
+    }
+
     /// Ends a session that used all its turns, in one transaction. The agent lets go of the task and is
     /// free: nothing is wrong with it. The task goes back to the queue, if the agent still has it
     /// running; the `limit`th time that happens to it, it is held instead, with `reason` as its failure.

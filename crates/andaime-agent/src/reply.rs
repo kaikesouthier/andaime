@@ -15,6 +15,10 @@ const QUOTED: usize = 200;
 /// The most text one answer may write before it counts as a runaway (a repetition loop).
 pub const MAX_REPLY_TEXT: usize = 256 * 1024;
 
+/// Bytes of an answer, its thoughts among them, from which on its length counts as the reason that it broke off: over a
+/// minute of it at the usual pace.
+const LONG_ANSWER: usize = 16 * 1024;
+
 /// One answer, as far as it got.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reply {
@@ -189,6 +193,8 @@ pub fn classify(collected: Collected) -> Result<Reply, Bad> {
                     Bad { retry_after: error.retry_after(), ..Bad::new(BadKind::ModelLimited, error.to_string()) }
                 }
                 _ if !partial.produced() && is_overflow(&error) => Bad::new(BadKind::Overflow, error.to_string()),
+                // Asked the same again, it runs as long again. Seen live: 13 times an hour, 14 minutes each.
+                _ if partial.arrived >= LONG_ANSWER => Bad::new(BadKind::LongLost, error.to_string()),
                 _ if partial.produced() => Bad::new(BadKind::Dropped, error.to_string()),
                 _ => Bad::new(BadKind::Failed, error.to_string()),
             };
@@ -320,6 +326,20 @@ mod tests {
         assert_eq!(bad.kind, BadKind::Dropped);
         let bad = run(vec![text("half")]).await.unwrap_err();
         assert_eq!(bad.kind, BadKind::Dropped, "a stream that just stops is incomplete");
+    }
+
+    #[tokio::test]
+    async fn a_long_answer_that_broke_off_is_told_from_a_short_one() {
+        let thinks = |bytes: usize| Ok(StreamEvent::ReasoningDelta { text: "x".repeat(bytes) });
+        let stalled = || Err(ProviderError::IdleTimeout(Duration::from_secs(360)));
+        let bad = run(vec![thinks(LONG_ANSWER / 2), thinks(LONG_ANSWER / 2), stalled()]).await.unwrap_err();
+        assert_eq!(bad.kind, BadKind::LongLost);
+        assert!(bad.detail.contains("no data from the provider"), "{}", bad.detail);
+        assert_eq!(run(vec![thinks(100), stalled()]).await.unwrap_err().kind, BadKind::Failed);
+        assert_eq!(run(vec![text("So:"), stalled()]).await.unwrap_err().kind, BadKind::Dropped);
+        let mut writes = call(0, "c1", "write", &"x".repeat(LONG_ANSWER));
+        writes.push(stalled());
+        assert_eq!(run(writes).await.unwrap_err().kind, BadKind::LongLost);
     }
 
     #[tokio::test]

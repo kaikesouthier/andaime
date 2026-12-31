@@ -167,6 +167,19 @@ impl Web {
     /// host's pace. Returns once the host's turn has come: hold the turn while the request runs,
     /// and drop it before asking for another of the same host.
     pub(crate) async fn admit(&self, url: &Url) -> Result<Turn, Stop> {
+        self.check(url).await?;
+        self.pace(url, Duration::ZERO).await
+    }
+
+    /// Whether a page the browser is showing may request `url` (a sub-frame's document, a script,
+    /// an image, an XHR/fetch): the same URL rules and address checks as a page, without its turn
+    /// at the host (the pace and the page cap count the main frame's navigations).
+    pub(crate) async fn admit_resource(&self, url: &Url) -> Result<(), Stop> {
+        self.check(url).await
+    }
+
+    /// The URL rules and the address check of its host and every address the host resolves to.
+    async fn check(&self, url: &Url) -> Result<(), Stop> {
         let private = self.settings.allow_private;
         urls::check_url(url, private).map_err(|e| Stop::Url(e.to_string()))?;
         if !private {
@@ -190,7 +203,7 @@ impl Web {
                 None => return Err(Stop::Url(urls::UrlError::NoHost.to_string())),
             }
         }
-        self.pace(url, Duration::ZERO).await
+        Ok(())
     }
 
     /// Waits for the host's turn, at least `gap` after its last request ended.

@@ -1,6 +1,6 @@
 //! One worker is brought up to date: it ends its checks and calls, installs, and comes back in health.
 
-use super::rollout::{Phase, Rollout, Step, Stored, WorkerUpdate, failed};
+use super::rollout::{Leaving, Phase, Rollout, Step, Stored, WorkerUpdate, failed};
 use super::{Next, UPDATE, one_line};
 use crate::hub::Hub;
 use crate::hub::ops::{WorkerOpError, new_op, op_update};
@@ -9,7 +9,11 @@ use andaime_store::ExecState;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
+
+/// What a worker says while its agents move.
+pub(super) const LEAVE: &str = "Its agents go on elsewhere";
 
 impl Hub {
     /// The worker's connection, and the build at its other end.
@@ -60,7 +64,7 @@ impl Hub {
         })
     }
 
-    pub(super) async fn look_at_calls(&self, step: &Step) -> Result<Next, WorkerOpError> {
+    pub(super) async fn look_at_calls(self: &Arc<Self>, step: &Step) -> Result<Next, WorkerOpError> {
         let limits = &self.updates.limits;
         let limit = if step.phase == Phase::Finish { limits.finish } else { limits.settle };
         let waited = self.at_turn(step, |live| live.since).elapsed();
@@ -76,13 +80,8 @@ impl Hub {
         if running > 0 && in_time {
             // All other calls there are held until these end, which can take as long as a whole test:
             // whoever runs none of them goes on elsewhere meanwhile.
-            let busy: BTreeSet<String> = runs.into_iter().map(str::to_owned).collect();
-            let new = self.at_turn(step, |live| live.busy.replace(busy.clone()).as_ref() != Some(&busy));
-            if new
-                && step.phase == Phase::Finish
-                && let Err(e) = self.evacuate_all_but(&step.worker, &busy).await
-            {
-                tracing::warn!(worker = step.worker, error = %e, "not all agents could leave before the last calls end");
+            if step.phase == Phase::Finish {
+                self.all_leave_but(step, runs.into_iter().map(str::to_owned).collect());
             }
             let calls = if running == 1 { "call" } else { "calls" };
             return Ok(Next::Wait(format!("Waits for {running} running {calls} to end")));
@@ -94,13 +93,43 @@ impl Hub {
         if self.runs_at_work().is_empty() {
             return Ok(Next::Phase(Phase::Settle));
         }
-        Ok(match self.evacuate(&step.worker).await {
+        let Some(left) = self.all_leave_but(step, BTreeSet::new()) else { return Ok(Next::Wait(LEAVE.into())) };
+        Ok(match left.await.unwrap_or_else(|e| Err(WorkerOpError::Failed(e.to_string()))) {
             Ok(_) => Next::Phase(Phase::Settle),
             // Seen live: a project that was restarted in that very second ended the roll-out for everybody.
             Err(WorkerOpError::Restarting(project)) if waited < limit + limits.restart => {
                 Next::Wait(format!("Waits for {project}, which is being stopped or started again"))
             }
             Err(e) => failed(format!("Its agents could not leave it: {e}")),
+        })
+    }
+
+    /// Has all agents but those of `busy` leave `step`'s worker, unless some are leaving it now. Returns what came of
+    /// it once they have.
+    fn all_leave_but(
+        self: &Arc<Self>,
+        step: &Step,
+        busy: BTreeSet<String>,
+    ) -> Option<JoinHandle<Result<String, WorkerOpError>>> {
+        self.at_turn(step, |live| {
+            match live.leaving.take() {
+                Some(under_way) if !under_way.task.is_finished() => live.leaving = Some(under_way),
+                Some(over) if over.busy == busy && busy.is_empty() => return Some(over.task),
+                Some(over) if over.busy == busy => live.leaving = Some(over),
+                _ => {
+                    let (hub, worker, but) = (Arc::clone(self), step.worker.clone(), busy.clone());
+                    let task = tokio::spawn(async move {
+                        let left = hub.evacuate_all_but(&worker, &but).await;
+                        if let Err(error) = &left {
+                            tracing::warn!(worker, %error, "not all agents could leave for an update");
+                        }
+                        hub.updates.wake.notify_one();
+                        left
+                    });
+                    live.leaving = Some(Leaving { busy, task });
+                }
+            }
+            None
         })
     }
 

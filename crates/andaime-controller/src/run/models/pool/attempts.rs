@@ -1,7 +1,8 @@
 //! One request over the keys of a provider: which key it tries next, and when it gives up.
 
-use super::PooledProvider;
+use super::{MAX_KEY_COOLDOWN, PooledProvider};
 use crate::run::models::key::{InFlight, KeySlot};
+use crate::run::unpaid::MODEL_LIMIT_COOLDOWN;
 use andaime_core::ChatRequest;
 use andaime_provider::{
     Caller, EventStream, MAX_RETRY_PAUSE, ProviderError, RequestTrace, Slot, SlotSource, caller, retry_delay,
@@ -56,7 +57,10 @@ impl PooledProvider {
                 return Err(ProviderError::Cancelled);
             }
             if tries.made >= self.max_attempts {
-                return Err(last_error.unwrap_or_else(|| self.no_slot_error(None)));
+                return Err(match last_error {
+                    Some(error) => self.give_up_error(error),
+                    None => self.no_key_error(None),
+                });
             }
             // Nothing to wait for a stream for.
             if !self.has_usable() {
@@ -82,7 +86,7 @@ impl PooledProvider {
                 caller.set_key(&self.id, None);
             }
             match self.after(&error, idx, &slot, &mut tries) {
-                Next::GiveUp => return Err(error),
+                Next::GiveUp => return Err(self.give_up_error(error)),
                 Next::TryAgain => {}
                 Next::TryAfter(wait) => pause(wait, cancel).await?,
             }
@@ -99,10 +103,21 @@ impl PooledProvider {
     /// Whether another try is worth it after `error` on the key `slot`; does to the key what the error
     /// calls for.
     fn after(&self, error: &ProviderError, idx: usize, slot: &KeySlot, tries: &mut Tries) -> Next {
-        // A model-scoped limit is returned to the caller so the ladder can switch
-        // model; it is not key-specific by default.
-        if matches!(error, ProviderError::Cancelled) || error.is_model_limited() {
+        if matches!(error, ProviderError::Cancelled) {
             return Next::GiveUp;
+        }
+        // A model-scoped limit cools only the key that hit it; another eligible key may serve.
+        if error.is_model_limited() {
+            let wait = error.retry_after().unwrap_or(MODEL_LIMIT_COOLDOWN);
+            slot.purse.cool_down(wait, error);
+            tracing::warn!(
+                provider = %self.id,
+                key = %slot.id,
+                wait_ms = wait.min(MAX_KEY_COOLDOWN).as_millis(),
+                error = %error,
+                "a provider key hit a model-scoped usage limit: cooling it and trying another key"
+            );
+            return self.with_another_key(tries);
         }
         if let Some(status @ 401..=403) = error.status() {
             if status != 402 {
@@ -150,7 +165,8 @@ impl PooledProvider {
             // Out of quota on this key: cool it down for the wait so other
             // sessions skip it, try another healthy key once, else tell the
             // caller now instead of waiting the whole Retry-After.
-            slot.cool_down(error.retry_after().unwrap_or(MAX_RETRY_PAUSE));
+            let wait = error.retry_after().unwrap_or(MAX_RETRY_PAUSE);
+            slot.purse.cool_down(wait, error);
             let other = tries.made < self.max_attempts && self.has_ready_other(idx);
             return if other { Next::TryAgain } else { Next::GiveUp };
         }

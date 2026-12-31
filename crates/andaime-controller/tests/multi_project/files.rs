@@ -184,3 +184,33 @@ async fn settings_that_name_no_project_begin_without_one() {
     shutdown.cancel();
     tokio::time::timeout(PATIENCE, ctl.join()).await.unwrap();
 }
+
+/// One project stands in Andaime's own settings file, which Andaime never writes. After each restart it had half of its
+/// part of the models again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_is_changed_of_the_project_in_the_settings_file_lasts_until_the_file_says_something_new() {
+    let dir = tempfile::tempdir().unwrap();
+    // What it says of the weight, what is changed in the panel then, and what counts after the next start.
+    let starts = [
+        (1.0, Some(json!({"team": {"build": 1}, "weight": 2, "standards": "No tabs."})), 1.0),
+        (1.0, None, 2.0),
+        (3.0, None, 3.0),
+    ];
+    for (file, change, counts) in starts {
+        let mut cfg = config(dir.path());
+        cfg.project.weight = file;
+        let (ctl, shutdown) = start_controller(cfg).await;
+        let panel = Panel::new(&ctl);
+        let team = panel.get("/api/projects/legacy").await.1["team"].clone();
+        assert_eq!(team["weight"], json!(counts), "{team}");
+        match change {
+            Some(change) => {
+                let (status, said) = panel.patch("/api/projects/legacy", change).await;
+                assert_eq!(status, 200, "{said}");
+            }
+            None => assert_eq!(team["standards"], "No tabs.", "of that the file says nothing new"),
+        }
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, ctl.join()).await.unwrap();
+    }
+}

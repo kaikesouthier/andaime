@@ -27,7 +27,7 @@ fn create(guard: &PathGuard, cwd: &Path, file: &DiffFile) -> Result<PreparedOp, 
     if file.hunks.iter().any(|h| h.old_count != 0) {
         return Err(ToolError::Patch(format!("the diff creating {shown} expects old lines in an empty file")));
     }
-    let text = apply_hunks("", &file.hunks, true).map_err(ToolError::Patch)?;
+    let text = apply_hunks("", &file.hunks).map_err(ToolError::Patch)?;
     check_size(&shown, text.len())?;
     let stats = line_stats(None, Some(text.as_str()));
     Ok(PreparedOp {
@@ -67,7 +67,7 @@ fn delete(guard: &PathGuard, cwd: &Path, file: &DiffFile) -> Result<PreparedOp, 
     let (original, permissions) = read_writable(guard, &path, &shown)?;
     if !file.hunks.is_empty() {
         let old_text = text_of(&original, &shown)?;
-        let left = apply_hunks(&old_text, &file.hunks, false).map_err(ToolError::Patch)?;
+        let left = apply_hunks(&old_text, &file.hunks).map_err(ToolError::Patch)?;
         if !left.is_empty() {
             return Err(ToolError::Patch(format!("the diff deleting {shown} leaves lines behind")));
         }
@@ -118,7 +118,7 @@ fn rename(guard: &PathGuard, cwd: &Path, file: &DiffFile) -> Result<PreparedOp, 
 /// The new content of a file whose content was `original`.
 fn patched(original: &[u8], file: &DiffFile, shown: &str) -> Result<(Vec<u8>, LineStats), ToolError> {
     let old_text = text_of(original, shown)?;
-    let new_text = apply_hunks(&old_text, &file.hunks, false).map_err(ToolError::Patch)?;
+    let new_text = apply_hunks(&old_text, &file.hunks).map_err(ToolError::Patch)?;
     check_size(shown, new_text.len())?;
     let stats = line_stats(Some(old_text.as_str()), Some(new_text.as_str()));
     Ok((new_text.into_bytes(), stats))

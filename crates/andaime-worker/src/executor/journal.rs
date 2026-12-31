@@ -20,6 +20,9 @@ const KEEP_KNOWN: usize = 200_000;
 /// its size after the last rewrite, whichever is more: a rewrite is never followed by another
 /// right away.
 const COMPACT_AT_BYTES: u64 = 32 << 20;
+/// While the disk is short, this much is kept instead of the full limits: enough for the newest
+/// results and ids so a call re-sent after a reconnect is answered, never run again.
+const PRESSURE: Keep = Keep { results: 1_000, bytes: 2 << 20, pictures: 512 << 10, known: 20_000 };
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -174,6 +177,23 @@ impl State {
         }
     }
 
+    /// Shrinks what is remembered to `keep`, keeping the newest results and ids.
+    fn shrink(&mut self, keep: Keep) {
+        self.keep = keep;
+        while self.order.len() > keep.results || (self.done_bytes > keep.bytes && self.order.len() > 1) {
+            let Some(old) = self.order.pop_front() else { break };
+            if let Some((output, _)) = self.done.remove(&old) {
+                self.dropped(&old, &output);
+            }
+            self.forget(old);
+        }
+        while self.known_order.len() > keep.known {
+            let Some(old) = self.known_order.pop_front() else { break };
+            self.known.remove(&old);
+        }
+        self.shed_pictures();
+    }
+
     /// The answer for an id that already finished, if it did.
     pub(super) fn finished(&self, id: &str) -> Option<(ToolOutput, u64)> {
         match self.done.get(id) {
@@ -323,6 +343,18 @@ impl Executor {
         let mut st = self.lock();
         st.synced = st.synced.max(upto);
         Ok(())
+    }
+
+    /// Rewrites the journal with less kept while the disk is short: the newest results and ids
+    /// stay, so calls re-sent after a reconnect are still answered. Returns whether it compacted.
+    pub(super) fn compact_pressure(&self) -> Result<bool, ExecutorError> {
+        let mut st = self.lock();
+        if st.journal_bytes <= 8 << 20 {
+            return Ok(false);
+        }
+        st.shrink(PRESSURE);
+        self.compact(&mut st)?;
+        Ok(true)
     }
 
     pub(super) fn record_done(&self, exec_id: &str, output: ToolOutput, duration_ms: u64) -> Result<(), ExecutorError> {

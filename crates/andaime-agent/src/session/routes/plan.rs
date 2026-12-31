@@ -49,14 +49,13 @@ pub(in crate::session) struct PlannedRoute {
 
 /// What a request asks of the route that takes it.
 struct Need<'a> {
+    session: &'a Session,
     template: &'a ChatRequest,
     retry: &'a Retry,
     /// The room its answer may have; what the route gives a turn when none is said.
     answer: Option<&'a RangeInclusive<u32>>,
     /// Whether a person attached a picture.
     images: bool,
-    /// Tokens of its text.
-    prompt: u64,
     /// Tokens that the tools' pictures add on a route that shows them.
     shown: u64,
 }
@@ -67,7 +66,7 @@ enum Unfit {
     Blind,
     /// Nothing is left to shorten, and it still is more than these bytes, the most the route gives its
     /// model whole.
-    OutOfReach(usize),
+    OutOfReach { bytes: usize, limit: usize },
     /// Prompt and answer need more tokens than its context window has.
     Window { needed: u64, window: u64 },
 }
@@ -162,17 +161,17 @@ impl Session {
     }
 
     fn need<'a>(
-        &self,
+        &'a self,
         template: &'a ChatRequest,
         retry: &'a Retry,
         answer: Option<&'a RangeInclusive<u32>>,
     ) -> Need<'a> {
         Need {
+            session: self,
             template,
             retry,
             answer,
             images: request_needs_images(template),
-            prompt: self.prompt_tokens(template),
             shown: pictures::tokens(&template.messages),
         }
     }
@@ -214,10 +213,11 @@ impl Need<'_> {
         if self.images && !route.accepts_images {
             return Err(Unfit::Blind);
         }
-        let mut prompt = self.prompt;
+        let mut prompt = self.session.prompt_tokens(self.template, route);
         if let Some(limit) = route.breaker.reach().limit() {
             if Session::messages_for(self.template, route).is_none() {
-                return Err(Unfit::OutOfReach(limit));
+                let bytes = reach::text_bytes(self.template, route.replays_reasoning(&self.template.tools));
+                return Err(Unfit::OutOfReach { bytes, limit });
             }
             prompt = prompt.min(estimate_text_tokens(limit));
         }
@@ -251,10 +251,11 @@ impl Need<'_> {
                  {max_window}"
             ));
         }
-        let limits =
-            unfit.iter().filter_map(|why| if let Unfit::OutOfReach(limit) = why { Some(*limit) } else { None });
-        if let Some(limit) = limits.max() {
-            let bytes = reach::text_bytes(self.template);
+        let out_of_reach = unfit.iter().filter_map(|why| match why {
+            Unfit::OutOfReach { bytes, limit } => Some((*bytes, *limit)),
+            _ => None,
+        });
+        if let Some((bytes, limit)) = out_of_reach.max_by_key(|(_, limit)| *limit) {
             return ProviderError::ContextWindow(format!(
                 "{bytes} characters without anything left to shorten; the most a route gives its model whole is {limit}"
             ));

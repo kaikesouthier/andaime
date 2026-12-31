@@ -17,6 +17,8 @@ const FILES: usize = 80;
 const NAMED: usize = 12;
 /// The most kept of what was tried, in characters.
 const TRIED: usize = 4_000;
+/// The most noted of why builders could not mend something.
+const SAID: usize = 400;
 /// The most said of what came of a task.
 const CAME_CHARS: usize = 1200;
 
@@ -102,16 +104,25 @@ impl Judged {
                 Still::There => there.push(probe),
                 Still::Gone => self.gone += 1,
                 Still::Unclear(why) => {
-                    // Whoever comes next is not told that it is no news.
-                    self.named.retain(|named| *named != probe.says);
-                    let (says, why) = (first_line(&probe.says), first_line(&why));
-                    self.note(&format!(
-                        "- This was mended, and the old script does not tell. See for yourself: {says} ({why})"
-                    ));
+                    self.doubt(&probe, "This was mended, and the old script does not tell", &first_line(&why));
                 }
             }
         }
         there
+    }
+
+    /// Has whoever comes next see for themselves whether `probes` still happen, for the builders `said` why not.
+    pub(super) fn doubts(&mut self, probes: &[Probe], said: &str) {
+        let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(SAID).collect();
+        for probe in probes {
+            self.doubt(probe, "The builders could not mend this, or say that it has to be so", &said);
+        }
+    }
+
+    /// Notes `what` became of `probe`, and `why`. Whoever comes next is not told that it is no news.
+    fn doubt(&mut self, probe: &Probe, what: &str, why: &str) {
+        self.named.retain(|named| *named != probe.says);
+        self.note(&format!("- {what}. See for yourself: {} ({why})", first_line(&probe.says)));
     }
 
     /// Keeps what was tried, the latest of it.
@@ -173,9 +184,12 @@ pub(super) fn changed_nothing(task: &TaskRow) -> bool {
 pub(super) fn came_of(task: &TaskRow) -> Option<String> {
     let result = task.data.result.as_ref()?;
     let text = |key: &str| result.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
-    let nothing = changed_nothing(task);
-    let said =
-        if nothing { text("reason").or_else(|| text("done")) } else { text("done").or_else(|| text("summary")) }?;
+    let (nothing, blocked) = (changed_nothing(task), text("outcome") == Some("blocked"));
+    let said = if nothing || blocked {
+        text("reason").or_else(|| text("done"))
+    } else {
+        text("done").or_else(|| text("summary"))
+    }?;
     let said: String = said.chars().take(CAME_CHARS).collect();
     Some(if nothing { format!("nothing was changed for it. {said}") } else { said })
 }

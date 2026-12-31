@@ -25,6 +25,12 @@ pub enum Role {
     Researcher,
     Planner,
     Auditor,
+    /// Judges finished work that already works: reads it or looks at its pages, never a change.
+    Critic,
+    /// Judges a test before the machine trusts it to say that an outcome works.
+    TestReviewer,
+    /// Decides whether a test or the product is wrong when a step does not work.
+    Doubt,
     Overseer,
     /// The owner's desk: turns what needs the owner into short cards.
     Desk,
@@ -41,6 +47,9 @@ impl Role {
             Self::Researcher => include_str!("prompts/researcher.md"),
             Self::Planner => include_str!("prompts/planner.md"),
             Self::Auditor => include_str!("prompts/auditor.md"),
+            Self::Critic => include_str!("prompts/critic.md"),
+            Self::TestReviewer => include_str!("prompts/test_reviewer.md"),
+            Self::Doubt => include_str!("prompts/doubt.md"),
             Self::Overseer => include_str!("prompts/overseer.md"),
             Self::Desk => include_str!("prompts/desk.md"),
             Self::Specialist => include_str!("prompts/specialist.md"),
@@ -55,6 +64,9 @@ impl Role {
             Self::Researcher => "research",
             Self::Planner => "master-plan",
             Self::Auditor => "master-audit",
+            Self::Critic => "critic",
+            Self::TestReviewer => "test-reviewer",
+            Self::Doubt => "doubt",
             Self::Overseer => "overseer",
             Self::Desk => "desk",
             Self::Specialist => "specialist",
@@ -69,6 +81,9 @@ impl Role {
             Self::Researcher => "Researcher",
             Self::Planner => "Plan master",
             Self::Auditor => "Audit master",
+            Self::Critic => "Critic",
+            Self::TestReviewer => "Test reviewer",
+            Self::Doubt => "Doubt judge",
             Self::Overseer => "Overseer",
             Self::Desk => "Desk",
             Self::Specialist => "Specialist",
@@ -76,15 +91,16 @@ impl Role {
     }
 
     /// Whom its sessions' turns are booked to. An auditor serves the audit master, as the merge
-    /// gate's audit does, and so does a specialist, who judges what is merged; a builder is a
-    /// worker. Compaction summaries book apart, as [`UsageRole::Summary`].
+    /// gate's audit does, and so do the critic, the test reviewer, the doubt judge and a specialist,
+    /// who judge what is built or what worked; a builder is a worker. Compaction summaries book
+    /// apart, as [`UsageRole::Summary`].
     #[must_use]
     pub fn usage_role(self) -> UsageRole {
         match self {
             Self::Builder => UsageRole::Worker,
             Self::Researcher => UsageRole::Research,
             Self::Planner => UsageRole::Plan,
-            Self::Auditor | Self::Specialist => UsageRole::Audit,
+            Self::Auditor | Self::Critic | Self::TestReviewer | Self::Doubt | Self::Specialist => UsageRole::Audit,
             Self::Overseer => UsageRole::Overseer,
             Self::Desk => UsageRole::Desk,
         }
@@ -162,8 +178,18 @@ impl LayerSizes {
 mod tests {
     use super::*;
 
-    const ROLES: [Role; 7] =
-        [Role::Builder, Role::Researcher, Role::Planner, Role::Auditor, Role::Overseer, Role::Desk, Role::Specialist];
+    const ROLES: [Role; 10] = [
+        Role::Builder,
+        Role::Researcher,
+        Role::Planner,
+        Role::Auditor,
+        Role::Critic,
+        Role::TestReviewer,
+        Role::Doubt,
+        Role::Overseer,
+        Role::Desk,
+        Role::Specialist,
+    ];
 
     #[test]
     fn the_system_prompt_is_stable_and_layered() {
@@ -191,10 +217,31 @@ mod tests {
     #[test]
     fn the_fixed_layers_stay_small() {
         let size = |role: Role| CHARTER.chars().count() + role.card().chars().count();
-        let most =
-            [(Role::Builder, 4_500), (Role::Researcher, 3_500), (Role::Auditor, 4_000), (Role::Specialist, 4_000)];
+        let most = [
+            (Role::Builder, 4_500),
+            (Role::Researcher, 3_500),
+            (Role::Auditor, 4_000),
+            (Role::Critic, 3_500),
+            (Role::TestReviewer, 3_500),
+            (Role::Doubt, 3_500),
+            (Role::Specialist, 4_000),
+        ];
         for (role, most) in most {
             assert!(size(role) < most, "{role:?}: {} characters, at most {most}", size(role));
+        }
+    }
+
+    /// The gate's auditor card misstates the task for critics, test reviewers and the judge of who
+    /// is wrong, so only the merge gate's audit reads it.
+    #[test]
+    fn only_the_gate_audit_gets_the_gate_auditors_card() {
+        assert!(Role::Auditor.card().contains("You review one task's change before it merges"));
+        for role in [Role::Critic, Role::TestReviewer, Role::Doubt] {
+            let prompt = system_prompt(role, None);
+            assert!(prompt.contains(role.card().trim_end()), "{role:?}");
+            assert!(!prompt.contains("You review one task's change before it merges"), "{role:?}");
+            assert!(!prompt.contains("audit lens of the merge gate"), "{role:?}");
+            assert_eq!(role.usage_role(), UsageRole::Audit, "{role:?} is booked to the audit master");
         }
     }
 

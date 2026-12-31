@@ -13,13 +13,13 @@ import type { AllPage } from './types.ts';
 
 let page: Page | null = null;
 
-function open(all: AllPage | null, over: { readonly allError?: string; readonly can?: (perm: string) => boolean } = {}): { readonly ctx: TestContext; readonly el: HTMLElement; readonly show: (next: AllPage | null) => void } {
+function open(all: AllPage | null, over: { readonly allError?: string; readonly can?: (perm: string) => boolean } = {}): { readonly ctx: TestContext; readonly el: HTMLElement; readonly show: (next: AllPage | null, allError?: string | null) => void } {
   const ctx = { ...testContext('/all'), now: () => DEMO_NOW, ...(over.can ? { can: over.can } : {}) } as TestContext;
   const made = createAll(ctx);
   page = made;
   document.body.replaceChildren(made.el);
-  const show = (next: AllPage | null): void => {
-    made.update(appState({ all: next, allError: over.allError ?? null, me: adminMe() }));
+  const show = (next: AllPage | null, allError: string | null = over.allError ?? null): void => {
+    made.update(appState({ all: next, allError, me: adminMe() }));
   };
   show(all);
   return { ctx, el: made.el, show };
@@ -76,6 +76,29 @@ describe('All work', () => {
     expect(visibleText(el)).toContain('Needs you Nothing needs you right now.');
     show({ projects: [], workers: [], numbers: null });
     expect($(el, '.ov-now').textContent).toBe('No projects yet');
+  });
+
+  it('shows the numbers skeleton while loading, hides it on an error with no data, and shows the numbers once they arrive', () => {
+    const { el, show } = open(null);
+    const nums = $(el, '.stats.all-n');
+    expect(nums.hidden).toBe(false);
+    expect(nums.classList.contains('is-loading')).toBe(true);
+    expect(nums.getAttribute('aria-hidden')).toBe('true');
+    expect($$(nums, '.card').every((c) => !c.hidden)).toBe(true);
+    show(null, 'the store is full');
+    expect(nums.hidden).toBe(true);
+    show(null, null);
+    expect(nums.hidden).toBe(false);
+    expect(nums.classList.contains('is-loading')).toBe(true);
+    show(ALL);
+    expect(nums.hidden).toBe(false);
+    expect(nums.classList.contains('is-loading')).toBe(false);
+    expect(nums.getAttribute('aria-hidden')).toBeNull();
+    expect(visibleText(nums)).toContain('Agents');
+    // With the numbers already on screen, a failed refresh keeps them.
+    show(ALL, 'refresh failed');
+    expect(nums.hidden).toBe(false);
+    expect(visibleText(nums)).toContain('Agents');
   });
 
   it('shows why it did not come, with a way to try again', () => {

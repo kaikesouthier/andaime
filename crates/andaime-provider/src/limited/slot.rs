@@ -62,6 +62,13 @@ impl Slot {
         }
     }
 
+    /// Tells the slot's source that the request goes out.
+    pub(super) fn goes_out(&self) {
+        if let Some(source) = &self.source {
+            source.goes_out();
+        }
+    }
+
     /// Keeps the slot until `events` ends.
     pub(super) fn hold(mut self, events: EventStream) -> EventStream {
         match std::mem::replace(&mut self.held, HeldSlot::None) {

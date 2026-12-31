@@ -100,7 +100,8 @@ impl Store {
     /// Whose each of these event subjects is, for the run's project: `true` when it is this
     /// project's, `false` when it is another's. A subject is a task, an agent, a desk card
     /// (`D-3`), a batch of the gate (`batch-3`) or a project; one that is none of these (a worker,
-    /// an account) is left out.
+    /// an account) is left out. A worker id is never classified, even when a project has the same
+    /// id (`w-01` is a valid project id): its events are the machine's, not that project's own.
     ///
     /// # Errors
     /// The read failed.
@@ -116,14 +117,17 @@ impl Store {
                     let number = |prefix: &str| subject.strip_prefix(prefix).and_then(|n| n.parse::<i64>().ok());
                     let ours: Option<bool> = query_value(
                         c,
-                        "SELECT COALESCE(
-                             (SELECT r.project FROM tasks t JOIN runs r ON r.id = t.run_id WHERE t.id = ?1),
-                             (SELECT r.project FROM agents a JOIN runs r ON r.id = a.run_id WHERE a.id = ?1),
-                             (SELECT r.project FROM desk_cards d JOIN runs r ON r.id = d.run_id WHERE d.id = ?2),
-                             (SELECT r.project FROM gate_batch b JOIN runs r ON r.id = b.run_id WHERE b.id = ?3),
-                             (SELECT project FROM runs WHERE project = ?1 LIMIT 1),
-                             (SELECT id FROM projects WHERE id = ?1)
-                         ) = (SELECT project FROM runs WHERE id = ?4)",
+                        "SELECT CASE
+                             WHEN EXISTS (SELECT 1 FROM workers WHERE id = ?1) THEN NULL
+                             ELSE COALESCE(
+                                 (SELECT r.project FROM tasks t JOIN runs r ON r.id = t.run_id WHERE t.id = ?1),
+                                 (SELECT r.project FROM agents a JOIN runs r ON r.id = a.run_id WHERE a.id = ?1),
+                                 (SELECT r.project FROM desk_cards d JOIN runs r ON r.id = d.run_id WHERE d.id = ?2),
+                                 (SELECT r.project FROM gate_batch b JOIN runs r ON r.id = b.run_id WHERE b.id = ?3),
+                                 (SELECT project FROM runs WHERE project = ?1 LIMIT 1),
+                                 (SELECT id FROM projects WHERE id = ?1)
+                             ) = (SELECT project FROM runs WHERE id = ?4)
+                         END",
                         params![subject, number("D-"), number("batch-"), run_id],
                         |r| r.get(0),
                         "read whose a subject is",
@@ -396,6 +400,34 @@ mod tests {
         for (subject, ours) in subjects {
             assert_eq!(found.get(subject).copied(), ours, "{subject:?}");
         }
+    }
+
+    /// Project ids may be `w-01`, and worker ids are `w-01`, `w-02`, …: an event about the worker
+    /// must stay the machine's, not become a project's own (which would leak it to its members).
+    #[tokio::test]
+    async fn a_worker_id_is_not_classified_as_a_project_of_the_same_name() {
+        let (_d, s) = store().await;
+        let run = s.current_run("w-01").await.unwrap().id;
+        let other = s.current_run("shop").await.unwrap().id;
+        s.db.write(|c| {
+            c.execute(
+                "INSERT INTO workers (id, seq, name, cert_fingerprint, token_id, enrolled_at)
+                 VALUES ('w-01', 1, 'vm', 'fp', 't', 1)",
+                [],
+            )
+            .ctx("seed a worker")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let asked = vec!["w-01".to_owned(), "shop".to_owned(), "w-02".to_owned()];
+        let found = s.subjects_in_project(run, asked.clone()).await.unwrap();
+        assert_eq!(found.get("w-01"), None, "a worker event is not the project's own");
+        assert_eq!(found.get("shop"), Some(&false));
+        assert_eq!(found.get("w-02"), None);
+        let found = s.subjects_in_project(other, asked).await.unwrap();
+        assert_eq!(found.get("w-01"), None, "the worker event stays the machine's for every project");
+        assert_eq!(found.get("shop"), Some(&true));
     }
 
     #[tokio::test]

@@ -4,6 +4,40 @@ use crate::schema::tests::{index_names, plan, store_at, version};
 use crate::schema::{SCHEMA_VERSION, migrate};
 use rusqlite::Connection;
 
+#[test]
+fn a_version_24_store_gains_usage_by_key_with_its_day_backfilled() {
+    let mut c = store_at(24);
+    let before: u32 = c
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'usage_by_key'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(before, 0, "a version 24 store has no usage_by_key table");
+    migrate(&mut c).unwrap();
+    assert_eq!(version(&c), SCHEMA_VERSION);
+    assert!(index_names(&c).iter().any(|n| n == "usage_by_key_by_account"));
+    let rows: Vec<(String, String, String, String, String, i64)> = c
+        .prepare("SELECT day, provider, key, account, model, requests FROM usage_by_key ORDER BY provider")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("2026-12-18".into(), "deepseek".into(), "".into(), "".into(), "deepseek-flash".into(), 3),
+            ("2026-12-18".into(), "driftwood".into(), "".into(), "".into(), "qwen".into(), 40),
+        ],
+        "the legacy day is kept under an empty key and account, to be read through the provider's account"
+    );
+    let daily: i64 = c.query_row("SELECT SUM(requests) FROM usage_daily", [], |r| r.get(0)).unwrap();
+    let by_key: i64 = c.query_row("SELECT SUM(requests) FROM usage_by_key", [], |r| r.get(0)).unwrap();
+    assert_eq!(daily, by_key, "the backfilled rows add up to the day");
+    let plan = plan(&c, "SELECT key, provider FROM usage_by_key WHERE day = '2026-12-18' AND account = 'acct'");
+    assert!(plan.contains("usage_by_key_by_account"), "{plan}");
+}
+
 /// Version 22 only adds indexes; what each is for uses it, on a store that has its statistics.
 #[test]
 fn a_version_21_store_migrates_to_v22_keeping_rows_and_gaining_indexes() {

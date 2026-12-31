@@ -196,6 +196,21 @@ fn a_folder_named_in_brackets_is_that_folder() {
     assert!(!Scope::of("app/servers/[vmid]/**").allows_path("app/servers/route.ts"));
     assert!(valid_entry("files", "app/[server-id]/route.ts").is_ok() && valid_entry("files", "app/[").is_err());
 
+    // A hyphen with a one-character piece is still a route name, not a character class.
+    for name in ["[id-1]", "[x-id]", "[slug-2]", "[user-id-2]", "[x-1]", "[a-b-1]"] {
+        let start = format!("app/{name}/route.ts");
+        let inner = &name[1..name.len() - 1];
+        assert!(matches!(Scope::of(&start), Scope::Path { exact: true, .. }), "{name}");
+        assert!(Scope::of(&start).allows_path(&start), "{name}");
+        assert!(Scope::of(&format!("app/{name}/**")).allows_path(&start), "{name}");
+        assert!(!Scope::of(&format!("app/{name}/**")).allows_path(&format!("app/{inner}/route.ts")), "{name}");
+        assert!(valid_entry("files", &start).is_ok(), "{name}");
+        assert!(valid_entry("files", &format!("app/{name}/**")).is_ok(), "{name}");
+    }
+    // Real character classes still match one character.
+    assert!(Scope::of("app/[a-z]/route.ts").allows_path("app/v/route.ts"));
+    assert!(!Scope::of("app/[a-z]/route.ts").allows_path("app/[a-z]/route.ts"));
+
     // Two routes of one server are two files; the whole folder holds both.
     let (start, stop) = (Scope::of(start), Scope::of("app/servers/[vmid]/stop/route.ts"));
     assert!(!start.overlaps(&stop) && !start.write_overlap(&stop));

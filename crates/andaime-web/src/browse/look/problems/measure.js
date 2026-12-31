@@ -27,6 +27,7 @@
   parts.browser_look(page, core);
   parts.room(page, core);
   const { solid } = parts.cards(page, core);
+  parts.card_rows(page, core);
   parts.sections(page, core, { solid });
   const { said } = parts.twice(page, core);
   parts.alignment(page, core, { said });

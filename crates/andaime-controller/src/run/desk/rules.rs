@@ -483,4 +483,62 @@ mod tests {
         f.store.agents.insert("builder-03".into(), agent(AgentState::Thinking, Some("T-004"), 100));
         assert!(resolved(&paused, &f), "it works again");
     }
+
+    /// Project ids may be `w-01`, and worker ids are `w-01`, `w-02`, …: a worker event must not
+    /// become surely the project's own, and its details must stay hidden from project members.
+    #[tokio::test]
+    async fn a_worker_event_is_not_own_when_a_project_has_the_workers_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("andaime.db")).await.unwrap();
+        let run_id = store.current_run("w-01").await.unwrap().id;
+        store
+            .create_token(andaime_store::NewToken {
+                id: "t",
+                secret: "s",
+                label: "",
+                max_uses: 1,
+                ttl: std::time::Duration::from_secs(60),
+            })
+            .await
+            .unwrap();
+        let enrolled = store
+            .enroll_worker(
+                andaime_store::Enrollment {
+                    token_id: "t".into(),
+                    secret: "s".into(),
+                    name: "vm".into(),
+                    capabilities: serde_json::json!({}),
+                },
+                |id| Ok((String::new(), format!("fp-{id}"))),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(enrolled, andaime_store::EnrollOutcome::Enrolled { ref worker_id, .. } if worker_id == "w-01"),
+            "{enrolled:?}"
+        );
+        let id = store
+            .add_event(andaime_store::NewEvent {
+                level: Level::Warn,
+                kind: "worker",
+                subject: "w-01".into(),
+                title: "Worker w-01 went offline".into(),
+                detail: "from 10.0.0.7".into(),
+                link: "fleet",
+            })
+            .await
+            .unwrap();
+        let triage = gather(&store, run_id, HashSet::new(), Vec::new(), 1_000_000).await.unwrap();
+        let item = triage.owner.iter().find(|i| i.ids.contains(&id)).expect("the worker event stays in the list");
+        assert!(!item.own, "a worker event is not surely the project's own");
+        let own = triage.own();
+        assert!(
+            own.owner.is_empty() && own.machine.is_empty(),
+            "a project member does not see the worker event: {own:?}"
+        );
+        let mut events = vec![event(id, 1_000, Level::Warn, "worker", "w-01", "Worker w-01 went offline")];
+        let own = keep_own(&store, run_id, &mut events).await.unwrap();
+        assert_eq!(events.len(), 1, "it stays in the list as the machine's");
+        assert!(own.is_empty(), "and is not marked the project's own");
+    }
 }

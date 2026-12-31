@@ -88,9 +88,9 @@ async fn usage_per_role_adds_up_to_usage_per_provider() {
     assert_eq!(run_master(&models, 1).await, Ended::OutOfTurns);
     assert_eq!(deepseek.requests(), 2, "an empty reply, retried inside the limiter, then the answer");
     let turn = Usage { input_tokens: 9_000, output_tokens: 700, cache_read_tokens: 8_000, ..Usage::default() };
-    models.usage(UsageRole::Worker, "driftwood", "qwen", &turn);
-    models.usage(UsageRole::Worker, "driftwood", "qwen", &turn);
-    models.usage(UsageRole::Summary, "driftwood", "qwen", &Usage { input_tokens: 4_000, ..Usage::default() });
+    models.usage(UsageRole::Worker, "driftwood", "qwen", None, &turn);
+    models.usage(UsageRole::Worker, "driftwood", "qwen", None, &turn);
+    models.usage(UsageRole::Summary, "driftwood", "qwen", None, &Usage { input_tokens: 4_000, ..Usage::default() });
     budget.flush().await;
 
     let by_role = store.usage_by_role_on("2026-12-18").await.unwrap();
@@ -151,6 +151,7 @@ async fn spend_on_a_second_provider_of_the_paid_account_counts_against_its_cap()
         UsageRole::Watchdog,
         "deepseek-fast",
         "deepseek-flash",
+        None,
         &Usage { output_tokens: 3_000_000, ..Usage::default() },
     );
     let watchdog = models.routes(ModelRole::Watchdog);
@@ -205,10 +206,11 @@ fn a_late_booking_from_yesterday_does_not_wipe_today() {
         UsageRole::Plan,
         "deepseek",
         "deepseek-flash",
+        None,
         &Usage { output_tokens: 2_000_000, ..Usage::default() },
     ); // $4
     clock.set(NOON + 12 * 3_600_000 - 1); // 23:59:59.999Z the day before: the late booking
-    budget.record(UsageRole::Plan, "deepseek", "deepseek-flash", &Usage { output_tokens: 5, ..Usage::default() });
+    budget.record(UsageRole::Plan, "deepseek", "deepseek-flash", None, &Usage { output_tokens: 5, ..Usage::default() });
     clock.set(NOON + 12 * 3_600_000 + 2_000);
     let spend = budget.spend();
     let today = spend.iter().find(|s| s.provider == "deepseek").unwrap();
@@ -228,6 +230,7 @@ fn after_the_cap_new_sessions_are_moved_or_refused() {
         UsageRole::Overseer,
         "deepseek",
         "deepseek-flash",
+        None,
         &Usage { output_tokens: 2_500_000, ..Usage::default() },
     );
     let over = Unavailable::OverBudget { provider: "deepseek".into() };

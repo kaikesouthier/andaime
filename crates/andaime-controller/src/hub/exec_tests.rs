@@ -3,7 +3,7 @@
 use super::*;
 use crate::hub::testing::hub_with_worker;
 use crate::hub::tests::{call, caps, sandbox};
-use andaime_proto::Network;
+use andaime_proto::{Capabilities, Network};
 use std::time::Duration;
 
 #[tokio::test]
@@ -51,6 +51,39 @@ fn sent(rx: &mut mpsc::Receiver<ControllerMsg>) -> (Option<Sandbox>, Option<Stri
     }
 }
 
+/// Finished tasks are cleared away from a quarantined worker too (its disk is what needs the
+/// room), while normal work still waits for it to be repaired and undrained.
+#[tokio::test]
+async fn finished_tasks_are_cleared_from_a_quarantined_worker_but_normal_work_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, id) = hub_with_worker(dir.path()).await;
+    hub.stop_operations();
+    let mut capabilities = caps(true, true);
+    capabilities.task_cleanup_draining = true;
+    let mut rx = hub.attach(&id, capabilities);
+    hub.record_worker_fault(&id, "git_unreadable", true, "a", "broken reflog").await;
+    hub.record_worker_fault(&id, "checkout_corrupt", true, "b", "no usable git directory").await;
+    assert!(hub.worker_quarantined(&id).await);
+    let tidy = NewExec {
+        id: Some("tidy.list.1".into()),
+        worker_id: id.clone(),
+        tool: "repo".into(),
+        input: serde_json::json!({"action": "task_checkouts", "min_age_secs": 300}),
+        cwd: None,
+        timeout_secs: 60,
+        requested_by: "gate".into(),
+    };
+    let row = hub.exec(tidy).await.unwrap();
+    assert!(row.is_open());
+    let sent = std::iter::from_fn(|| rx.try_recv().ok()).find(|m| matches!(m, ControllerMsg::Exec { .. }));
+    assert!(matches!(&sent, Some(ControllerMsg::Exec { tool, .. }) if tool == "repo"), "tidy reaches it: {sent:?}");
+    let normal = hub.exec_in(call(&id, "builder-01.1.1.0", "shell"), Some(sandbox(Network::Disabled))).await.unwrap();
+    assert!(normal.is_open());
+    let leaked = std::iter::from_fn(|| rx.try_recv().ok()).find(|m| matches!(m, ControllerMsg::Exec { .. }));
+    assert!(leaked.is_none(), "normal work is not sent to a quarantined worker, got {leaked:?}");
+    hub.store.close().await;
+}
+
 #[tokio::test]
 async fn an_agents_exec_goes_out_with_its_sandbox_every_time_and_the_owners_without() {
     let dir = tempfile::tempdir().unwrap();
@@ -71,6 +104,142 @@ async fn an_agents_exec_goes_out_with_its_sandbox_every_time_and_the_owners_with
     hub.exec(call(&id, "x_owner", "shell")).await.unwrap();
     assert_eq!(sent(&mut rx).0, None);
     hub.store.close().await;
+}
+
+#[tokio::test]
+async fn tidying_and_guarded_cleanup_reach_a_quarantined_worker_while_other_work_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, id) = hub_with_worker(dir.path()).await;
+    let mut rx = hub.attach(
+        &id,
+        Capabilities {
+            tools: vec!["repo".into()],
+            task_cleanup: true,
+            task_cleanup_draining: true,
+            gate_cleanup: true,
+            ..caps(true, true)
+        },
+    );
+    hub.record_worker_fault(&id, "git_unreadable", true, "gate", "broken reflog").await;
+    hub.record_worker_fault(&id, "checkout_corrupt", true, "builder-01", "no usable git directory").await;
+    assert!(hub.worker_quarantined(&id).await, "two hard faults quarantine it");
+    fn received(rx: &mut mpsc::Receiver<ControllerMsg>) -> Option<String> {
+        while let Ok(msg) = rx.try_recv() {
+            if let ControllerMsg::Exec { input, .. } = msg {
+                return Some(input["action"].as_str().unwrap_or_default().to_owned());
+            }
+        }
+        None
+    }
+    let tidy = NewExec {
+        id: Some("tidy.1".into()),
+        worker_id: id.clone(),
+        tool: "repo".into(),
+        input: serde_json::json!({"action": "task_checkouts", "min_age_secs": 300}),
+        cwd: None,
+        timeout_secs: 60,
+        requested_by: "controller".into(),
+    };
+    hub.exec(tidy).await.unwrap();
+    assert_eq!(received(&mut rx).as_deref(), Some("task_checkouts"), "tidy still runs on a quarantined worker");
+    let clean = NewExec {
+        id: Some("clean.1".into()),
+        worker_id: id.clone(),
+        tool: "repo".into(),
+        input: serde_json::json!({"action": "clean_gate", "dir": "gate-attempts/demo/1.0.a", "min_age_secs": 60}),
+        cwd: None,
+        timeout_secs: 60,
+        requested_by: "gate".into(),
+    };
+    hub.exec(clean).await.unwrap();
+    assert_eq!(received(&mut rx).as_deref(), Some("clean_gate"), "gate cleanup still runs too");
+    let clean_one = NewExec {
+        id: Some("clean.2".into()),
+        worker_id: id.clone(),
+        tool: "repo".into(),
+        input: serde_json::json!({"action": "clean_checkout", "dir": "agents/builder-01/T-001", "min_age_secs": 60}),
+        cwd: None,
+        timeout_secs: 60,
+        requested_by: "controller".into(),
+    };
+    hub.exec(clean_one).await.unwrap();
+    assert_eq!(received(&mut rx).as_deref(), Some("clean_checkout"), "one guarded clean_checkout still runs");
+    // Ordinary gate work still waits on a quarantined worker.
+    let shell = call(&id, "gate.T-001.shell", "shell");
+    let row = hub.exec(shell).await.unwrap();
+    assert!(row.is_open());
+    assert_eq!(received(&mut rx), None, "ordinary work is not sent while quarantined");
+    hub.store.close().await;
+}
+
+#[tokio::test]
+async fn revoking_a_connected_worker_fails_its_open_call_and_refuses_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, id) = hub_with_worker(dir.path()).await;
+    let mut rx = hub.attach(&id, caps(true, true));
+    let open = hub.exec_in(call(&id, "builder-01.1.1.0", "shell"), None).await.unwrap();
+    assert!(open.is_open());
+    assert!(matches!(rx.try_recv(), Ok(ControllerMsg::Exec { .. })), "it went out while connected");
+    assert!(hub.revoke(&id).await.unwrap());
+    assert!(rx.try_recv().is_err(), "the revoked connection gets nothing more");
+    let failed = hub.store.exec(&open.id).await.unwrap().unwrap();
+    assert_eq!(failed.state, andaime_store::ExecState::Failed);
+    assert!(failed.output.unwrap().content.contains("revoked"));
+    assert!(hub.store.open_execs(&id).await.unwrap().is_empty());
+    let refused = hub.exec_in(call(&id, "builder-01.1.2.0", "shell"), None).await;
+    assert!(matches!(refused, Err(HubError::Revoked(_))), "{refused:?}");
+    assert!(rx.try_recv().is_err(), "nothing is sent to a revoked worker");
+    assert!(hub.store.open_execs(&id).await.unwrap().is_empty());
+    hub.store.close().await;
+}
+
+#[tokio::test]
+async fn a_revoked_worker_is_refused_in_the_store_write_even_with_a_live_looking_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, id) = hub_with_worker(dir.path()).await;
+    assert!(hub.revoke(&id).await.unwrap());
+    // A connection that slipped in after the revocation, as a cloned sender could: the check
+    // inside the insert refuses the exec, so nothing goes out and no row is left open.
+    let mut rx = hub.attach(&id, caps(true, true));
+    let err = hub.exec_in(call(&id, "builder-01.1.1.0", "shell"), None).await;
+    assert!(matches!(err, Err(HubError::Revoked(_))), "{err:?}");
+    assert!(rx.try_recv().is_err(), "never sent");
+    assert!(hub.store.open_execs(&id).await.unwrap().is_empty());
+    hub.store.close().await;
+}
+
+#[tokio::test]
+async fn an_exec_racing_a_revoke_leaves_no_open_exec() {
+    for i in 0..6 {
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, id) = hub_with_worker(dir.path()).await;
+        let _rx = hub.attach(&id, caps(true, true));
+        let (hub1, id1) = (Arc::clone(&hub), id.clone());
+        let exec =
+            tokio::spawn(async move { hub1.exec_in(call(&id1, &format!("builder-01.1.{i}.0"), "shell"), None).await });
+        let (hub2, id2) = (Arc::clone(&hub), id.clone());
+        let revoke = tokio::spawn(async move { hub2.revoke(&id2).await });
+        let (made, revoked) = if i % 2 == 0 {
+            let made = exec.await.unwrap();
+            let revoked = revoke.await.unwrap();
+            (made, revoked)
+        } else {
+            let revoked = revoke.await.unwrap();
+            let made = exec.await.unwrap();
+            (made, revoked)
+        };
+        assert!(revoked.unwrap(), "the worker was there to revoke");
+        assert!(hub.store.open_execs(&id).await.unwrap().is_empty(), "no open exec after the race (iteration {i})");
+        match made {
+            Ok(row) => {
+                let stored = hub.store.exec(&row.id).await.unwrap().unwrap();
+                assert!(!stored.is_open(), "whatever was accepted is failed by the revoke");
+            }
+            Err(HubError::Revoked(_)) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
+        hub.store.close().await;
+    }
 }
 
 #[tokio::test]

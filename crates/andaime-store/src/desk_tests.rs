@@ -131,6 +131,65 @@ async fn card_answers_record_actor_attribution_and_reopen_clears_it() {
 }
 
 #[tokio::test]
+async fn cards_of_an_inactive_run_are_not_open_and_close_keeps_history() {
+    let (_d, s) = store().await;
+    let run = s.current_run("demo").await.unwrap().id;
+    let first = s.add_card(card(run, CardKind::Decision, "Go on?")).await.unwrap();
+    let second = s.add_card(card(run, CardKind::Status, "Spend is high")).await.unwrap();
+    assert_eq!(s.open_cards(run).await.unwrap().len(), 2);
+
+    s.finish_run(run, None, "done").await.unwrap();
+    assert!(s.open_cards(run).await.unwrap().is_empty(), "a finished run offers no card");
+    assert_eq!(s.open_cards_any(run).await.unwrap().len(), 2, "until they are closed, the rows stay open");
+
+    assert_eq!(s.close_cards(run, "the run is done").await.unwrap(), 2);
+    for id in [first, second] {
+        let row = s.card(id).await.unwrap().unwrap();
+        assert_eq!((row.state, row.closed_why.as_str()), (CardState::Closed, "the run is done"));
+    }
+    assert_eq!(s.close_cards(run, "again").await.unwrap(), 0, "closing twice changes nothing");
+    assert!(s.recent_cards(run, 10).await.unwrap().iter().any(|c| c.id == first), "history keeps the card");
+    assert_eq!(s.settled_covers(run).await.unwrap(), HashSet::from([3, 4]), "its covered items stay settled");
+}
+
+#[tokio::test]
+async fn a_paused_run_offers_no_card_until_it_resumes() {
+    let (_d, s) = store().await;
+    let run = s.current_run("demo").await.unwrap().id;
+    let id = s.add_card(card(run, CardKind::Decision, "Raise the cap?")).await.unwrap();
+    s.set_run_paused(run, true).await.unwrap();
+    assert!(s.open_cards(run).await.unwrap().is_empty(), "a paused run offers no card");
+    assert_eq!(s.open_cards_any(run).await.unwrap().len(), 1);
+    s.set_run_paused(run, false).await.unwrap();
+    assert_eq!(s.open_cards(run).await.unwrap().remove(0).id, id);
+}
+
+#[tokio::test]
+async fn inactive_open_cards_are_listed_for_housekeeping() {
+    let (_d, s) = store().await;
+    let active = s.current_run("active").await.unwrap().id;
+    let kept = s.add_card(card(active, CardKind::Decision, "Still open")).await.unwrap();
+    let done = s.current_run("done").await.unwrap().id;
+    let done_card = s.add_card(card(done, CardKind::Decision, "Finished")).await.unwrap();
+    s.finish_run(done, None, "done").await.unwrap();
+    let paused = s.current_run("paused").await.unwrap().id;
+    let paused_card = s.add_card(card(paused, CardKind::Decision, "Paused")).await.unwrap();
+    s.set_run_paused(paused, true).await.unwrap();
+    let replaced = s.current_run("replaced").await.unwrap().id;
+    let replaced_card = s.add_card(card(replaced, CardKind::Decision, "Replaced")).await.unwrap();
+    s.new_run("replaced").await.unwrap();
+    s.ensure_project("arch", "Arch").await.unwrap();
+    let archived = s.current_run("arch").await.unwrap().id;
+    let archived_card = s.add_card(card(archived, CardKind::Decision, "Archived")).await.unwrap();
+    s.update_project_state("arch", crate::ProjectState::Archived).await.unwrap();
+
+    let inactive: Vec<i64> = s.open_cards_of_inactive_runs().await.unwrap().into_iter().map(|c| c.id).collect();
+    assert_eq!(inactive, [done_card, paused_card, replaced_card, archived_card], "oldest first");
+    assert!(!inactive.contains(&kept), "an active run's card stays");
+    assert!(s.open_cards(archived).await.unwrap().is_empty(), "an archived project offers no card");
+}
+
+#[tokio::test]
 async fn attention_facts_read_agents_tasks_and_good_calls() {
     let (_d, s) = store().await;
     let run = s.current_run("demo").await.unwrap().id;

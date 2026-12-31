@@ -64,7 +64,7 @@ impl Config {
         for (id, b) in &self.budget {
             let key = |field: &str| format!("budget.{id}.{field}");
             let Some(account) = self.budget_account(id) else {
-                return Err(invalid(format!("budget.{id}"), format!("there is no [providers.{id}] to budget")));
+                return Err(self.no_budget_account(id));
             };
             if let Some(provider) = self.providers.get(id)
                 && provider.prices.is_none()
@@ -112,6 +112,49 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// Why `[budget.<id>]` names no billing account: a missing provider, a provider whose keys
+    /// bill elsewhere (suggesting the accounts to budget), or only disabled keys billing `id`.
+    fn no_budget_account(&self, id: &str) -> ConfigError {
+        if let Some(p) = self.providers.get(id)
+            && !p.keys.is_empty()
+        {
+            let accounts = p.billing_accounts(id);
+            if accounts.is_empty() {
+                return invalid(
+                    format!("budget.{id}"),
+                    format!("providers.{id} has no enabled keys: enable a key or remove the budget"),
+                );
+            }
+            let choices: Vec<String> = accounts.iter().map(|account| format!("[budget.{account}]")).collect();
+            return invalid(
+                format!("budget.{id}"),
+                format!(
+                    "`{id}` is not a billing account of providers.{id}'s keys ({}): write one of {}",
+                    accounts.join(", "),
+                    choices.join(" or ")
+                ),
+            );
+        }
+        let disabled: Vec<&str> = self
+            .providers
+            .iter()
+            .filter(|(provider, p)| {
+                p.resolved_keys(provider).into_iter().any(|key| !key.enabled && key.billing_account == id)
+            })
+            .map(|(provider, _)| provider.as_str())
+            .collect();
+        if !disabled.is_empty() {
+            return invalid(
+                format!("budget.{id}"),
+                format!(
+                    "only disabled keys of providers.{} bill to account `{id}`: enable a key or remove the budget",
+                    disabled.join(", ")
+                ),
+            );
+        }
+        invalid(format!("budget.{id}"), format!("there is no [providers.{id}] to budget"))
     }
 
     /// The billing account a `[budget.<name>]` caps: the provider `name`'s account as before, or

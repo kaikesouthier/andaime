@@ -4,6 +4,7 @@
 //! step that does not work, three times. Work that moves the stop got further, and is not taken for
 //! work that changed nothing.
 
+use super::script::too_slow;
 use andaime_store::{NewProofRun, ProofResult, ProofRunRow};
 use std::collections::HashSet;
 
@@ -72,9 +73,10 @@ pub(super) fn same_place(a: &NewProofRun, b: &NewProofRun) -> bool {
     stop(a) == stop(b)
 }
 
-/// Whether `run` says something about the product.
+/// Whether `run` says something about the product: not a test that failed by itself, and not a build that did
+/// not end in its time.
 pub(super) fn counts(run: &ProofRunRow) -> bool {
-    run.run.result != ProofResult::Broken
+    run.run.result != ProofResult::Broken && !too_slow(&run.run)
 }
 
 /// How many of `runs` there are since one last stopped where none before it had, that one with them.
@@ -140,5 +142,20 @@ mod tests {
         assert_eq!((at_one_place(&runs), moves(&runs, 0)), (3, 1), "back and forth");
         assert_eq!((at_one_place(&[]), moves(&[], 0)), (0, 0));
         assert_eq!(moves(&[a.clone(), ran(1, ProofResult::Wrong, "no code"), a], 1), 0, "fewer steps than before");
+    }
+
+    #[test]
+    fn a_build_that_did_not_end_in_time_says_nothing_and_costs_no_run() {
+        let said = "The product could not be built: the build was not done after 600 s.";
+        let timed_out = ran(0, ProofResult::TimedOut, said);
+        let legacy = ran(0, ProofResult::NotStarted, said);
+        let wrong = wrong("no button");
+        for run in [&timed_out, &legacy] {
+            assert!(!counts(run), "a build timeout says nothing of the product");
+            assert!(!known(std::slice::from_ref(run), 0, said));
+        }
+        assert_eq!(at_one_place(&[wrong.clone(), timed_out.clone(), legacy.clone()]), 1);
+        let runs = [wrong.clone(), timed_out.clone(), legacy];
+        assert_eq!((super::super::tool::left(&runs), super::super::tool::left(&[wrong])), (5, 5), "no run is used");
     }
 }

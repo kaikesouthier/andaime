@@ -31,6 +31,14 @@ pub fn sandbox_image_version(image: &str) -> Option<&str> {
     (!version.is_empty()).then_some(version)
 }
 
+/// What the sandbox image `image` is built from: the hash at the end of its name. Images with the same one differ only
+/// in the version they were built for.
+#[must_use]
+pub fn sandbox_image_recipe(image: &str) -> Option<&str> {
+    let (_, hash) = image.strip_prefix(IMAGE_NAME)?.strip_prefix(':')?.rsplit_once('-')?;
+    is_hash(hash).then_some(hash)
+}
+
 fn is_hash(s: &str) -> bool {
     s.len() == HASH_LEN && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -57,6 +65,16 @@ mod tests {
         for other in ["andaime-sandbox", "andaime-sandbox:", "debian:13", "x/andaime-sandbox:1", "andaime-sandboxes:1"]
         {
             assert_eq!(sandbox_image_version(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn two_versions_of_the_same_image_have_the_same_recipe() {
+        let recipe = sandbox_image_recipe;
+        assert_eq!(recipe("andaime-sandbox:0.1.0-0123456789ab"), recipe("andaime-sandbox:0.2.0-rc.1-0123456789ab"));
+        assert_eq!(recipe("andaime-sandbox:0.1.0-0123456789ab"), Some("0123456789ab"));
+        for other in ["andaime-sandbox:0.1.0", "andaime-sandbox:0.1.0-0123456789ab-unchecked", "mine:1-0123456789ab"] {
+            assert_eq!(recipe(other), None, "{other}");
         }
     }
 

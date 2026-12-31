@@ -221,3 +221,49 @@ async fn whoever_works_and_says_nothing_is_a_warning_unless_the_run_is_paused() 
     store.set_run_paused(kit.ctx.run_id, true).await.unwrap();
     assert_eq!(stale().await, 0, "it rests until the owner lets the run go on");
 }
+
+/// Workers that cannot host the gate (no `repo` tool, or no ready gate sandboxes) are not
+/// eligible: the effective cap and the "no eligible worker" issue count only gate-capable ones.
+#[tokio::test]
+async fn gate_health_counts_only_workers_that_can_host_the_gate() {
+    let mut kit = Kit::new().await;
+    let task = kit.add_task("Wait at the gate").await;
+    kit.ctx.store.gate_enter(kit.ctx.run_id, &task).await.unwrap();
+    let mut settings = (*kit.ctx.settings).clone();
+    settings.gate_parallelism = 4;
+    settings.gate_per_worker = 2;
+    settings.sandbox = Some(crate::sandbox::SandboxPlan {
+        image: crate::sandbox::DEFAULT_IMAGE.into(),
+        cpus: 1.0,
+        memory_mb: 1024,
+        pids: 1024,
+        profiles: crate::sandbox::NetProfile::built_in(),
+        gate: crate::sandbox::GateSandbox::default(),
+    });
+    kit.ctx.settings = std::sync::Arc::new(settings);
+    let caps = |repo: bool, ready: bool, gate: bool| andaime_proto::Capabilities {
+        tools: if repo { vec!["repo".to_owned()] } else { vec!["shell".to_owned()] },
+        sandbox: andaime_proto::SandboxCaps { ready, gate, ..Default::default() },
+        slots: 4,
+        ..Default::default()
+    };
+    let _no_repo = kit.ctx.hub.attach("w-01", caps(false, true, true));
+    let _no_gate_sandbox = kit.ctx.hub.attach("w-02", caps(true, true, false));
+    let later = now_ms() + 6 * MINUTE_MS;
+    let health = health_with_rows(&kit.ctx, None, &[], &[], later).await.unwrap();
+    assert_eq!(health.gate.cap_effective, 1, "no gate worker: one place at most, as the scheduler clamps it");
+    let issue = health.issue("gate_no_worker").expect("no gate-capable worker is reported");
+    assert_eq!(issue.severity, IssueSeverity::Warn);
+    assert!(issue.evidence.contains(&"eligible_workers=0".to_owned()), "{:?}", issue.evidence);
+
+    let _one = kit.ctx.hub.attach("w-03", caps(true, true, true));
+    let health = health_with_rows(&kit.ctx, None, &[], &[], later).await.unwrap();
+    assert_eq!(health.gate.cap_effective, 2, "one worker gives its per-worker places");
+    assert!(health.issue("gate_no_worker").is_none(), "one gate-capable worker is enough");
+    let starved = health.issue("gate_starved").expect("the gate waits with a worker able to run it");
+    assert!(starved.detail.contains("0 of 2 attempts active"), "{}", starved.detail);
+
+    let _two = kit.ctx.hub.attach("w-04", caps(true, true, true));
+    let health = health_with_rows(&kit.ctx, None, &[], &[], later).await.unwrap();
+    assert_eq!(health.gate.cap_effective, 4);
+}

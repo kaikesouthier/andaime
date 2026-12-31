@@ -40,10 +40,12 @@
 //! Where several projects wait in a lane, they take turns ([`Turns`]), each with its own line: a
 //! project's long line does not hold up the few requests of another. Only those of the first rank go
 //! before all of them, in the order they came, and cost their project no turn: they decide on work that
-//! is finished, and a place at the gate is held until they do.
+//! is finished, and a place at the gate is held until they do. A turn is worth as much as the project's requests
+//! usually take ([`held`]): what they share is the time of the account's places.
 //! Whose a request is comes from the [`on_share`](crate::on_share) scope it was made in, and how
 //! urgent it is from its [`at_rank`](crate::at_rank) scope.
 
+mod held;
 mod limits;
 mod refusals;
 mod seen;
@@ -52,7 +54,9 @@ mod state;
 pub use limits::{Limits, LimitsError};
 pub use seen::{Bound, LimitTelemetry, LimiterSnapshot, RateCut};
 
-use crate::share::{current_rank, current_share};
+use crate::share::{Share, current_rank, current_share};
+use crate::trace::caller;
+use held::Held;
 use limits::MAX_PAUSE_SECS;
 use serde::{Deserialize, Serialize};
 use state::{EPSILON, Queued, State, bucket_wait};
@@ -117,6 +121,7 @@ impl Limiter {
             limit_events: VecDeque::new(),
             queue: BTreeMap::new(),
             turns: BTreeMap::new(),
+            held: Held::default(),
             next_seq: 0,
             requests: 0,
             rate_limited: 0,
@@ -144,6 +149,16 @@ impl Limiter {
     /// Waits until a request of `lane`, estimated at `est_tokens`, may start. Cancel-safe: a
     /// dropped wait leaves the queue.
     pub async fn acquire(self: &Arc<Self>, lane: Lane, est_tokens: u64) -> Permit {
+        self.wait(lane, est_tokens, false).await
+    }
+
+    /// As [`acquire`](Self::acquire), for a request that had its turn and was refused for the account's limit: it goes
+    /// before those that wait for theirs, and its project pays no second turn.
+    pub async fn acquire_again(self: &Arc<Self>, lane: Lane, est_tokens: u64) -> Permit {
+        self.wait(lane, est_tokens, true).await
+    }
+
+    async fn wait(self: &Arc<Self>, lane: Lane, est_tokens: u64, again: bool) -> Permit {
         let key = {
             let mut st = self.lock();
             let key = (lane, st.next_seq);
@@ -151,7 +166,9 @@ impl Limiter {
             let queued = Queued {
                 est: est_tokens,
                 share: current_share(),
+                caller: caller(),
                 rank: current_rank(),
+                again,
                 since: Instant::now(),
                 token_due: None,
             };
@@ -173,7 +190,8 @@ impl Limiter {
                     && let Some(queued) = st.queue.remove(&key)
                 {
                     if !queued.first(now) {
-                        st.turns.entry(lane).or_default().take(&queued.share);
+                        let worth = st.held.worth(lane, queued.share.name());
+                        st.turns.entry(lane).or_default().take_worth(&queued.share, worth);
                     }
                     st.left();
                     st.in_use += 1;
@@ -189,7 +207,8 @@ impl Limiter {
                     drop(st);
                     // The next in line may be able to go too.
                     self.notify.notify_waiters();
-                    return Permit { limiter: Arc::clone(self), lane, est: queued.est, actual: None };
+                    let limiter = Arc::clone(self);
+                    return Permit { limiter, lane, share: queued.share, since: now, est: queued.est, actual: None };
                 }
                 scan.wake
             };
@@ -205,9 +224,14 @@ impl Limiter {
         }
     }
 
-    fn release(&self, lane: Lane, est: u64, actual: Option<u64>) {
+    fn release(&self, permit: &Permit) {
+        let Permit { lane, est, actual, .. } = *permit;
         {
             let mut st = self.lock();
+            // One that was refused gave its place back at once: it says nothing about the others.
+            if actual != Some(0) {
+                st.held.note(lane, permit.share.name(), permit.since.elapsed());
+            }
             st.in_use = st.in_use.saturating_sub(1);
             if lane == Lane::Control {
                 st.in_use_control = st.in_use_control.saturating_sub(1);
@@ -283,6 +307,9 @@ impl Drop for Waiter<'_> {
 pub struct Permit {
     limiter: Arc<Limiter>,
     lane: Lane,
+    share: Share,
+    /// Since when it holds its place.
+    since: Instant,
     est: u64,
     actual: Option<u64>,
 }
@@ -302,7 +329,7 @@ impl Permit {
 
 impl Drop for Permit {
     fn drop(&mut self) {
-        self.limiter.release(self.lane, self.est, self.actual);
+        self.limiter.release(self);
     }
 }
 

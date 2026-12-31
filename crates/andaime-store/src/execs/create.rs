@@ -1,7 +1,7 @@
 //! New execs: each id names one call, once and for all.
 
 use super::{EXEC_COLS, ExecRow, exec_from_row};
-use crate::query::query_value;
+use crate::query::{query_one, query_value};
 use crate::{ExecState, Sql, Store, StoreError, now_ms};
 use andaime_proto::Sandbox;
 use rusqlite::params;
@@ -106,6 +106,20 @@ impl Store {
         let run = self.run;
         self.db
             .write(move |c| {
+                // Checked in the same write that inserts it, so a revocation ordered before this
+                // one refuses the exec, and one ordered after it fails the row this inserts.
+                let revoked: Option<bool> = query_one(
+                    c,
+                    "SELECT revoked FROM workers WHERE id = ?1",
+                    [&row.worker_id],
+                    |r| r.get(0),
+                    "read a worker's revocation",
+                )?;
+                match revoked {
+                    None => return Err(StoreError::NoSuchWorker(row.worker_id.clone())),
+                    Some(true) => return Err(StoreError::WorkerRevoked(row.worker_id.clone())),
+                    Some(false) => {}
+                }
                 let n = c
                     .execute(
                         "INSERT INTO execs (id, worker_id, tool, input, cwd, timeout_secs, state, requested_by, created_at,

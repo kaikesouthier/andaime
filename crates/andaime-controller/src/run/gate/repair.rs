@@ -63,6 +63,11 @@ impl Shaky {
         let line = self.known.last_said().lines().next().unwrap_or_default().trim();
         if chance::comparable(line).as_ref() == Some(&self.name) { line } else { &self.name }
     }
+
+    /// The check it stands for, if it is one that hung and not a test.
+    fn hangs(&self) -> Option<&str> {
+        chance::hanging(&self.name)
+    }
 }
 
 /// The tests that main fails and that the open task `id` alone repairs, one a line. Each test belongs to one repair,
@@ -170,10 +175,25 @@ fn titled(shaky: &[Shaky]) -> String {
         _ => "on main or by chance",
     };
     match shaky {
+        [one] if one.hangs().is_some() => {
+            format!("Repair what makes the check `{}` hang by chance", one.hangs().unwrap_or_default())
+        }
         [one] => format!("Repair a test that fails {what}: {}", one.written()),
         many => format!("Repair {} tests that fail {what}", many.len()),
     }
 }
+
+/// What to know of a check that hung.
+const HUNG: &str = "\n`HANGS` names a whole check and no test: it ran out of its time with nothing failed, and passed on the \
+                    same files right after. Its last lines say what still ran, and for how many seconds each command had \
+                    computed: one that ran long and hardly computed was waiting. First find the test that waits. Run the \
+                    part of the check that stood still again and again, several copies beside each other, with a limit for \
+                    each single test after which it says where it stands (`python3 -X faulthandler -m pytest -o \
+                    faulthandler_timeout=60`, `go test -timeout 60s`, `node --test --test-timeout=60000`). Then end the \
+                    cause: every wait for a program, a port, an answer or a lock gets an end and says what it waited for. \
+                    Leave such a limit for each test in the check, so that the next one that hangs fails with its name \
+                    within a minute or two and does not cost the whole time. For the proof at the end run the part that \
+                    stood still.\n";
 
 /// The task for them.
 fn told(shaky: &[Shaky]) -> String {
@@ -213,6 +233,9 @@ fn told(shaky: &[Shaky]) -> String {
              time or for what it shares, like the others. One that fails in one way alone and in another in the whole \
              check has to pass both ways: run that too, and look for what the check hands to it, such as its settings.\n",
         );
+    }
+    if shaky.iter().any(|test| test.hangs().is_some()) {
+        s.push_str(HUNG);
     }
     s.push_str(
         "\nFind out why each of them fails, and end the cause. Several often have the same one. Look for these, in this \
@@ -329,6 +352,26 @@ mod tests {
 
     fn is_question(event: &crate::run::RunEvent) -> bool {
         matches!(event, crate::run::RunEvent::Escalation { reason, .. } if reason.contains("test_a#_login"))
+    }
+
+    #[tokio::test]
+    async fn a_check_that_hangs_now_and_then_is_repaired_too() {
+        let kit = Kit::new().await;
+        let last = "==> e2e tests\n[still running when the time was over: python3 -m pytest (883 s, computing for 2)]";
+        note(&kit, "HANGS: ci", json!({"passed": 1, "said": last})).await;
+        go(&kit.ctx, now_ms()).await.unwrap();
+        assert!(tasks(&kit).await.is_empty(), "once the worker may have been busy");
+        note(&kit, "HANGS: ci", json!({"passed": 2})).await;
+        go(&kit.ctx, now_ms()).await.unwrap();
+        let made = tasks(&kit).await;
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].title, "Repair what makes the check `ci` hang by chance");
+        let says = &made[0].data.description;
+        assert!(says.contains("computing for 2") && says.contains("faulthandler_timeout"), "{says}");
+        note(&kit, LOGIN, json!({"passed": 2})).await;
+        go(&kit.ctx, now_ms()).await.unwrap();
+        let says = &tasks(&kit).await[1].data.description;
+        assert!(says.contains(LOGIN) && !says.contains("HANGS"), "a test that fails is told as ever: {says}");
     }
 
     #[tokio::test]

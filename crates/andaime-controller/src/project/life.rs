@@ -63,6 +63,13 @@ impl ProjectRegistry {
         self.want(id, true).await
     }
 
+    /// Takes the open cards of the project's current run off the desk, saying why, and keeps them
+    /// in history. Returns how many were closed.
+    async fn close_current_cards(&self, id: &str, why: &str) -> Result<usize, StoreError> {
+        let Some(run) = self.shared.store.open_run(id).await? else { return Ok(0) };
+        self.shared.store.close_cards(run.id, why).await
+    }
+
     /// Starts what ran when the controller stopped (see the module's docs), one after another: a
     /// done current run is kept as a stopped (`done`) runtime. One that cannot start is recorded and
     /// shown as such, and stops neither the others nor the controller.
@@ -254,6 +261,7 @@ impl ProjectRegistry {
     /// The project is missing.
     pub async fn stop(&self, id: &str) -> Result<(), ProjectError> {
         let _turn = self.turn(id).await?;
+        self.close_current_cards(id, crate::run::desk::PROJECT_STOPPED).await?;
         self.want(id, false).await?;
         self.edit(id, |e| e.failed = None);
         self.stop_runtime_locked(id).await
@@ -267,11 +275,39 @@ impl ProjectRegistry {
     pub async fn archive(&self, id: &str) -> Result<(), ProjectError> {
         let _turn = self.turn(id).await?;
         self.stop_runtime_locked(id).await?;
+        self.close_current_cards(id, crate::run::desk::PROJECT_ARCHIVED).await?;
         self.want(id, false).await?;
         self.shared.store.update_project_state(id, ProjectState::Archived).await?;
         self.edit(id, |e| (e.state, e.phase, e.failed) = (ProjectState::Archived, None, None));
         self.bump_changes();
         self.rest_agents(id).await
+    }
+
+    /// Takes the cards of runs that are not active off the owner's desk: finished or paused runs
+    /// (keeping only the owner's look at an outcome), runs a newer one replaced, archived or
+    /// paused projects, and projects with no runtime. Returns how many cards were closed.
+    ///
+    /// # Errors
+    /// The store failed.
+    pub async fn tidy_desk_cards(&self) -> Result<usize, StoreError> {
+        let store = &self.shared.store;
+        let mut closed = crate::run::desk::close_stale_cards(store).await?;
+        for project in store.list_projects().await? {
+            if self.runtime(&project.id).is_some() {
+                continue;
+            }
+            let starting = self.entry(&project.id).is_ok_and(|e| e.phase == Some(ProjectStatus::Starting));
+            if starting {
+                continue;
+            }
+            let Some(run) = store.open_run(&project.id).await? else { continue };
+            // Done runs keep only the owner's look at an outcome (already handled above).
+            if run.is_done() {
+                continue;
+            }
+            closed += store.close_cards(run.id, crate::run::desk::PROJECT_STOPPED).await?;
+        }
+        Ok(closed)
     }
 
     /// Removes the containers of the agents of a project that was archived, which would run on for
@@ -327,6 +363,7 @@ impl ProjectRegistry {
             self.stop_runtime_locked(id).await?;
         }
         // The explicit action ends any open current run and opens a fresh one, then starts it.
+        self.close_current_cards(id, crate::run::desk::RUN_REPLACED).await?;
         self.shared.store.new_run(id).await?;
         self.start_locked(id, true).await?;
         self.want(id, true).await

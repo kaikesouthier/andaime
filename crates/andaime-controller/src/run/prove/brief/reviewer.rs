@@ -1,6 +1,6 @@
 //! What the one who approves a test is told.
 
-use super::{contract, files, programs, with_names};
+use super::{contract, files, head, programs, with_names};
 use crate::run::prove::Recipe;
 use crate::run::prove::draft::{Draft, folder};
 use andaime_store::OutcomeRow;
@@ -8,14 +8,16 @@ use std::fmt::Write as _;
 
 /// So many of the things asked for before does the next reader of a test see.
 const SHOWN_ASKED: usize = 12;
+/// So much of what its writer says to that.
+const ANSWER_CHARS: usize = 1_500;
 
 /// What the one who approves a test is told. `report`: what came of trying it. `asked`: what was asked
-/// for when it was sent back before, the newest last.
+/// for when it was sent back before, the newest last. `says`: what its writer says now that it is done.
 pub(in crate::run::prove) fn for_reviewer(
     row: &OutcomeRow,
     draft: &Draft,
     (now, machines): (Option<&Recipe>, &[String]),
-    (report, asked): (&str, &[&str]),
+    (report, asked, says): (&str, &[&str], &str),
 ) -> String {
     let shown = contract(&with_names(row, &draft.names));
     let mut s = format!(
@@ -28,7 +30,7 @@ pub(in crate::run::prove) fn for_reviewer(
     s.push_str(&started(draft, now));
     s.push_str(&tried(&folder(&row.id), draft, report));
     s.push_str(&to_judge(machines.first()));
-    s.push_str(&sent_back(asked));
+    s.push_str(&sent_back(asked, says));
     s
 }
 
@@ -103,31 +105,43 @@ fn to_judge(machine: Option<&String>) -> String {
          (check the two or three that matter most in the workspace), prescribe how the inside works, or demand what only \
          a test would use: a button that plays a crash, an address that runs commands on a customer's server. Built, that \
          is a hole in the product.\n\
-         - **A stand-in is too kind**: it accepts what the real service refuses, or it was made from this project's own \
-         client. Its file names the public description it follows; look there (`web_fetch`) if something seems off.\n\
+         - **A stand-in is not like the real service**: it accepts what that refuses, answers at addresses that no real \
+         one has, so that an honest product could never use it, or was made from this project's own client. Its file \
+         names the public description it follows; look there (`web_fetch`) if something seems off.\n\
          - **A stand-in plays what the product starts itself**, such as a game server, or a part of the product. An honest \
          product starts the thing and never asks one that runs already. It has to be a program in `stand-ins/bin/` under \
          the real one's name: the product finds that first in `PATH`, and it notes in `$RUN` how it was started.\n\
-         - **The faults miss the point**: the ones that would hurt a customer most in this outcome are not among them.\n\
+         - **The faults miss the point**: the ones that would hurt a customer most in this outcome are not among them, or \
+         something that a step says is broken by none of them (\"in 10 seconds and under 150 MB\", with slow ones only): then \
+         the test may not even look at it.\n\
          - **The recipe is made easier than real use**: a debug or test mode, a check switched off.\n\
          - **It treats the pretend product differently** from the real one, or stops programs in another way than with \
          `robot.switch_off`: what it was tried on then says nothing.\n\
          - What it tells a builder when it fails gives away the run's values or how it checks behind the product's back, \
          or is too little to act on.\n{machine}\n\
-         Name everything you find now: it is sent back only a few times. Style is no reason. Approve a test you would \
+         What the product does not have today is no reason: a page, an address or a field of the steps and the names \
+         that is not in its source yet is what builders make until this test passes. Name everything else you find now: \
+         it is sent back only a few times. Style is no reason. Approve a test you would \
          trust, even if you would have written it differently. Then call `verdict` once."
     )
 }
 
-/// What it was sent back for before, if it was.
-fn sent_back(asked: &[&str]) -> String {
+/// What it was sent back for before, if it was, and what its writer says to that.
+fn sent_back(asked: &[&str], says: &str) -> String {
     let latest = asked.get(asked.len().saturating_sub(SHOWN_ASKED)..).unwrap_or_default();
     if latest.is_empty() {
         return String::new();
     }
     let list: Vec<String> = latest.iter().map(|asked| format!("- {}", asked.trim().replace('\n', "\n  "))).collect();
+    let says = match says.trim() {
+        "" => String::new(),
+        says => format!(
+            "Its writer says now:\n\n> {}\n\nWhere that shows that a reason was mistaken, it counts no more. ",
+            head(says, ANSWER_CHARS).replace('\n', "\n> ")
+        ),
+    };
     format!(
-        "\n\n## It was sent back before\n\nFor this, the newest last:\n\n{}\n\nSee whether that is mended. Ask for \
+        "\n\n## It was sent back before\n\nFor this, the newest last:\n\n{}\n\n{says}See whether that is mended. Ask for \
          something new only if the test would be wrong without it, and never for the opposite of what was asked for.",
         list.join("\n")
     )

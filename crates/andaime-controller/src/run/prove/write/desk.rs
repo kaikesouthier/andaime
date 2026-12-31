@@ -3,9 +3,9 @@
 use super::try_test::{Tried, tried};
 use super::why;
 use crate::run::RunCtx;
-use crate::run::prove::doubt::Doubt;
-use crate::run::prove::{Proof, Recipe, Standing, beside, draft, needed, script, standing, wave};
-use andaime_store::{OutcomeRow, ProofResult, StoreError};
+use crate::run::prove::doubt::{Doubt, says_it_is_right};
+use crate::run::prove::{Proof, Recipe, Standing, beside, draft, needed, ready, script, standing, wave};
+use andaime_store::{OutcomeRow, ProofResult, StoreError, TaskState};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ pub(super) struct Desk {
     work: Vec<String>,
     /// How far each came the last time its test ran, where any step worked.
     pub(super) green: BTreeMap<String, Came>,
-    /// What an earlier task left, where there is no proof yet.
+    /// What an earlier task left since the proof was kept, or where there is none.
     pub(super) begun: Option<Begun>,
 }
 
@@ -59,19 +59,32 @@ pub(super) struct Begun {
 }
 
 impl Begun {
-    /// The last one of `row`, if any.
-    pub(super) async fn of(ctx: &RunCtx, row: &OutcomeRow) -> Result<Option<Self>, StoreError> {
+    /// The last one of `row`, if any. Where it has the test `kept`, that is a later one that was to take its place.
+    ///
+    /// Seen live: one test was mended to the end five times in three days, and each time it was given back over
+    /// something else. Every mender began with the old one, for nobody told them of the others.
+    async fn of(
+        ctx: &RunCtx,
+        row: &OutcomeRow,
+        (kept, recipe): (Option<&Proof>, Option<&Recipe>),
+    ) -> Result<Option<Self>, StoreError> {
+        let since = match kept {
+            Some(_) => ctx.store.proof_kept_at(&row.project, &row.id).await?.unwrap_or(i64::MAX),
+            None => 0,
+        };
         let mut tasks = ctx.store.outcome_tasks(ctx.run_id, &row.id).await?;
-        tasks.retain(|t| t.writes_test().is_some() && !t.state.is_open());
+        tasks.retain(|t| t.writes_test().is_some() && !t.state.is_open() && t.state != TaskState::Merged);
         tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
         let dropped = ctx.store.dropped_proof(&row.project, &row.id).await?;
         for task in tasks {
-            if dropped.as_ref().is_some_and(|(at, _)| *at > task.updated_at) {
+            if since > task.updated_at || dropped.as_ref().is_some_and(|(at, _)| *at > task.updated_at) {
                 break;
             }
-            let Tried { files, asked, .. } = tried(ctx, &task.id).await?;
-            if !files.is_empty() {
-                return Ok(Some(Self { why: why(&task), task: task.id, files, asked }));
+            let Tried { files, asked, changed, warned, .. } = tried(ctx, &task.id).await?;
+            let why = why(&task);
+            let other = changed.unwrap_or_else(|| is_changed(row, (kept, recipe), &files));
+            if !files.is_empty() && other && !(warned && says_it_is_right(&why)) {
+                return Ok(Some(Self { why, task: task.id, files, asked }));
             }
         }
         let Some((_, body)) = dropped else { return Ok(None) };
@@ -84,6 +97,15 @@ impl Begun {
             asked: Vec::new(),
         }))
     }
+}
+
+/// Whether a writer's `files` say something else than the test that `row` has.
+fn is_changed(
+    row: &OutcomeRow,
+    (kept, recipe): (Option<&Proof>, Option<&Recipe>),
+    files: &BTreeMap<String, String>,
+) -> bool {
+    kept.is_none_or(|proof| draft::of_proof(recipe, (row, proof)) != *files)
 }
 
 impl Desk {
@@ -113,12 +135,17 @@ impl Desk {
         others.sort_by_key(|(o, _)| {
             (!kin.contains(&o.id), !row.data.all_needs().any(|need| needed(need).0 == o.id), o.rank)
         });
-        let begun = if proof.is_none() { Begun::of(ctx, &row).await? } else { None };
+        let recipe = crate::run::prove::recipe(ctx).await?;
+        let begun = Begun::of(ctx, &row, (proof.as_ref(), recipe.as_ref().map(|(_, recipe)| recipe))).await?;
         let anew = doubt.anew().filter(|_| !wrong.is_empty());
         let starts = doubt.starts && !wrong.is_empty();
-        let recipe = crate::run::prove::recipe(ctx).await?;
         let fixed = if proof.is_none() && work.is_empty() { wave::says_start(ctx).await? } else { None };
         Ok(Some(Self { row, recipe, fixed, proof, said, wrong, starts, anew, others, work, green, begun }))
+    }
+
+    /// Whether a writer's `files` say something else than the test there is.
+    pub(super) fn is_changed(&self, files: &BTreeMap<String, String>) -> bool {
+        is_changed(&self.row, (self.proof.as_ref(), self.recipe()), files)
     }
 
     pub(super) fn recipe(&self) -> Option<&Recipe> {
@@ -157,6 +184,7 @@ impl Desk {
         loop {
             let shown = self.others.get(..n).unwrap_or_default();
             let mut files = draft::given(self.recipe(), shown, mend);
+            files.extend(ready::files(&self.row, draft::GIVEN));
             files.extend(self.begun.iter().flat_map(|begun| begun.files.clone()));
             if n == 0 || size(&files) <= crate::run::prove::MAX_PACKED_BYTES {
                 return (files, shown.iter().map(|(row, _)| row.id.clone()).collect());

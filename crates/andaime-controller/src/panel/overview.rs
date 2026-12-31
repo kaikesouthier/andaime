@@ -5,7 +5,7 @@ use super::{DemoQuery, PanelState, signed_in};
 use crate::auth::policy::*;
 use crate::auth::{Auth, Principal, Via};
 use crate::overview::{Overview, demo};
-use andaime_store::GlobalRole;
+use andaime_store::{GlobalRole, ProjectRole};
 use axum::Json;
 use axum::extract::{Query, State};
 use std::collections::HashMap;
@@ -43,6 +43,12 @@ async fn overview_now(st: &PanelState, project: &str, demo_mode: bool, via: Via)
     Ok(overview.with_spend(spend))
 }
 
+/// What a caller with `role` globally and `project_role` in the project may see: global permissions
+/// stay global-only, while project permissions also come from their project membership.
+fn may_see(role: GlobalRole, project_role: Option<ProjectRole>, permission: Permission) -> bool {
+    global_role_grants(role, permission) || project_role.is_some_and(|project| project_role_grants(project, permission))
+}
+
 /// The Overview as this caller may see it: a project's member gets neither the machine's events
 /// nor what its accounts spend.
 pub(crate) async fn overview_for(
@@ -52,7 +58,8 @@ pub(crate) async fn overview_for(
     principal: &Principal,
 ) -> Result<Overview, ApiError> {
     let whole = overview_now(st, project, demo_mode, principal.via).await?;
-    Ok(whole.seen_by(|p| global_role_grants(principal.global_role, p)))
+    let project_role = principal.role_in(project);
+    Ok(whole.seen_by(|p| may_see(principal.global_role, project_role, p)))
 }
 
 /// Each project's Overview as last built, shared by its live sockets: ten open tabs cost one
@@ -69,15 +76,15 @@ struct BuiltOverview {
 }
 
 impl OverviewCache {
-    /// The Overview for a caller signed in by `via` as `role`, and when its build began: the last one built
-    /// if it is younger than `life` and not older than `since`. One caller builds, the others wait
-    /// for its copy.
+    /// The Overview for a caller signed in by `via`, as `role` globally and `project_role` in the
+    /// project, and when its build began: the last one built if it is younger than `life` and not
+    /// older than `since`. One caller builds, the others wait for its copy.
     pub(super) async fn get(
         &self,
         st: &PanelState,
         project: &str,
         demo_mode: bool,
-        (via, role): (Via, GlobalRole),
+        (via, role, project_role): (Via, GlobalRole, Option<ProjectRole>),
         since: Option<Instant>,
         life: Duration,
     ) -> Result<(Instant, Overview), ApiError> {
@@ -100,7 +107,7 @@ impl OverviewCache {
         let mut data = built.data.clone();
         // All that differs between two callers: how they signed in, and what they may see.
         data.controller.signed_in = signed_in(via);
-        Ok((built.at, data.seen_by(|p| global_role_grants(role, p))))
+        Ok((built.at, data.seen_by(|p| may_see(role, project_role, p))))
     }
 }
 

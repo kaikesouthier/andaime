@@ -231,10 +231,11 @@ impl PlanRequest {
         (self.is_fill() || self.is_unblock()) && self.expires_at.is_some_and(|at| at < now)
     }
 
-    /// The reason shown at the top of the packet, including the enforced budget.
+    /// The reason shown at the top of the packet, including the enforced budget. A reason longer
+    /// than [`REASON_CHARS`] is cut there; the structured request that follows it stays whole.
     #[must_use]
     pub fn display_reason(&self) -> String {
-        let reason = self.reason.trim();
+        let reason = bounded_reason(self.reason.trim());
         match &self.kind {
             PlanKind::Fill { cluster } => format!(
                 "{reason}\n\nStructured plan request: Fill for cluster `{cluster}`. Your request budget: add at \
@@ -265,9 +266,26 @@ impl PlanRequest {
             PlanKind::OverseerReplan if self.max_tasks > 0 => {
                 format!("{reason}\n\nAdd at most {} task(s) for it in this session.", self.max_tasks)
             }
-            PlanKind::Initial | PlanKind::OverseerReplan => reason.to_owned(),
+            PlanKind::Initial | PlanKind::OverseerReplan => reason,
         }
     }
+}
+
+/// The most characters of a request's reason that a packet shows; the structured request that
+/// follows it always stays whole.
+pub(super) const REASON_CHARS: usize = 4_000;
+/// What stands where the rest of a longer reason was.
+const REASON_LEFT_OUT: &str = "\n… (the rest of the request is left out)";
+
+/// `reason` in at most [`REASON_CHARS`] characters, so a long request cannot grow the packet
+/// past its budget.
+fn bounded_reason(reason: &str) -> String {
+    if reason.chars().count() <= REASON_CHARS {
+        return reason.to_owned();
+    }
+    let mut out: String = reason.chars().take(REASON_CHARS).collect();
+    out.push_str(REASON_LEFT_OUT);
+    out
 }
 
 /// The planner's turn priority: audits/overseer keep Control while healthy; Fill/Unblock

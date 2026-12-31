@@ -54,13 +54,21 @@ impl PoolBalancer {
     ) -> Result<(ScaleOutcome, Option<PoolSnapshot>), PoolError> {
         // Read what may fail before advancing the cooldown: headroom reads, the pure
         // plan, and the store actions. `last_scale` moves only after they succeed.
-        let view = self.scale_view(seen).await?;
-        let plan = {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            plan_scale(&view, &self.ctx.settings.pool, now, &mut state)
+        // Other runs place their agents under the hub's placement lock; hold it from the
+        // room snapshot through creating the extras, so a placement cannot take the last
+        // free slot in between. First come, first served: a run due at the same time finds
+        // the shared room taken and waits for its next due pass.
+        let (view, outcome) = {
+            let _placing = self.ctx.hub.placing().await;
+            let view = self.scale_view(seen).await?;
+            let plan = {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                plan_scale(&view, &self.ctx.settings.pool, now, &mut state)
+            };
+            log_evaluation(&plan, &view.capacity);
+            let outcome = self.apply(plan).await?;
+            (view, outcome)
         };
-        log_evaluation(&plan, &view.capacity);
-        let outcome = self.apply(plan).await?;
         let mut after = None;
         if outcome.acted() {
             // Re-gather after applying so the event and returned snapshot report the

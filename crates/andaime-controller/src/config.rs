@@ -265,6 +265,7 @@ impl Config {
                 format!("`{name}` is no AI server and no model of the roles: {there}"),
             ));
         }
+        roles::validate_own_worker_tie(p)?;
         if p.roles.is_some() || !p.project.ai_only.is_empty() {
             self.validate_roles_for(&self.roles_of(p))?;
         }

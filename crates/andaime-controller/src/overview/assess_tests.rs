@@ -1,6 +1,7 @@
 //! Which numbers are a fault, how bad it is, and what is said about it.
 
 use super::*;
+use crate::overview::IssueSeverity;
 use crate::overview::MINUTE_MS;
 use crate::overview::attention::{health_attention, health_limit};
 use crate::overview::inputs::{AgentStats, GateStats, PassedOver, Standstill, WorkStats, WorkerCapacity};
@@ -185,6 +186,11 @@ fn what_a_healthy_run_does_all_day_is_no_alarm() {
     let full = assess(&HealthInputs { workers, ..healthy_inputs() });
     assert_eq!(issue_ids(&full), [("worker_disk_low", IssueSeverity::Warn)]);
     assert!(full.issues[0].detail.starts_with("worker-2: 5 GB free."), "{}", full.issues[0].detail);
+    // It says what the disk runs out of: space free is no help on one that takes no more files.
+    let space = andaime_proto::Load { disk_free_mb: 5 * 1024, disk_total_mb: 148 * 1024, ..Default::default() };
+    assert_eq!(super::super::inputs::room_left(&space), "5 GB free");
+    let files = andaime_proto::Load { disk_free_files: 353_759, disk_total_files: 9_822_208, ..space };
+    assert_eq!(super::super::inputs::room_left(&files), "room for only 353 thousand more files, with 5 GB free");
 
     let gate = |supersedes_15m, merges_15m, batch| {
         let gate = GateStats { supersedes_15m, merges_15m, batch, cap: 3, ..GateStats::default() };

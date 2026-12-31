@@ -77,6 +77,12 @@ async fn the_best_priority_goes_first_then_the_longest_wait() {
     assert_eq!(s.snapshot().in_use, 0);
 }
 
+#[test]
+fn that_a_goal_is_missing_is_found_out_and_not_asked_for() {
+    let read = |name: &str| serde_json::from_value::<Priority>(name.into()).ok();
+    assert_eq!((read("path"), read("goal")), (Some(Priority::Path), None));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_long_wait_ages_into_a_better_priority() {
     let s = Scheduler::new("bulk", 1, Duration::from_secs(60));

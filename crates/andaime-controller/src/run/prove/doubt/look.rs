@@ -6,13 +6,22 @@ use crate::run::gate::{GateError, GateExec};
 use crate::run::prove::cause::Answer;
 use crate::run::prove::draft;
 use crate::run::prove::round::{Site, least_busy};
+use crate::run::verdict::VerdictTool;
 use crate::run::{RunCtx, repo};
+use andaime_agent::Role;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 /// The auditor has so long.
 const BUDGET: Duration = Duration::from_secs(900);
+
+/// What an auditor hears who calls the test wrong and speaks of nothing but the product.
+const WHICH: &str = "`send_back` says here that the test is wrong, and none of your reasons names one of its files: they \
+                     speak of the product. Does the product not do what the steps promise? Then the test is right to \
+                     refuse it: call `verdict` with `approve`, and say in `remarks` what the product lacks. Is the test \
+                     wrong all the same, or a command by which the product is started? Then say in which of the test's \
+                     files, or in which command, and how it has to be mended.";
 
 /// What came of a look.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +48,13 @@ pub(in crate::run::prove) struct Look {
     pub commit: String,
     /// The worker and the folder of the checkout. `None`: the least busy, and one of its own.
     pub place: Option<(String, String)>,
+}
+
+/// What a reason has in it that is about the test in `files`: one of its files, or where they lie.
+fn of_the_test(files: &BTreeMap<String, String>) -> Vec<String> {
+    let own = files.keys().filter_map(|path| path.strip_prefix("test/"));
+    let places = ["test/", "given/", "stand-ins/", "pretend/", "robot.py", "recipe"];
+    own.chain(places).map(str::to_owned).collect()
 }
 
 impl Look {
@@ -85,10 +101,12 @@ impl Look {
                 must_see: false,
                 web: false,
                 standards: None,
+                role: Role::Doubt,
                 budget: BUDGET,
                 asker: None,
             };
-            let (audit, remarks) = judge_and_remark(ctx, &self.exec, question, &ctx.shutdown).await;
+            let verdict = VerdictTool::of_change(Vec::new()).about(of_the_test(&self.files), WHICH.to_owned());
+            let (audit, remarks) = judge_and_remark(ctx, &self.exec, question, verdict, &ctx.shutdown).await;
             Ok(match audit {
                 Audit::SendBack(reasons) => Found::Wrong(reasons),
                 Audit::Approve => Found::Right(remarks),

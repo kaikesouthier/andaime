@@ -1,11 +1,13 @@
 //! How much may be under way at once: in the gate, in a cluster and in the plan.
 
-use crate::config::MAX_GATE_PARALLELISM;
-use crate::run::RunSettings;
+use crate::config::{MAX_GATE_PARALLELISM, MAX_GATE_PER_WORKER};
+use crate::run::{RunCtx, RunSettings};
 use andaime_agent::Role;
 use andaime_store::RecoveryLimits;
 
-/// Default maximum open gate entries (queued + checking); 0 means `max(2, 2 * parallelism)`.
+/// The most attempts one batch may hold (`gate_batch_size` is validated 1..=8).
+const MAX_GATE_BATCH_SIZE: u32 = 8;
+/// Default maximum open gate entries (queued + checking); 0 means `max(2, 2 * parallelism * batch_size)`.
 pub const DEFAULT_GATE_QUEUE_LIMIT: u32 = 0;
 /// Default maximum build tasks in `Running + Gate + SentBack`; 0 means `queue_limit + parallelism`, and the
 /// project's builders on top.
@@ -47,6 +49,15 @@ pub const DEFAULT_PAUSED_REPAIR_AFTER_MS: i64 = 30_000;
 pub struct FlowLimits {
     /// `gate_parallelism` from the run settings (1 to [`MAX_GATE_PARALLELISM`]).
     pub gate_parallelism: u32,
+    /// `gate_batch_size` from the run settings (1 to 8): how many ready gate attempts may land
+    /// together. 1 means unbatched.
+    pub gate_batch_size: u32,
+    /// `gate_per_worker` from the run settings (1 to [`MAX_GATE_PER_WORKER`]): how many gate
+    /// attempts one worker may check at once.
+    pub gate_per_worker: u32,
+    /// Effective gate concurrency when the eligible workers are known:
+    /// `min(gate_parallelism, eligible_workers * gate_per_worker)`. 0 means not computed.
+    pub gate_effective_cap: u32,
     /// Maximum open gate entries (`queued + checking`); 0 = automatic.
     pub gate_queue_limit: u32,
     /// Maximum build tasks in `Running + Gate + SentBack`; 0 = automatic.
@@ -91,6 +102,9 @@ impl Default for FlowLimits {
     fn default() -> Self {
         Self {
             gate_parallelism: 1,
+            gate_batch_size: 1,
+            gate_per_worker: 1,
+            gate_effective_cap: 0,
             gate_queue_limit: DEFAULT_GATE_QUEUE_LIMIT,
             gate_wip_limit: DEFAULT_GATE_WIP_LIMIT,
             builders: 0,
@@ -121,6 +135,9 @@ impl FlowLimits {
         let f = settings.flow;
         Self {
             gate_parallelism: settings.gate_parallelism.clamp(1, MAX_GATE_PARALLELISM),
+            gate_batch_size: settings.gate_batch_size.clamp(1, MAX_GATE_BATCH_SIZE),
+            gate_per_worker: settings.gate_per_worker.clamp(1, MAX_GATE_PER_WORKER),
+            gate_effective_cap: 0,
             gate_queue_limit: f.gate_queue_limit,
             gate_wip_limit: f.gate_wip_limit,
             builders: builders(settings),
@@ -142,13 +159,49 @@ impl FlowLimits {
         }
     }
 
-    /// The effective maximum number of open gate entries (queued + checking).
+    /// The limits of `ctx`'s run: [`FlowLimits::for_settings`], with the gate concurrency capped
+    /// by the live workers that can host its merge gate now.
+    #[must_use]
+    pub fn for_run(ctx: &RunCtx) -> Self {
+        let live = ctx.hub.live_workers();
+        let eligible = crate::run::gate::eligible_count(&live, &ctx.settings);
+        Self::for_settings(&ctx.settings).with_eligible_workers(eligible)
+    }
+
+    /// The gate batch size in effect (`gate_batch_size` clamped to 1..=8).
+    #[must_use]
+    pub fn batch_size(&self) -> u32 {
+        self.gate_batch_size.clamp(1, MAX_GATE_BATCH_SIZE)
+    }
+
+    /// The effective gate concurrency: the configured parallelism capped by the eligible
+    /// workers' room when that is known.
+    #[must_use]
+    pub fn effective_cap(&self) -> u32 {
+        let configured = self.gate_parallelism.clamp(1, MAX_GATE_PARALLELISM);
+        if self.gate_effective_cap == 0 { configured } else { self.gate_effective_cap.clamp(1, configured) }
+    }
+
+    /// These limits with the gate concurrency capped by `eligible_workers` as the gate scheduler
+    /// admits it: `min(gate_parallelism, max(1, eligible_workers * gate_per_worker))`.
+    #[must_use]
+    pub fn with_eligible_workers(mut self, eligible_workers: u32) -> Self {
+        let configured = self.gate_parallelism.clamp(1, MAX_GATE_PARALLELISM);
+        let per_worker = self.gate_per_worker.clamp(1, MAX_GATE_PER_WORKER);
+        let room = eligible_workers.saturating_mul(per_worker).max(1);
+        self.gate_effective_cap = configured.min(room);
+        self
+    }
+
+    /// The effective maximum number of open gate entries (queued + checking): a round in flight
+    /// (`parallelism * batch_size`) plus a waiting buffer of the same size.
     #[must_use]
     pub fn queue_limit(&self) -> u32 {
         if self.gate_queue_limit > 0 {
             self.gate_queue_limit
         } else {
-            (self.gate_parallelism.clamp(1, MAX_GATE_PARALLELISM)).saturating_mul(2).max(2)
+            let parallelism = self.gate_parallelism.clamp(1, MAX_GATE_PARALLELISM);
+            parallelism.saturating_mul(self.batch_size()).saturating_mul(2).max(2)
         }
     }
 

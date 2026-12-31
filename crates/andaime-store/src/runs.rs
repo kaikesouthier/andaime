@@ -36,6 +36,13 @@ impl RunRow {
     pub fn is_done(&self) -> bool {
         self.done_at.is_some()
     }
+
+    /// Whether the run is at work now: not done, not paused by the owner, and not replaced by a
+    /// newer run of its project. Only an active run offers its cards on the desk.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.done_at.is_none() && !self.paused && self.ended_at.is_none()
+    }
 }
 
 /// How many agents of a run are in one cluster and state.

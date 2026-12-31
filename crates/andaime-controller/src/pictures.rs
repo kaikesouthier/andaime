@@ -258,6 +258,14 @@ impl Provider for ShowPictures {
         self.inner.pace(model)
     }
 
+    fn sends_reasoning(&self) -> bool {
+        self.inner.sends_reasoning()
+    }
+
+    fn stream_capacity(&self) -> Option<u32> {
+        self.inner.stream_capacity()
+    }
+
     async fn stream(&self, mut req: ChatRequest, cancel: CancellationToken) -> Result<EventStream, ProviderError> {
         self.load(&mut req).await;
         self.inner.stream(req, cancel).await

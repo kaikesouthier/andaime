@@ -65,8 +65,9 @@ pub trait Journal: Send + Sync {
     async fn bad_turns(&self, bad: &[Bad], resolution: Resolution);
     /// Tokens a request for `role` used (a turn, good or bad, or a compaction summary), for
     /// budgets and the panel: what the provider reported or, when it reported nothing, the most
-    /// the request can have cost (its [`Ceiling`]).
-    async fn usage(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage);
+    /// the request can have cost (its [`Ceiling`]); under the selected provider `key`, if one
+    /// served it.
+    async fn usage(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage);
     /// What the agent is doing now.
     async fn activity(&self, activity: Activity<'_>);
     /// The answer streaming in now, for watching the agent think. Called for every delta, so it

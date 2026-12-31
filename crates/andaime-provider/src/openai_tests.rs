@@ -70,3 +70,24 @@ fn loopback_hosts_are_told_from_remote_ones() {
     assert!(!loopback("http://192.168.1.10/v1") && !loopback("http://example.com/v1"));
     assert!(!loopback("http://localhost.example.com/v1"));
 }
+
+#[test]
+fn only_a_thinking_mode_tool_choice_refusal_is_retried() {
+    let status =
+        |status: u16, message: &str| ProviderError::Status { status, message: message.into(), retry_after: None };
+    for message in [
+        "Thinking mode does not support the tool_choice parameter.",
+        "tool_choice is not supported in thinking mode",
+        "For reasoning models, tool_choice is not supported",
+    ] {
+        assert!(refuses_tool_choice(&status(400, message)), "{message}");
+    }
+    for error in [
+        status(400, "Invalid tool_choice: unknown function"),
+        status(400, "invalid request"),
+        status(422, "tool_choice is not supported in thinking mode"),
+        status(500, "tool_choice failed in thinking mode"),
+    ] {
+        assert!(!refuses_tool_choice(&error), "{error}");
+    }
+}

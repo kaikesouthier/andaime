@@ -149,7 +149,9 @@ pub(in crate::run::prove) fn for_second_look(
          ## Judge\n\nRead what the test does in step {step}, and before it as far as that matters, value by value. Then \
          follow the same way through the source: the page, what it sends, what answers, and where it is stored. Where \
          above stands what the test asked last and what came back, or what its programs printed, begin there: a test that says `not found` about an \
-         answer that has the thing under another name looks in the wrong place.\n\n\
+         answer that has the thing under another name looks in the wrong place. Where above stands what the product asked \
+         outside services and what they answered, compare that with what the source looks for: a product that waits for \
+         a word which the service never says is wrong.\n\n\
          - **The test is wrong** when an honest product, made by somebody who read only the steps and the names, gets \
          the same result. It types what a field or the backend rightly refuses, such as a name where an e-mail address \
          belongs. It looks for something that is neither in the steps nor in the names, demands one wording where \

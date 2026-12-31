@@ -17,6 +17,8 @@ pub(super) struct Book {
     pub(super) broke: BTreeMap<String, i64>,
     /// What main said, the newest last.
     pub(super) said: Vec<Said>,
+    /// The outcomes that worked on main and failed there while a batch was tried, and when.
+    pub(super) doubted: BTreeMap<String, i64>,
 }
 
 /// Where a trial goes on. After a restart it asks for the same calls again, and the worker's journal answers
@@ -37,6 +39,17 @@ pub(super) struct At {
     pub(super) recipe: u32,
     /// The version of each outcome's test.
     pub(super) tests: BTreeMap<String, u32>,
+    /// The places on other workers that help with it.
+    pub(super) beside: Vec<Beside>,
+}
+
+/// A place on another worker that helps with a trial.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Beside {
+    pub(super) worker: String,
+    pub(super) dir: String,
+    pub(super) ids: String,
 }
 
 /// What a main said of an outcome, or of being built ([`NOTHING`]).
@@ -55,6 +68,11 @@ pub(super) const NOTHING: (&str, u32) = ("", 0);
 
 /// Several batches write at once.
 static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The outcomes that failed on main while a batch was tried, and when. A look at main that is newer says how it is.
+pub(in crate::run::prove) async fn doubted(ctx: &RunCtx) -> Result<BTreeMap<String, i64>, StoreError> {
+    Ok(Book::of(ctx).await?.doubted)
+}
 
 fn key(run_id: i64) -> String {
     format!("kept.{run_id}")

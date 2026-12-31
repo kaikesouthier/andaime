@@ -5,7 +5,7 @@
 use super::Pages;
 use andaime_provider::{Limiter, LimiterSnapshot};
 use serde::Serialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -83,6 +83,44 @@ impl History {
     pub fn points(&self, account: &str) -> Vec<RatePoint> {
         self.accounts().get(account).map(|r| r.points.iter().copied().collect()).unwrap_or_default()
     }
+
+    /// The points of the limiters named `names` added into one series, oldest first: points of the
+    /// same minute have their `rps`, `used_rps` and `rate_limited` summed. A single name is the same
+    /// as [`points`](Self::points), so legacy and account-scope names keep working. At most [`KEEP`]
+    /// points are returned.
+    #[must_use]
+    pub fn points_of(&self, names: &[&str]) -> Vec<RatePoint> {
+        let accounts = self.accounts();
+        let mut names: Vec<&str> = names.to_vec();
+        names.sort_unstable();
+        names.dedup();
+        let rings: Vec<&Ring> = names.iter().filter_map(|name| accounts.get(*name)).collect();
+        match rings.as_slice() {
+            [] => Vec::new(),
+            [one] => one.points.iter().copied().collect(),
+            many => {
+                let mut by_at: BTreeMap<i64, RatePoint> = BTreeMap::new();
+                for ring in many {
+                    for point in &ring.points {
+                        by_at
+                            .entry(point.at)
+                            .and_modify(|sum| {
+                                sum.rps += point.rps;
+                                sum.used_rps += point.used_rps;
+                                sum.rate_limited = sum.rate_limited.saturating_add(point.rate_limited);
+                            })
+                            .or_insert(*point);
+                    }
+                }
+                let mut points: Vec<RatePoint> = by_at.into_values().collect();
+                if points.len() > KEEP {
+                    let skip = points.len() - KEEP;
+                    points.drain(..skip);
+                }
+                points
+            }
+        }
+    }
 }
 
 /// Samples `limiters` into the pages' history every [`EVERY`], until `shutdown`.
@@ -133,6 +171,22 @@ mod tests {
         assert_eq!(points.len(), KEEP);
         assert_eq!((points[0].at, points[KEEP - 1].at), (11 * 60_000, 40 * 60_000));
         assert!(points.iter().all(|p| (p.used_rps - 1.0).abs() < 1e-9));
+    }
+
+    #[test]
+    fn points_of_adds_limiters_of_one_account_together() {
+        let h = History::default();
+        h.record(0, &[snapshot("p/k1", 2.0, 100, 3), snapshot("p/k2", 2.0, 50, 0)]);
+        h.record(60_000, &[snapshot("p/k1", 1.6, 220, 5), snapshot("p/k2", 2.0, 110, 1), snapshot("other", 1.0, 0, 0)]);
+        assert_eq!(
+            h.points_of(&["p/k1", "p/k2"]),
+            [RatePoint { at: 60_000, rps: 3.6, used_rps: 3.0, rate_limited: 3 }],
+            "rates and 429s of both key limiters are added; no other limiter is"
+        );
+        assert_eq!(h.points_of(&["p/k1", "p/k1"]), h.points("p/k1"), "a name is counted once");
+        assert_eq!(h.points_of(&["p/k2"]), h.points("p/k2"), "one name is its own points as before");
+        assert_eq!(h.points_of(&["missing"]), []);
+        assert_eq!(h.points_of(&[]), []);
     }
 
     #[tokio::test]

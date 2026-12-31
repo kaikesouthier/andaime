@@ -1,9 +1,10 @@
 //! Outcomes tried beside the rounds.
 
 use super::super::loop_tests::Loop;
-use super::super::{Proof, kept, standing};
+use super::super::{Proof, kept, round, standing};
 use super::*;
 use crate::config::{Config, Env};
+use crate::git::MAIN;
 use crate::services::Services;
 use andaime_store::ProofRunRow;
 use std::collections::BTreeMap;
@@ -232,6 +233,42 @@ async fn what_somebody_waits_for_is_tried_at_once_and_the_round_leaves_it_out() 
     apart.ended("C", done, &mut failed).await.unwrap();
     assert!(go(&apart, &mut failed).await.is_empty());
     assert_eq!(under_way(&l.kit.ctx).await.unwrap(), Memory::new());
+}
+
+/// Seen live: one worker tried 22 outcomes one after another for 48 minutes, and the others had little to do.
+#[tokio::test]
+async fn what_takes_long_is_tried_for_the_round_where_there_is_room() {
+    let l = Loop::new(&["A", "B", "C", "D", "E"]).await;
+    let ctx = &l.kit.ctx;
+    let apart = Apart::new(ctx.clone(), Arc::clone(&l.bench) as Arc<dyn GateExec>).await.unwrap();
+    // All were tried on main as it is. E took a second, and the others minutes.
+    let commit = ctx.repos.rev("demo", MAIN).await.unwrap().unwrap();
+    let before = Round { commit, worker: "w-1".into(), recipe: 1, since: now_ms(), ..Round::default() };
+    for case in apart.prover.cases().await.unwrap() {
+        let green = Seen { green: 3, ..Seen::none(ProofResult::Green, String::new(), String::new()) };
+        let ms = if case.row.id == "E" { 1_000 } else { 90_000 };
+        apart.prover.found(&case, &before, ms, green).await.unwrap();
+    }
+    let failed = Failed::new();
+    *l.bench.more.lock().unwrap() = &["w-2", "w-3", "w-4"];
+    assert!(apart.due(&failed).await.unwrap().is_empty(), "no round goes on");
+
+    let round = Round { since: before.since + 1, now: Some(("A".into(), 1)), ..before };
+    let mut memory = round::memory(&ctx.store, ctx.run_id).await.unwrap();
+    memory.round = Some(round);
+    ctx.store.set_meta(&format!("prove.{}", ctx.run_id), &serde_json::to_string(&memory).unwrap()).await.unwrap();
+    *l.bench.more.lock().unwrap() = &[];
+    assert!(apart.due(&failed).await.unwrap().is_empty(), "the round has the only worker");
+    *l.bench.more.lock().unwrap() = &["w-2", "w-3", "w-4"];
+    let begun = apart.due(&failed).await.unwrap();
+    let begun: Vec<_> = begun.iter().map(|(case, round, _)| (&*case.row.id, &*round.worker)).collect();
+    assert_eq!(begun, [("B", "w-2"), ("C", "w-3")], "A is being tried, and D is left to the round");
+    assert!(apart.due(&failed).await.unwrap().is_empty());
+
+    // Somebody waits for E, and there is a place for that.
+    l.new_test("E", 40).await;
+    let begun = apart.due(&failed).await.unwrap();
+    assert_eq!(begun.iter().map(|(case, ..)| case.row.id.as_str()).collect::<Vec<_>>(), ["E"]);
 }
 
 /// What an older main showed is not kept over what a newer one did.

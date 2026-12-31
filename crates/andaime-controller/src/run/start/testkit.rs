@@ -23,7 +23,7 @@ impl Models for NoModels {
     fn routes(&self, role: ModelRole) -> Result<Routes, Unavailable> {
         Err(Unavailable::NotConfigured(role))
     }
-    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {}
+    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {}
     fn spend(&self) -> Vec<Spend> {
         Vec::new()
     }

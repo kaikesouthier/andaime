@@ -5,7 +5,10 @@ use crate::script::{Answer, Script, dropped_mid_call, finish, lazy, one};
 use crate::world::{Book, Host, route, run, run_with, spec};
 use andaime_agent::{Ctl, Ended, Journal, Role, Routes, Saved, Session, Spec, ToolHost};
 use andaime_core::{ChatRequest, FinishReason, StreamEvent, Usage, UsageRole};
-use andaime_provider::{Arrived, Ceiling, Lane, LimitedProvider, Limiter, Limits, Provider, ProviderError, UsageSink};
+use andaime_provider::{
+    Arrived, Ceiling, EventStream, Lane, LimitedProvider, Limiter, Limits, Provider, ProviderError, UsageSink,
+};
+use async_trait::async_trait;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
@@ -41,7 +44,7 @@ async fn turns_book_under_the_sessions_role_and_summaries_apart() {
 struct RoleSink(Mutex<Vec<UsageRole>>);
 
 impl UsageSink for RoleSink {
-    fn book(&self, role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {
+    fn book(&self, role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {
         self.0.lock().unwrap().push(role);
     }
 }
@@ -130,7 +133,7 @@ async fn an_abort_mid_request_books_the_most_the_request_can_cost() {
 struct UsageBook(Mutex<Vec<(UsageRole, Usage)>>);
 
 impl UsageSink for UsageBook {
-    fn book(&self, role: UsageRole, _provider: &str, _model: &str, usage: &Usage) {
+    fn book(&self, role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, usage: &Usage) {
         self.0.lock().unwrap().push((role, *usage));
     }
 }
@@ -218,4 +221,58 @@ async fn a_429_is_never_billed_and_the_retry_that_answers_is_booked_once() {
     assert!(sink.0.lock().unwrap().is_empty(), "the 429 was refused: not billed");
     let booked: Vec<Usage> = r.book.usage.lock().unwrap().iter().map(|(_, _, u)| *u).collect();
     assert_eq!(booked, [Usage { input_tokens: 100, output_tokens: 10, ..Usage::default() }]);
+}
+
+/// Behaves like a key pool: a successful stream names the key that served it on the caller.
+struct PoolLike {
+    inner: Arc<Script>,
+    key: &'static str,
+}
+
+#[async_trait]
+impl Provider for PoolLike {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    async fn stream(
+        &self,
+        req: ChatRequest,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<EventStream, ProviderError> {
+        let stream = self.inner.stream(req, cancel).await?;
+        if let Some(caller) = andaime_provider::caller() {
+            caller.set_key("driftwood", Some(self.key));
+        }
+        Ok(stream)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pool_answers_book_the_key_that_served_them_and_a_legacy_provider_none() {
+    for (keyed, expected) in [(Some("k2"), Some("k2")), (None, None)] {
+        let script = Script::new("driftwood", vec![finish("c1")]);
+        let provider: Arc<dyn Provider> = match keyed {
+            Some(key) => Arc::new(PoolLike { inner: Arc::clone(&script), key }),
+            None => Arc::clone(&script) as Arc<dyn Provider>,
+        };
+        let mut main = route(&script, "qwen", 8000);
+        main.provider = provider;
+        let routes = Routes { main, fallback: None, rescue: None, pool: Vec::new() };
+        let book = Arc::new(Book::default());
+        let session = Session::new(
+            spec(&[]),
+            routes,
+            Arc::new(Host::default()) as Arc<dyn ToolHost>,
+            Arc::clone(&book) as Arc<dyn Journal>,
+            Saved::new("task"),
+        );
+        let (_tx, mut rx) = mpsc::channel(1);
+        assert_eq!(session.run(&mut rx, &Ctl::default()).await, Ended::Finished);
+        assert_eq!(
+            *book.keys.lock().unwrap(),
+            [expected.map(str::to_owned)],
+            "the journal books under the pool key, and under no key for a legacy provider"
+        );
+    }
 }

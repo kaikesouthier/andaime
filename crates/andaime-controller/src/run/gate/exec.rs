@@ -123,7 +123,7 @@ fn pressure(load_avg: f32, cpus: u32) -> u32 {
 
 /// Whether a worker has more than twice as much to run as it can. A check there takes a multiple of its
 /// time, and fails for that alone.
-fn strained(load_avg: f32, cpus: u32) -> bool {
+pub(crate) fn strained(load_avg: f32, cpus: u32) -> bool {
     pressure(load_avg, cpus) > 200
 }
 
@@ -144,7 +144,7 @@ mod strain_tests {
 }
 
 /// Whether of `total` MB hardly any is left: what starts there next may be stopped for want of it.
-fn crowded(used: u64, total: u64) -> bool {
+pub(crate) fn crowded(used: u64, total: u64) -> bool {
     const TOO_MUCH: u64 = 75;
     total > 0 && used.saturating_mul(100) > TOO_MUCH.saturating_mul(total)
 }
@@ -170,9 +170,10 @@ pub enum CleanOutcome {
 /// The workers, as the gate needs them. Over the hub in the controller; faked in tests.
 #[async_trait]
 pub trait GateExec: Send + Sync {
-    /// Workers that can host the gate now: connected, not draining, with the repo tool.
+    /// Workers that can host the gate now: connected, not draining, with room on the disk, with the repo tool
+    /// (and gate sandboxes when the run has a sandbox plan).
     fn workers(&self) -> Vec<String>;
-    /// Workers that finished tasks can be cleared away from: also those that drain.
+    /// Workers that finished tasks can be cleared away from: also those that drain or are quarantined.
     fn tidied(&self) -> Vec<String> {
         self.workers()
     }

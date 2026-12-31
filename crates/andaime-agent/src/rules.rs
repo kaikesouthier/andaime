@@ -233,6 +233,25 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_path_with_a_hyphenated_folder_name_may_be_written() {
+        for (name, literal) in [
+            ("[id-1]", "id-1"),
+            ("[x-id]", "x-id"),
+            ("[slug-2]", "slug-2"),
+            ("[user-id-2]", "user-id-2"),
+            ("[x-1]", "x-1"),
+            ("[a-b-1]", "a-b-1"),
+        ] {
+            let start = format!("app/{name}/route.ts");
+            for lease in [start.clone(), format!("app/{name}/"), format!("app/{name}/**")] {
+                let r = rules(&[&lease]);
+                assert!(r.check("write", &json!({"path": start})).is_ok(), "{lease}");
+                assert!(r.check("write", &json!({"path": format!("app/{literal}/route.ts")})).is_err(), "{lease}");
+            }
+        }
+    }
+
+    #[test]
     fn without_a_workspace_nothing_is_checked() {
         let r = PathRules::new(None, &[]).unwrap();
         assert!(r.check("write", &json!({"path": "/anywhere"})).is_ok());

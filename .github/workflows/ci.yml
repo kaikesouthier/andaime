@@ -95,3 +95,4 @@ jobs:
           persist-credentials: false
       # shellcheck is on GitHub's runners already.
       - run: shellcheck -x scripts/*.sh deploy/*.sh examples/*/*.sh
+      - run: if [ -f scripts/publish.test.mjs ]; then node --test scripts/publish.test.mjs; fi

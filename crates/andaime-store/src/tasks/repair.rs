@@ -169,7 +169,7 @@ impl Store {
     /// * exhausted budgets or unfixable packets are escalated once.
     ///
     /// Tasks with open helpers, an outstanding repair request, a recent `paused_at` or an
-    /// existing escalation are left untouched.
+    /// existing escalation (including a gate hold) are left untouched.
     ///
     /// # Errors
     /// The data cannot be encoded, or the write failed.

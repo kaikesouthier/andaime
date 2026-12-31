@@ -24,6 +24,8 @@ pub(in crate::run::supervisor) struct SetupLink {
     pub(in crate::run::supervisor) calls: Mutex<Vec<NewExec>>,
     done: Mutex<HashMap<String, ToolOutput>>,
     pub(in crate::run::supervisor) fail_checkout_once: AtomicBool,
+    /// The next checkout fails because the worker's disk is full.
+    pub(in crate::run::supervisor) fail_checkout_disk_once: AtomicBool,
     pub(in crate::run::supervisor) pwd_missing_once: AtomicBool,
     pub(in crate::run::supervisor) pwd_always_error: Mutex<Option<String>>,
     pub(in crate::run::supervisor) status: Mutex<Option<Value>>,
@@ -76,7 +78,10 @@ impl WorkerLink for SetupLink {
         let action = exec.input.get("action").and_then(Value::as_str).unwrap_or_default();
         let out = match (exec.tool.as_str(), action) {
             ("repo", "checkout") => {
-                if self.fail_checkout_once.swap(false, Ordering::SeqCst) {
+                if self.fail_checkout_disk_once.swap(false, Ordering::SeqCst) {
+                    ToolOutput::error("fatal: No space left on device")
+                        .with_metadata(json!({"code": "fs_full", "worker_fault": true}))
+                } else if self.fail_checkout_once.swap(false, Ordering::SeqCst) {
                     ToolOutput::error(
                         "The worker stopped before this call finished. It was not run again, because a half-run \
                          call may already have changed files; check its effects before retrying.",
@@ -156,7 +161,7 @@ impl Models for NoModels {
         Err(Unavailable::NotConfigured(role))
     }
 
-    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _usage: &Usage) {}
+    fn usage(&self, _role: UsageRole, _provider: &str, _model: &str, _key: Option<&str>, _usage: &Usage) {}
 
     fn spend(&self) -> Vec<Spend> {
         Vec::new()

@@ -171,6 +171,37 @@ async fn a_retry_after_longer_than_the_limiter_pauses_is_returned_at_once() {
     assert_eq!((s.paused_ms, s.rps), (0, 2.0), "but the shared account limiter is not paused or cut");
 }
 
+/// Every fifth request was refused, and stood behind all others once more: it waited for sixteen minutes, not eight.
+#[tokio::test(start_paused = true)]
+async fn a_refused_request_does_not_wait_for_a_second_turn() {
+    let full = ProviderError::Status {
+        status: 429,
+        message: "Temporarily limited to 1 request at a time (account_concurrency)".into(),
+        retry_after: None,
+    };
+    let inner = Scripted::new(vec![Err(full), Ok(ok_turn())]);
+    let limiter = limiter(Limits { max_concurrency: 1, max_rps: 100.0, ..Limits::default() });
+    let p = LimitedProvider::new(inner.clone(), limiter.clone(), Lane::Bulk, 4);
+    let held = limiter.acquire(Lane::Bulk, 0).await;
+    let mut asked = Box::pin(p.stream(req(), CancellationToken::new()));
+    assert!(tokio::time::timeout(Duration::from_secs(1), asked.as_mut()).await.is_err());
+    let others: Vec<_> = (0..3)
+        .map(|_| {
+            let limiter = limiter.clone();
+            tokio::spawn(async move { drop(limiter.acquire(Lane::Bulk, 0).await) })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(held);
+    let answer = asked.await.unwrap();
+    assert_eq!(inner.calls(), 2, "it was refused once");
+    assert_eq!(limiter.snapshot().queued_bulk, 3, "and those that came after it still wait");
+    drop(answer);
+    for other in others {
+        other.await.unwrap();
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_concurrency_429_lowers_the_capacity_the_load_reports() {
     let inner = Scripted::new(vec![Err(ProviderError::Status {

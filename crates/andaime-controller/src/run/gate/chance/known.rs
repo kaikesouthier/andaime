@@ -24,6 +24,24 @@ pub(super) const MAIN_MOST: usize = 40;
 /// So many of the ways a test failed by chance are kept.
 const WAYS: usize = 3;
 
+/// How the name of a whole check begins in the book that ran out of its time and passed right after: which test
+/// waited in vain is not known.
+const HANGS: &str = "HANGS: ";
+/// So much of the end of what it had said is kept, in characters: there it says what still ran.
+const HANGS_CHARS: usize = 2_000;
+
+/// Notes that the check `check` ran out of its time, having said `output`, and passed on the same files.
+pub(super) fn hung(book: &mut Book, check: &str, output: &str, now: i64) {
+    let skip = output.chars().count().saturating_sub(HANGS_CHARS);
+    let said = output.chars().skip(skip).collect::<String>().trim().to_owned();
+    book.entry(format!("{HANGS}{check}")).or_default().was_chance(said, now);
+}
+
+/// The check that `name` of the book stands for, if it is one that hung.
+pub(in crate::run::gate) fn hanging(name: &str) -> Option<&str> {
+    name.strip_prefix(HANGS)
+}
+
 /// What the second runs of a check that named this test showed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

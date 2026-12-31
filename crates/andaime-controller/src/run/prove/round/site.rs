@@ -245,19 +245,20 @@ impl Site<'_> {
             l.run.result == ProofResult::Green && l.run.proof == case.version && l.run.recipe == version
         };
         if seen.result == ProofResult::Green && !case.last.as_ref().is_some_and(known) {
-            return Ok(self.unplugged(recipe, what, 3).await?.unwrap_or(seen));
+            return Ok(self.unplugged(recipe, what, 3, &seen).await?.unwrap_or(seen));
         }
         Ok(seen)
     }
 
     /// Tries an outcome that works once more without each program it says it goes through. `Some`:
     /// it works all the same, so what the customer sees comes from somewhere else. `turn` is the
-    /// first that was not used yet.
+    /// first that was not used yet, and `with` what was seen while all of them ran.
     pub(in crate::run::prove) async fn unplugged(
         &self,
         recipe: &Recipe,
         what: (&str, &Proof, u32),
         turn: u32,
+        with: &Seen,
     ) -> Result<Option<Seen>, GateError> {
         for (turn, name) in (turn..).zip(&what.1.through) {
             let seen = self.prove(&recipe.without(name), what, turn).await?;
@@ -281,6 +282,7 @@ impl Site<'_> {
                          call `finish` with `blocked` and say that."
                     )
                 };
+                let detail = detail + &with.asked_of(name);
                 return Ok(Some(Seen {
                     green: what.2.saturating_sub(1),
                     ..Seen::none(ProofResult::Wrong, detail, seen.log)

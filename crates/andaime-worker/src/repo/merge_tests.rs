@@ -73,8 +73,19 @@ async fn the_gate_merges_or_lists_conflicts_and_sync_resolves_them() {
     // concludes it, and then the gate merges cleanly.
     let out = w.call(json!({"action": "sync", "dir": "b/T-2", "base": "main"})).await;
     assert_eq!(out["conflicts"], json!(["app.py", "n\u{e3}o.txt"]));
+    // Work with a conflict in it is not saved, and trying to leaves the conflicts open.
+    assert!(w.fails(commit("b/T-2", "task/T-2", "Checkpoint")).await.contains("conflict markers"));
+    // Asked again before that, as after a restart, it names what is still open.
+    for base in ["task/T-2", "main"] {
+        let again = w.call(json!({"action": "sync", "dir": "b/T-2", "base": base})).await;
+        assert_eq!((&again["merged"], &again["conflicts"]), (&json!(false), &out["conflicts"]), "{base}: {again}");
+    }
     w.write("b/T-2/app.py", "print('one and two')\n");
     w.write("b/T-2/n\u{e3}o.txt", "both\n");
+    // All settled and not committed yet: its own branch has nothing new, whatever Git says to a second merge.
+    local::git(&w.ctx.cwd.join("b/T-2"), &["add", "--all"]);
+    let own = w.call(json!({"action": "sync", "dir": "b/T-2", "base": "task/T-2"})).await;
+    assert_eq!((&own["merged"], &own["clean"]), (&json!(true), &json!(false)), "{own}");
     let out = w.call(commit("b/T-2", "task/T-2", "Merge main")).await;
     assert_eq!(out["committed"], true);
     let out = w.call(merge("task/T-2", "gate/T-2.1")).await;

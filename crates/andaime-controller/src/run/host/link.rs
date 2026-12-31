@@ -130,6 +130,9 @@ pub trait WorkerLink: Send + Sync {
     async fn remove_sandbox(&self, worker: &str, agent: &str) {
         let _ = (worker, agent);
     }
+    fn connected(&self, worker: &str) -> bool {
+        self.online().iter().any(|w| w == worker)
+    }
     /// Yields whenever the set of online workers may have changed.
     fn changes(&self) -> BoxStream<'static, ()>;
 }
@@ -158,15 +161,24 @@ impl HubLink {
 #[async_trait]
 impl WorkerLink for HubLink {
     fn online(&self) -> Vec<String> {
-        self.hub.live_workers().into_iter().filter(|w| !w.draining).map(|w| w.id).collect()
+        self.hub.live_workers().into_iter().filter(|w| !w.draining && !w.short_of_disk()).map(|w| w.id).collect()
     }
 
     fn sandbox_caps(&self) -> Vec<(String, SandboxCaps)> {
-        self.hub.live_workers().into_iter().filter(|w| !w.draining).map(|w| (w.id, w.capabilities.sandbox)).collect()
+        self.hub
+            .live_workers()
+            .into_iter()
+            .filter(|w| !w.draining && !w.short_of_disk())
+            .map(|w| (w.id, w.capabilities.sandbox))
+            .collect()
     }
 
     fn worker_caps(&self, worker: &str) -> Option<andaime_proto::Capabilities> {
         self.hub.live_workers().into_iter().find(|w| w.id == worker).map(|w| w.capabilities)
+    }
+
+    fn connected(&self, worker: &str) -> bool {
+        self.hub.is_connected(worker)
     }
 
     async fn run(
@@ -246,7 +258,15 @@ impl WorkerLink for HubLink {
 }
 
 /// The connected workers as the scheduler sees them: which there are, which take new work, and
-/// what each can do. Their load is left out: it changes with every heartbeat.
-fn usable_workers(hub: &Hub) -> Vec<(String, bool, andaime_proto::Capabilities)> {
-    hub.live_workers().into_iter().map(|w| (w.id, w.draining, w.capabilities)).collect()
+/// what each can do. Their load is left out but for a full disk, which takes a worker out of new
+/// work and back in when the disk has room again: every heartbeat changes load, but only that
+/// boundary is a change.
+fn usable_workers(hub: &Hub) -> Vec<(String, bool, bool, andaime_proto::Capabilities)> {
+    hub.live_workers()
+        .into_iter()
+        .map(|w| {
+            let short = w.short_of_disk();
+            (w.id, w.draining, short, w.capabilities)
+        })
+        .collect()
 }

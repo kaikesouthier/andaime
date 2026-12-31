@@ -260,3 +260,62 @@ fn a_role_pool_round_trips_through_the_project_file() {
     assert!(worker.allow_budgeted);
     assert_eq!(worker.pool, [ModelRef { provider: "yuca".into(), model: "deepseek-v4.1-flash".into() }]);
 }
+
+#[test]
+fn a_projects_own_worker_model_must_be_allowed_by_ai_only() {
+    let text = "[providers.own]\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n\
+                [providers.far]\nbase_url = \"http://127.0.0.1:8/v1\"\nmodel = \"n\"\n\
+                [roles]\nmaster = { provider = \"far\", model = \"n\" }\n\
+                worker = { provider = \"own\", model = \"m\" }\n";
+    let cfg = Config::parse(text).unwrap();
+    let mut project = cfg.legacy_project_config();
+    cfg.works_with(&mut project, "m").unwrap();
+    project.project.ai_only = vec!["n".into()];
+    let said = cfg.validate_project_config(&mut project).unwrap_err().to_string();
+    assert!(said.starts_with("project.ai_only"), "{said}");
+    assert!(said.contains("`m`") && said.contains("worker model"), "{said}");
+    // What is written stays refused when read back.
+    let file = project_config_toml(&project).unwrap();
+    let said = cfg.parse_project_config_text(Path::new("project.toml"), &file).unwrap_err().to_string();
+    assert!(said.starts_with("project.ai_only"), "{said}");
+    // Naming the agents' model keeps it.
+    project.project.ai_only = vec!["m".into()];
+    cfg.validate_project_config(&mut project).unwrap();
+    let worker = cfg.roles_of(&project).worker.unwrap();
+    assert_eq!((worker.provider.as_str(), worker.model.as_str()), ("own", "m"));
+}
+
+#[test]
+fn a_project_without_its_own_worker_model_keeps_the_tie_fallback() {
+    let text = "[providers.own]\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n\
+                [providers.far]\nbase_url = \"http://127.0.0.1:8/v1\"\nmodel = \"n\"\n\
+                [roles]\nmaster = { provider = \"far\", model = \"n\" }\n\
+                worker = { provider = \"own\", model = \"m\" }\n";
+    let cfg = Config::parse(text).unwrap();
+    let mut project = cfg.legacy_project_config();
+    project.roles = None;
+    project.project.ai_only = vec!["n".into()];
+    cfg.validate_project_config(&mut project).unwrap();
+    let worker = cfg.roles_of(&project).worker.unwrap();
+    assert_eq!((worker.provider.as_str(), worker.model.as_str()), ("far", "n"));
+}
+
+#[test]
+fn a_deepseek_project_model_allowed_by_ai_only_passes() {
+    let text = "[providers.deepseek]\nbase_url = \"https://ds.example\"\nmodel = \"deepseek-flash\"\n\
+                [providers.deepseek.prices]\ninput_cache_hit = 0.07\ninput_cache_miss = 0.27\noutput = 1.1\n\
+                [providers.bulk]\nbase_url = \"https://bulk.example/v1\"\nmodel = \"qwen\"\n\
+                [budget.deepseek]\ntarget_dollars_per_day = 2.0\ncap_dollars_per_day = 5.0\n\
+                [roles]\nmaster = { provider = \"deepseek\", model = \"deepseek-flash\" }\n\
+                audit = { provider = \"bulk\", model = \"qwen\" }\n\
+                worker = { provider = \"deepseek\", model = \"deepseek-flash\", allow_budgeted = true }\n";
+    let cfg = Config::parse(text).unwrap();
+    let mut project = cfg.legacy_project_config();
+    cfg.works_with(&mut project, "deepseek-flash").unwrap();
+    for names in [&["deepseek-flash"][..], &["deepseek-flash", "qwen"], &["deepseek"]] {
+        project.project.ai_only = names.iter().map(|name| (*name).to_owned()).collect();
+        cfg.validate_project_config(&mut project).unwrap();
+        let worker = cfg.roles_of(&project).worker.unwrap();
+        assert_eq!((worker.provider.as_str(), worker.model.as_str()), ("deepseek", "deepseek-flash"));
+    }
+}

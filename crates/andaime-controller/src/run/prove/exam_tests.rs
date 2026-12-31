@@ -387,7 +387,10 @@ async fn one_program_is_switched_off_and_on_in_the_real_product_and_the_pretend_
 async fn the_robot_customer_does_what_it_says() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("robot.py"), super::super::ROBOT_TEXT).unwrap();
+    std::fs::write(dir.path().join("sitecustomize.py"), super::super::HEARS_TEXT).unwrap();
     for (name, test) in [
+        ("robot_heard_test.py", include_str!("testdata/robot_heard_test.py")),
+        ("robot_measure_test.py", include_str!("testdata/robot_measure_test.py")),
         ("robot_test.py", include_str!("testdata/robot_test.py")),
         ("robot_upload_test.py", include_str!("testdata/robot_upload_test.py")),
     ] {

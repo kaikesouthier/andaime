@@ -26,18 +26,20 @@ class Browser:
                 return _good(got, f"Following the link '{text}' on {page.path}", refused)
         raise Stuck(f"Looked on {page.path} for a link like '{words}'. The page has instead: {page.controls()}.")
 
-    def send(self, page, values, button=None, api=None, refused=False):
+    def send(self, page, values, button=None, api=None, refused=False, of=None):
         """Fills in the form that has the fields named by `values` and presses its button.
 
         `values`: {pattern of a field's label or name: what to type}. A checkbox takes True or
         False; one that is needed (`required`) and not named here gets ticked, so to send the form without it give False and
         `refused=True`. A choice (a list or radio buttons) takes the words of the one that is meant. A file field takes
         (name, content), or the path of a file that is there; it goes with all other fields of the form, also those nobody
-        sees. `button`: a pattern, when the page has several such forms or the form several buttons. `api`: where the page's script sends it, as JSON,
-        when the form has no method of its own; give it only if that address is part of what the
-        builders are told.
+        sees. `button`: a pattern, when the page has several such forms or the form several buttons. `of`: which one, when
+        several fit, such as one in each row of a list: a word that stands in a field of it (also one that nobody sees), in
+        its address or between its tags, or the form itself, one of `page.html.forms`. `api`: where the page's script sends
+        it, as JSON, when the form has no method of its own; give it only if that address is part of what the builders are
+        told.
         """
-        form, pressed = self._form(page, values, button)
+        form, pressed, aside = self._form(page, values, button, of)
         filled = _fill(form, values, page, not (refused or form.unchecked), self.typed)
         if not refused:  # what is to be refused is typed wrong on purpose
             self.typed.update({_kind(form.field(w)): str(v) for w, v in values.items() if form.field(w).type in TYPED})
@@ -58,6 +60,7 @@ class Browser:
                 f"method=\"post\" and enctype=\"multipart/form-data\"."
             )
         for again in (True, False):
+            _aside[:] = [aside] if aside else []
             if not plain and files:
                 got = self._visit(api, "POST", *reversed(_body(form, filled)), page.address)
             elif not plain:
@@ -73,9 +76,9 @@ class Browser:
             time.sleep(got.wait + 1)
         return _good(got, what + _typed(form, values), refused, _left_empty(form, values))
 
-    def press(self, page, words, api=None, refused=False):
-        """Presses a button that needs nothing filled in, such as 'Log out' or 'Delete'."""
-        return self.send(page, {}, button=words, api=api, refused=refused)
+    def press(self, page, words, api=None, refused=False, of=None):
+        """Presses a button that needs nothing filled in, such as 'Log out' or 'Delete'. `of`: which one, as in `send`."""
+        return self.send(page, {}, button=words, api=api, refused=refused, of=of)
 
     def call(self, method, address, data=None, headers=None, refused=False):
         """A request a program of the customer sends, such as to a public API. `data` goes as JSON."""
@@ -83,17 +86,26 @@ class Browser:
         got = self._visit(address, method, body, "application/json", None, headers)
         return _good(got, f"{method} {urlsplit(address).path}", refused)
 
-    def _form(self, page, values, button):
-        forms = [*page.html.forms, page.html.loose]
+    def _form(self, page, values, button, of):
+        forms = [of] if isinstance(of, Form) else [*page.html.forms, page.html.loose]
+        if of is not None and not isinstance(of, Form):
+            exactly = [f for f in forms if any(field.value == str(of) for field in f.fields)]
+            forms = exactly or [f for f in forms if f.speaks_of(str(of))]
         fits = [f for f in forms if all(f.field(words) for words in values) and (button is None or f.button(button))]
         if button is not None and not fits:
             # A button that stands beside its form, or one a script gives its meaning.
             fits = [f for f in forms if values and all(f.field(words) for words in values)]
         if not fits:
             wanted = [f"field like '{w}'" for w in values] + ([f"button like '{button}'"] if button else [])
+            wanted += [f"word '{of}' in a field, its address or its text"] if isinstance(of, str) else []
             raise Stuck(f"Looked on {page.path} for a form with a {' and a '.join(wanted)}. The page has instead: {page.controls()}.")
-        form = fits[0]
-        return form, form.button(button) if button else next(iter(form.buttons), None)
+        form, aside = fits[0], ""
+        others = [f.sends() for f in fits[1:] if f.sends() != form.sends()]
+        if others:
+            told = [", ".join(f"{n}={v}" for n, v in other if (n, v) not in form.sends())[:80] for other in others[:3]]
+            told = "; ".join(t for t in told if t)
+            aside = f" (the first of {len(others) + 1} forms on {page.path} that fit{told and f'; others have {told}'})"
+        return form, form.button(button) if button else next(iter(form.buttons), None), aside
 
     def _visit(self, address, method="GET", body=None, kind=None, base=None, more=None):
         if not SITE:

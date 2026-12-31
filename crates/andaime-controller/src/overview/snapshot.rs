@@ -2,16 +2,17 @@
 
 mod parts;
 
-use super::attention::{MAX_ATTENTION, health_attention, health_limit, limit_now};
+use super::attention::{MAX_ATTENTION, health_attention, health_limit, health_limit_of, limit_now};
 use super::desk::desk;
 use super::health::{RunRows, run_health};
 use super::{
-    Agents, At, Attention, Desk, GateSetup, HealthOverall, Limit, Overview, OverviewSource, Own, ProviderPressure,
-    Review, RunHealth, Throughput, WorkerCapacity, in_line, phases, pressure_from_limiters, slots,
+    Agents, At, Attention, Desk, GateSetup, HealthIssue, HealthOverall, Limit, Overview, OverviewSource, Own,
+    ProviderPressure, Review, RunHealth, Throughput, WorkerCapacity, in_line, phases, pressure_from_limiters, slots,
 };
 use crate::config::ProjectConfig;
 use crate::hub::LiveWorker;
 use crate::run::Spend;
+use crate::run::desk::cards_on_desk;
 use crate::run::desk::rules::{self, Triage};
 use crate::run::flow::FlowLimits;
 use crate::run::prove::shown::{Shown, shown};
@@ -108,17 +109,18 @@ impl<'a> Moment<'a> {
     }
 
     pub(super) async fn look_up(&self, spend: Vec<Spend>) -> Result<Found, StoreError> {
-        let capacity = WorkerCapacity::of(&self.live, &self.project.project.exclude_workers);
+        let capacity =
+            WorkerCapacity::of(&self.live, &self.project.project.exclude_workers, self.source.config.sandbox.enabled);
         let pressure = self.pressure();
         let rows =
             RunRows { run_id: self.run.id, run: Some(&self.run), open_tasks: &self.open_tasks, agents: &self.agents };
         let online = self.live.iter().map(|w| w.id.clone()).collect();
         let (store, all, project, run) = (&self.store, &self.source.store, self.project.id(), self.run.id);
         let (health, seats, triage, cards, (recent, surely_ours), outcomes, reviews, brief, planning, shots) = try_join!(
-            Box::pin(run_health(store, rows, self.gate_setup(), capacity, &pressure, self.now)),
+            Box::pin(run_health(store, rows, self.gate_setup(capacity.eligible), capacity, &pressure, self.now)),
             self.seats(),
             Box::pin(rules::gather(store, run, online, spend, self.now)),
-            store.open_cards(run),
+            cards_on_desk(store, &self.run),
             self.recent(),
             Box::pin(shown(all, project, run)),
             store.recent_reviews(run, 4),
@@ -135,12 +137,12 @@ impl<'a> Moment<'a> {
         let mut pressure = pressure_from_limiters(&self.limiters, Some(self.throughput.turns_per_min));
         pressure.apply_telemetry(&source.limiters.iter().map(|l| l.telemetry()).collect::<Vec<_>>());
         if let Some(at_work) = source.hub.supervisors().iter().find(|s| s.run_id() == self.run.id) {
-            pressure.in_line = in_line(&at_work.schedulers());
+            pressure.in_line = in_line(&at_work.schedulers(), &source.limiters);
         }
         pressure
     }
 
-    fn gate_setup(&self) -> GateSetup {
+    fn gate_setup(&self, eligible: u32) -> GateSetup {
         let project = &self.project.project;
         GateSetup {
             parallelism: project.gate_parallelism,
@@ -148,11 +150,14 @@ impl<'a> Moment<'a> {
             per_worker: project.gate_per_worker,
             limits: FlowLimits {
                 gate_parallelism: project.gate_parallelism.clamp(1, crate::config::MAX_GATE_PARALLELISM),
+                gate_batch_size: project.gate_batch_size,
+                gate_per_worker: project.gate_per_worker,
                 gate_queue_limit: project.gate_queue_limit,
                 gate_wip_limit: project.gate_wip_limit,
                 builders: project.most_builders(&self.project.clusters),
                 ..FlowLimits::default()
-            },
+            }
+            .with_eligible_workers(eligible),
         }
     }
 
@@ -179,13 +184,18 @@ impl<'a> Moment<'a> {
         signed_in: &'static str,
     ) -> Overview {
         let (health, recent) = (found.health, found.recent);
-        let (own_attention, own_desk) = self.lists(found.triage.own(), &found.cards, &health, pictures);
+        let own_issues: Vec<&HealthIssue> = own_health_issues(&health).collect();
+        let (own_attention, own_desk) =
+            lists(found.triage.own(), &found.cards, &health, &own_issues, pictures, self.now);
         let own = Own {
             attention: own_attention,
             desk: own_desk,
             recent: recent.iter().filter(|e| found.surely_ours.contains(&e.id)).cloned().collect(),
+            limit: own_limit(&health),
+            healthy: own_healthy(&health),
         };
-        let (attention, desk) = self.lists(found.triage, &found.cards, &health, pictures);
+        let all_issues: Vec<&HealthIssue> = health.issues.iter().collect();
+        let (attention, desk) = lists(found.triage, &found.cards, &health, &all_issues, pictures, self.now);
         let steps = &self.project.project.phases;
         let elapsed_ms = self.elapsed_ms();
         Overview {
@@ -200,7 +210,7 @@ impl<'a> Moment<'a> {
             gate: gate(&health),
             throughput: self.throughput,
             workers: self.workers(),
-            limit: self.limit(&health),
+            limit: limit(&self.limiters, &health),
             clusters: self.clusters(),
             selected: None,
             attention,
@@ -221,31 +231,49 @@ impl<'a> Moment<'a> {
         }
     }
 
-    /// What the owner has to look at, and the desk.
-    fn lists(
-        &self,
-        triage: Triage,
-        cards: &[CardRow],
-        health: &RunHealth,
-        pictures: &HashMap<i64, Vec<Shot>>,
-    ) -> (Vec<Attention>, Desk) {
-        let (items, mut desk) = desk(triage, cards, health, self.now);
-        desk.show(pictures);
-        // The balance alarm is listed from the live balance while it lasts (`with_spend`).
-        // Live health issues come before event-driven items: a silent stall has no event of its own.
-        let attention = health.issues.iter().map(health_attention).chain(items).take(MAX_ATTENTION);
-        (attention.collect(), desk)
-    }
-
     /// A done run's clock and chart stop when it was done.
     fn elapsed_ms(&self) -> i64 {
         self.run.done_at.unwrap_or(self.now).saturating_sub(self.run.started_at)
     }
+}
 
-    /// What holds the run up most, if anything does.
-    fn limit(&self, health: &RunHealth) -> Option<Limit> {
-        let provider = self.limiters.iter().find_map(limit_now);
-        let of_run = health_limit(health);
-        if health.overall == HealthOverall::Bad { of_run.or(provider) } else { provider.or(of_run) }
-    }
+/// The attention list and desk from the rules' triage and the open cards: `issues` first (the
+/// balance alarm comes from the live balance in `with_spend`), then the owner's items; the
+/// machine's are only counted.
+pub(super) fn lists(
+    triage: Triage,
+    cards: &[CardRow],
+    health: &RunHealth,
+    issues: &[&HealthIssue],
+    pictures: &HashMap<i64, Vec<Shot>>,
+    now: i64,
+) -> (Vec<Attention>, Desk) {
+    let (items, mut desk) = desk(triage, cards, health, now);
+    desk.show(pictures);
+    // Live health issues come before event-driven items: a silent stall has no event of its own.
+    let attention = issues.iter().copied().map(health_attention).chain(items).take(MAX_ATTENTION);
+    (attention.collect(), desk)
+}
+
+/// The health issues that are surely the project's own: not the machine's workers or accounts.
+pub(super) fn own_health_issues(health: &RunHealth) -> impl Iterator<Item = &HealthIssue> + '_ {
+    health.issues.iter().filter(|i| !i.machine_wide())
+}
+
+/// The most severe health issue that is surely the project's own, as a limit banner.
+pub(super) fn own_limit(health: &RunHealth) -> Option<Limit> {
+    health_limit_of(own_health_issues(health))
+}
+
+/// Whether the health issues that are surely the project's own show nothing at warning level or
+/// worse: the machine's workers and accounts are not the project's fault.
+pub(super) fn own_healthy(health: &RunHealth) -> bool {
+    HealthOverall::of(own_health_issues(health)).is_healthy()
+}
+
+/// What holds the run up most, if anything does.
+pub(super) fn limit(limiters: &[LimiterSnapshot], health: &RunHealth) -> Option<Limit> {
+    let provider = limiters.iter().find_map(limit_now);
+    let of_run = health_limit(health);
+    if health.overall == HealthOverall::Bad { of_run.or(provider) } else { provider.or(of_run) }
 }

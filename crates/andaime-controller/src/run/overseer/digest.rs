@@ -11,11 +11,11 @@ mod testkit;
 pub(crate) use lines::DATA_NOTE;
 
 use super::OWNER;
-use crate::overview::health_now;
+use crate::overview::health_with_rows;
 use crate::run::RunCtx;
 use crate::run::flow::{FlowLimits, gate_is_full, says_agents_idle};
 use crate::run::plan::{queued_plans, quote};
-use andaime_store::{AgentRow, CardKind, StoreError, now_ms};
+use andaime_store::{AgentRow, CardKind, RunRow, StoreError, TaskRow, now_ms};
 use gate::Gate;
 use lines::{Hints, MAX_LISTED, STATUS_CHARS, health_lines, liveness_lines};
 use said::{on_one_line, own_acts, owner_words};
@@ -58,10 +58,12 @@ async fn digest_at(
     d.push_str(&state::first_wave(ctx).await?);
     d.push_str(&state::outcomes(ctx).await?);
 
-    let tasks = ctx.store.tasks(ctx.run_id).await?;
-    d.push_str(&state::tasks(&tasks, ctx.settings.lease_policy));
-    let mut agents = ctx.store.agents(ctx.run_id).await?;
-    agents.retain(|a| !a.is_retired());
+    let counts = ctx.store.task_counts(ctx.run_id).await?;
+    let open = ctx.store.open_tasks(ctx.run_id).await?;
+    let helpers = ctx.store.helper_totals(ctx.run_id).await?;
+    d.push_str(&state::tasks(&counts, &open, ctx.settings.lease_policy));
+    let all_agents = ctx.store.agents(ctx.run_id).await?;
+    let agents: Vec<AgentRow> = all_agents.iter().filter(|a| !a.is_retired()).cloned().collect();
     d.push_str(&state::agents(&agents));
     d.push_str(&owner_words(ctx, &agents, escalations, now).await?);
     d.push_str(&own_acts(ctx, now).await?);
@@ -71,7 +73,8 @@ async fn digest_at(
     let limits = FlowLimits::for_settings(&ctx.settings);
     let hints = Hints {
         agents: &agents,
-        tasks: &tasks,
+        tasks: &open,
+        helpers,
         working,
         pools: ctx.models.schedulers(),
         online: &online(ctx),
@@ -82,9 +85,11 @@ async fn digest_at(
     };
     let _ = write!(d, "\n## Unblocker hints\n\n{}", hints.lines());
     d.push_str(&crate::run::models::accounts::told(&ctx.models.accounts()));
-    d.push_str(&gate.section(&tasks));
+    d.push_str(&gate.section(&open));
     d.push_str(&plans(ctx).await);
-    d.push_str(&health(ctx, now, gate_is_full(&tasks, gate.queue.waiting(), &limits)).await?);
+    let run = ctx.store.run_by_id(ctx.run_id).await?;
+    let gate_full = gate_is_full(&open, gate.queue.waiting(), &limits);
+    d.push_str(&health(ctx, now, gate_full, run.as_ref(), &open, &all_agents).await?);
 
     d.push_str(&escalated(escalations));
     d.push_str(&questions(ctx).await?);
@@ -104,8 +109,15 @@ async fn plans(ctx: &RunCtx) -> String {
     format!("\n## Plans running and waiting\n\n{}", if plans.is_empty() { "None.\n" } else { &plans })
 }
 
-async fn health(ctx: &RunCtx, now: i64, gate_full: bool) -> Result<String, StoreError> {
-    let mut health = health_now(ctx, now).await?;
+async fn health(
+    ctx: &RunCtx,
+    now: i64,
+    gate_full: bool,
+    run: Option<&RunRow>,
+    open: &[TaskRow],
+    agents: &[AgentRow],
+) -> Result<String, StoreError> {
+    let mut health = health_with_rows(ctx, run, open, agents, now).await?;
     if gate_full {
         // Agents that wait for a full gate are no fault, and nothing the overseer does helps them.
         health.issues.retain(|i| !says_agents_idle(&i.id));

@@ -74,6 +74,8 @@ pub enum PlanError {
     Resume(String),
     #[error("the plan session broke off: {0}")]
     BrokeOff(String),
+    #[error("the planner packet cannot fit: {0}")]
+    Packet(String),
     #[error(transparent)]
     Journal(#[from] JournalError),
 }

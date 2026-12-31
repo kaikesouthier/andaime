@@ -3,7 +3,7 @@
 use super::commit::Work;
 use super::{FinishError, FinishTool, Over, finished};
 use crate::run::prove::write::HandIn;
-use crate::run::prove::{claim, wave};
+use crate::run::prove::{claim, mend, wave};
 use crate::run::tools::closing::{End, close};
 use crate::run::tools::{parse_counts, text};
 use crate::run::{Caller, RunCtx};
@@ -82,6 +82,9 @@ impl<'a> Ending<'a> {
         }
         if let Some(told) = Box::pin(claim::answer(ctx, &tool.link, (caller, exec_id), task, reason)).await? {
             return Ok(HostResult::ok(told));
+        }
+        if let Some(told) = mend::gives_up(ctx, task).await? {
+            return Ok(told);
         }
         self.hand_back(("blocked", reason, "Repair, split or retire it")).await
     }

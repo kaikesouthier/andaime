@@ -116,6 +116,10 @@ impl<'a> Git<'a> {
         if has_git {
             remove_entry(&git).await.map_err(|e| format!("cannot remove {}: {e}", git.display()))?;
         }
+        // The agent's folder and its git folder are not needed once no task is left in them.
+        for parent in [work.parent(), git.parent()].into_iter().flatten() {
+            let _ = tokio::fs::remove_dir(parent).await;
+        }
         Ok(json!({"cleaned": true, "existed": true}))
     }
 
@@ -127,15 +131,20 @@ impl<'a> Git<'a> {
         }
         let git = self.tool.git_dir_for(&work);
         let co = Checkout { work, git: git.clone(), shown: host_gitdir(&git), held: None };
+        self.remove_crash_dumps(&co).await?;
         self.ok(&co, &["clean", "--quiet", "-ffdX"]).await.map(drop)
     }
 
-    /// The tasks' folders under `agents/`, by agent (see [`Action::TaskCheckouts`]).
+    /// The tasks' folders under `agents/`, by agent (see [`Action::TaskCheckouts`]). `older`
+    /// names, when there are any, the checkout folders untouched for a day (an hour while the disk
+    /// is short) so the controller can recognize folders of tasks its store no longer knows.
     pub(super) async fn task_checkouts(&self, min_age_secs: u32, ctx: &ToolCtx) -> Value {
         // The controller asks this every few minutes, to tidy up: the stores' turn too.
-        self.sweep_stores().await;
+        self.tool.sweep_stores().await;
         let root = plain(&self.tool.workspace).join("agents");
         let least = Duration::from_secs(u64::from(min_age_secs));
+        let short = crate::caps::load(0, andaime_proto::EgressTotals::default(), &self.tool.workspace).short_of_disk();
+        let orphan = Duration::from_secs(if short { 3600 } else { 86_400 });
         let folders = |of: PathBuf| async move {
             let mut found = Vec::new();
             let Ok(mut entries) = tokio::fs::read_dir(of).await else { return found };
@@ -149,22 +158,34 @@ impl<'a> Git<'a> {
             found.sort();
             found
         };
-        let mut agents = serde_json::Map::new();
+        let (mut agents, mut older_agents) = (serde_json::Map::new(), serde_json::Map::new());
         for (agent, _) in folders(root.clone()).await {
-            let tasks: Vec<String> = folders(root.join(&agent))
-                .await
-                .into_iter()
-                .filter(|(task, age)| {
-                    let dir = format!("agents/{agent}/{task}");
-                    *age >= least && agent_clean_shape(Path::new(&dir)).is_ok() && !ctx.live_overlaps(&dir)
-                })
-                .map(|(task, _)| task)
+            let all = folders(root.join(&agent)).await;
+            let usable = |task: &str, age: &Duration| {
+                let dir = format!("agents/{agent}/{task}");
+                *age >= least && agent_clean_shape(Path::new(&dir)).is_ok() && !ctx.live_overlaps(&dir)
+            };
+            let tasks: Vec<String> =
+                all.iter().filter(|(task, age)| usable(task, age)).map(|(task, _)| task.clone()).collect();
+            let older: Vec<String> = all
+                .iter()
+                .filter(|(task, age)| *age >= orphan && usable(task, age))
+                .map(|(task, _)| task.clone())
                 .collect();
             if !tasks.is_empty() {
-                agents.insert(agent, json!(tasks));
+                agents.insert(agent.clone(), json!(tasks));
+            }
+            if !older.is_empty() {
+                older_agents.insert(agent, json!(older));
             }
         }
-        json!({"agents": agents})
+        let mut answer = json!({"agents": agents});
+        if !older_agents.is_empty()
+            && let Some(obj) = answer.as_object_mut()
+        {
+            obj.insert("older".to_owned(), json!(older_agents));
+        }
+        answer
     }
 
     /// Gives back the room of `dirs` (see [`Action::TidyCheckouts`]).
@@ -178,13 +199,25 @@ impl<'a> Git<'a> {
             match self.remove_checkout(dir, min_age_secs, ctx).await {
                 Ok(_) => removed.push(dir),
                 Err(Kept::Work(_)) => match self.strip_checkout(dir, ctx).await {
-                    Ok(()) => stripped.push(dir),
+                    // What only kept the checkout (ignored files, a crash dump) is gone: try again
+                    // without the grace, since it was checked before stripping.
+                    Ok(()) => match self.remove_checkout(dir, 0, ctx).await {
+                        Ok(_) => removed.push(dir),
+                        Err(Kept::Work(_)) => stripped.push(dir),
+                        Err(Kept::Guarded(why)) => kept.push(json!({"dir": dir, "why": why})),
+                    },
                     Err(why) => kept.push(json!({"dir": dir, "why": why})),
                 },
                 Err(Kept::Guarded(why)) => kept.push(json!({"dir": dir, "why": why})),
             }
         }
-        json!({"removed": removed, "stripped": stripped, "kept": kept})
+        let load = crate::caps::load(0, andaime_proto::EgressTotals::default(), &self.tool.workspace);
+        json!({
+            "removed": removed, "stripped": stripped, "kept": kept,
+            "free_disk_mb": load.disk_free_mb, "disk_total_mb": load.disk_total_mb,
+            "free_disk_files": load.disk_free_files, "disk_total_files": load.disk_total_files,
+            "short_of_disk": load.short_of_disk(),
+        })
     }
 }
 

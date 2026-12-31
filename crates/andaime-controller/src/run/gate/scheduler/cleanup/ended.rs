@@ -60,7 +60,7 @@ impl GateScheduler {
 
     /// The rows whose folders the workers of now may be asked to remove.
     async fn next_page(&self, ended: Ended, sweep: &mut Sweep<'_>) -> Result<Vec<Left>, GateError> {
-        sweep.eligible = self.gate.eligible();
+        sweep.eligible = self.gate.cleanup_eligible();
         let capable = |w: &&String| !self.cleanup_unsupported.contains(*w) && self.gate.exec.supports_cleanup(w);
         let capable: Vec<String> = sweep.eligible.iter().filter(capable).cloned().collect();
         let (store, project) = (&self.gate.ctx.store, self.gate.project());

@@ -37,13 +37,16 @@
 //! - **Removal:** when the worker starts and stops ([`Sandboxes::reset`]), when it drains, on
 //!   `RemoveSandbox`, and past [`MAX_SANDBOXES`] containers, where the least recently used idle
 //!   one goes. A gate checkout's goes with the checkout, or after [`GATE_IDLE`] without a call
-//!   ([`Sandboxes::sweep_gate_containers`]). Removal takes the container's anonymous volumes too.
+//!   ([`Sandboxes::sweep_gate_containers`]); an agent's after [`AGENT_IDLE`] without a call, when
+//!   nothing holds it ([`Sandboxes::sweep_idle_agents`]), and its folder stays. Removal takes the
+//!   container's anonymous volumes too.
 //! - **Docker is driven through its CLI**, every command with a timeout and a cap on the
 //!   output kept.
 
 mod container;
 mod exec_args;
 mod folder;
+mod prune;
 mod removal;
 mod run_spec;
 mod settle;
@@ -96,6 +99,9 @@ pub const MAX_SANDBOXES: usize = 128;
 
 /// How long a gate checkout's container stays without a call.
 pub const GATE_IDLE: Duration = Duration::from_secs(600);
+/// How long an agent's container stays without a call before the worker removes it. Its folder
+/// stays, and the next call makes a container again.
+pub const AGENT_IDLE: Duration = Duration::from_secs(3600);
 
 /// Who runs the container's own processes: `nobody`, which agent processes cannot signal.
 const INIT_USER: &str = "65534:65534";
@@ -375,6 +381,14 @@ impl Sandboxes {
         caps
     }
 
+    /// Marks the agent's container as used just now, when its call ends or its cleanup settles:
+    /// the idle time counts from the end of a call, not its start.
+    pub(crate) fn mark_used(&self, name: &str) {
+        if let Some(at) = lock(&self.used).get_mut(name) {
+            *at = Instant::now();
+        }
+    }
+
     /// The lock of the agent `name`.
     fn lock_of(&self, name: &str) -> Arc<RwLock<()>> {
         let mut locks = lock(&self.locks);
@@ -387,6 +401,16 @@ impl Sandboxes {
         let l = Arc::new(RwLock::new(()));
         locks.insert(name.to_owned(), Arc::downgrade(&l));
         l
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_used_at(&self, name: &str, at: Instant) {
+        lock(&self.used).insert(name.to_owned(), at);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn used_at(&self, name: &str) -> Option<Instant> {
+        lock(&self.used).get(name).copied()
     }
 
     /// Waits for the agent's call lock: `exclusive` for a shell call, shared for a file tool.

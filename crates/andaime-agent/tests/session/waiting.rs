@@ -102,6 +102,31 @@ async fn whoever_waits_in_line_is_queued_until_it_has_its_stream() {
     assert_eq!(book.doing.lock().unwrap()[..3], ["queued", "thinking", "tool"]);
 }
 
+/// Seen live: of 115 streams that agents held, 30 were answered. The others waited at the account, stood there as
+/// thinking for nine minutes, and were told to do something.
+#[tokio::test(start_paused = true)]
+async fn whoever_has_a_stream_and_waits_at_the_account_is_queued_too() {
+    let p = Script::new("driftwood", vec![finish("c1")]);
+    let limiter = Limiter::new("account", Limits { max_concurrency: 1, ..Limits::default() }).unwrap();
+    let busy = limiter.acquire(Lane::Bulk, 0).await;
+    let provider = LimitedProvider::new(Arc::clone(&p) as Arc<dyn Provider>, Arc::clone(&limiter), Lane::Bulk, 1);
+    let main = route_on(Arc::new(provider), "qwen", 50_000, 4);
+    let scheduler = Arc::clone(&main.scheduler);
+    let (routes, book) = (Routes { main, fallback: None, rescue: None, pool: Vec::new() }, Arc::new(Book::default()));
+    let running = tokio::spawn({
+        let book = Arc::clone(&book);
+        async move { run_with(routes, spec(&[]), Saved::new("task"), book, Arc::new(Host::default())).await.ended }
+    });
+    tokio::time::sleep(Duration::from_secs(9 * 60)).await;
+    assert_eq!((scheduler.snapshot().in_use, scheduler.snapshot().waiting.len()), (1, 0), "it has its stream");
+    assert_eq!(*book.doing.lock().unwrap(), ["queued"]);
+    assert_eq!(limiter.in_line(), [(spec(&[]).agent, Duration::from_secs(9 * 60))]);
+    drop(busy);
+    assert_eq!(running.await.unwrap(), Ended::Finished);
+    assert_eq!(book.doing.lock().unwrap()[..3], ["queued", "thinking", "tool"]);
+    assert!(limiter.in_line().is_empty());
+}
+
 /// Two routes with one stream each, both taken by others, and `n` sessions that may use either.
 struct Crowded {
     main: (Arc<Script>, Arc<Scheduler>),

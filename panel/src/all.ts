@@ -116,6 +116,7 @@ export function createAll(ctx: PageContext): Page {
     setHidden(waiting, !loading || state.allError !== null);
     setHidden(you, loading);
     mesh.el.classList.toggle('no-wk', !ctx.can('controller.view'));
+    // The cards keep their place as a skeleton while loading; an error with nothing to show hides them.
     setHidden(numbers.el, loading && state.allError !== null);
     numbers.update(all);
     mesh.update(all);

@@ -230,11 +230,11 @@
         "in_use": 24,
         "in_use_control": 0,
         "max_concurrency": 64,
-        "reserve_for_control": 4,
+        "reserve_for_control": 8,
         "queued_control": 0,
         "queued_bulk": 6,
-        "rps": 1.6,
-        "max_rps": 2,
+        "rps": 3.6,
+        "max_rps": 4,
         "tpm_available": 0,
         "max_tpm": 0,
         "paused_ms": 0,
@@ -262,181 +262,181 @@
       "history": [
         {
           "at": 1797601980000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.8,
           "rate_limited": 0
         },
         {
           "at": 1797602040000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797602100000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797602160000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602220000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602280000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797602340000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602400000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602460000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797602520000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602580000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602640000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797602700000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602760000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602820000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797602880000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797602940000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797603000000,
-          "rps": 1.6,
+          "rps": 3.6,
           "used_rps": 1.6,
           "rate_limited": 6
         },
         {
           "at": 1797603060000,
-          "rps": 1.8,
+          "rps": 3.8,
           "used_rps": 1.7,
           "rate_limited": 0
         },
         {
           "at": 1797603120000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797603180000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797603240000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797603300000,
-          "rps": 1.6,
+          "rps": 3.6,
           "used_rps": 1.6,
           "rate_limited": 4
         },
         {
           "at": 1797603360000,
-          "rps": 1.8,
+          "rps": 3.8,
           "used_rps": 1.7,
           "rate_limited": 0
         },
         {
           "at": 1797603420000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797603480000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 2,
           "rate_limited": 0
         },
         {
           "at": 1797603540000,
-          "rps": 2,
+          "rps": 4,
           "used_rps": 1.9,
           "rate_limited": 0
         },
         {
           "at": 1797603600000,
-          "rps": 1.6,
+          "rps": 3.6,
           "used_rps": 1.6,
           "rate_limited": 3
         },
         {
           "at": 1797603660000,
-          "rps": 1.6,
+          "rps": 3.6,
           "used_rps": 1.6,
           "rate_limited": 0
         },
         {
           "at": 1797603720000,
-          "rps": 1.6,
+          "rps": 3.6,
           "used_rps": 1.6,
           "rate_limited": 0
         }
@@ -460,13 +460,15 @@
         "open": false,
         "turns": 41,
         "bad": 1
-      }
+      },
+      "send_reasoning": false,
+      "sends_reasoning": true
     },
     {
       "id": "driftwood",
       "account": "driftwood",
-      "host": "api.driftwood.example",
-      "api_key_env": "DRIFTWOOD_API_KEY",
+      "host": "",
+      "api_key_env": null,
       "ready": true,
       "lane": "bulk",
       "model": "qwen-3.8-max",
@@ -478,7 +480,81 @@
         "open": false,
         "turns": 212,
         "bad": 9
-      }
+      },
+      "send_reasoning": false,
+      "sends_reasoning": false,
+      "keys": [
+        {
+          "id": "k1",
+          "api_key_env": "DRIFTWOOD_API_KEY",
+          "host": "api.driftwood.example",
+          "rate_scope": "key",
+          "billing_account": "driftwood",
+          "streams": 16,
+          "weight": 1,
+          "enabled": true,
+          "ready": true,
+          "quarantined": false,
+          "in_use": 24,
+          "sends_reasoning": false,
+          "limiter": {
+            "provider": "driftwood/k1",
+            "in_use": 24,
+            "in_use_control": 0,
+            "max_concurrency": 48,
+            "reserve_for_control": 4,
+            "queued_control": 0,
+            "queued_bulk": 6,
+            "rps": 1.6,
+            "max_rps": 2,
+            "tpm_available": 0,
+            "max_tpm": 0,
+            "paused_ms": 0,
+            "requests": 40000,
+            "rate_limited": 33,
+            "tokens_used": 700000000,
+            "bound": "request_rate",
+            "last_cut": {
+              "from_rps": 2,
+              "to_rps": 1.6,
+              "secs_ago": 140
+            }
+          }
+        },
+        {
+          "id": "k2",
+          "api_key_env": "DRIFTWOOD_API_KEY_2",
+          "host": "eu.driftwood.example",
+          "rate_scope": "key",
+          "billing_account": "driftwood",
+          "streams": 8,
+          "weight": 2,
+          "enabled": true,
+          "ready": true,
+          "quarantined": true,
+          "in_use": 0,
+          "sends_reasoning": false,
+          "limiter": {
+            "provider": "driftwood/k2",
+            "in_use": 0,
+            "in_use_control": 0,
+            "max_concurrency": 16,
+            "reserve_for_control": 4,
+            "queued_control": 0,
+            "queued_bulk": 0,
+            "rps": 2,
+            "max_rps": 2,
+            "tpm_available": 0,
+            "max_tpm": 0,
+            "paused_ms": 0,
+            "requests": 11230,
+            "rate_limited": 4,
+            "tokens_used": 212004120,
+            "bound": null,
+            "last_cut": null
+          }
+        }
+      ]
     }
   ],
   "roles": [

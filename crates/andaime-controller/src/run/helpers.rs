@@ -5,7 +5,7 @@ use super::done::is_done;
 use super::lease::Occupancy;
 use super::{RunCtx, RunEvent, run_paused};
 use andaime_store::lease::LeasePolicy;
-use andaime_store::{AgentRow, AgentState, Level, NewEvent, TaskRow, TaskState};
+use andaime_store::{AgentRow, AgentState, HelperTotals, Level, NewEvent, TaskRow, TaskState};
 use std::collections::{HashMap, HashSet};
 
 /// An open helper child of an open parent that cannot make progress now.
@@ -155,23 +155,24 @@ pub(crate) fn stalled_helpers(
     out
 }
 
-/// Digest line for the run's helper tasks; empty when the run has no helper tasks.
+/// Digest line for the run's helper tasks; empty when the run has no helper tasks. `tasks` are the
+/// run's open tasks; `helpers` counts every helper row the run ever had and the deepest of them.
 pub(crate) fn helper_summary(
     tasks: &[TaskRow],
+    helpers: HelperTotals,
     agents: &[AgentRow],
     online: &HashSet<String>,
     working: &HashSet<String>,
     policy: LeasePolicy,
 ) -> String {
-    let helpers: Vec<&TaskRow> = tasks.iter().filter(|t| t.data.parent.is_some()).collect();
-    if helpers.is_empty() {
+    if helpers.total == 0 {
         return String::new();
     }
-    let total = helpers.len();
-    let open = helpers.iter().filter(|t| t.state.is_open()).count();
-    let max_depth = helpers.iter().map(|t| t.data.spawn_depth).max().unwrap_or(0);
-    let open_parents: HashSet<&str> =
-        helpers.iter().filter(|t| t.state.is_open()).filter_map(|t| t.data.parent.as_deref()).collect();
+    let open_helpers: Vec<&TaskRow> = tasks.iter().filter(|t| t.data.parent.is_some()).collect();
+    let total = helpers.total;
+    let open = open_helpers.len();
+    let max_depth = helpers.max_depth;
+    let open_parents: HashSet<&str> = open_helpers.iter().filter_map(|t| t.data.parent.as_deref()).collect();
     let parents: Vec<&TaskRow> =
         tasks.iter().filter(|t| t.state == TaskState::Running && open_parents.contains(t.id.as_str())).collect();
     let ids = if parents.is_empty() {
@@ -194,10 +195,10 @@ pub(crate) async fn escalate_stalled_helpers(ctx: &RunCtx, marks: &mut HashMap<S
     if run_paused(ctx).await || is_done(ctx).await {
         return;
     }
-    let tasks = match ctx.store.tasks(ctx.run_id).await {
+    let tasks = match ctx.store.open_tasks(ctx.run_id).await {
         Ok(t) => t,
         Err(e) => {
-            tracing::warn!(error = %e, "listing tasks for stalled helper escalation failed");
+            tracing::warn!(error = %e, "listing open tasks for stalled helper escalation failed");
             return;
         }
     };

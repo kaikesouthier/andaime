@@ -53,7 +53,11 @@ async fn a_builder_sees_whether_it_is_gone_before_the_merge() {
 
     let said = answer(ctx, &exec, (&task, FIRST, "c1"), &faults).await.unwrap();
     assert!(!said.is_error, "{}", said.content);
-    for part in ["1. STILL HAPPENS: Ben reads the notes of Ana.\n", "7 runs are left"] {
+    for part in [
+        "1. STILL HAPPENS: Ben reads the notes of Ana.\n",
+        "7 runs are left",
+        "The machine builds it with `make` and starts `",
+    ] {
         assert!(said.content.contains(part), "{part} missing from:\n{}", said.content);
     }
     let said = answer(ctx, &exec, (&task, SECOND, "c2"), &faults).await.unwrap();
@@ -77,6 +81,28 @@ async fn finish_refuses_once_while_it_still_happens() {
     assert!(said.is_error && !said.end && said.content.contains("STILL HAPPENS: Ben"), "{}", said.content);
     assert!(refused(&kit.ctx, &exec, (&task, FIRST, "f2")).await.unwrap().is_none());
     assert!(refused(&kit.ctx, &exec, (&other, FIRST, "f3")).await.unwrap().is_none());
+}
+
+/// One of two is mended, and the script of the other convinces nobody: the work lands all the same.
+#[tokio::test]
+async fn who_mended_a_part_of_it_is_asked_once_not_to_give_it_back() {
+    let (kit, task, other) = tasks().await;
+    let ctx = &kit.ctx;
+    let second = format!("{FAULT}# the other one\n");
+    let probe = |says: &str, script: &str| Probe { says: says.into(), script: script.into(), ..Probe::default() };
+    let faults = Faults { probes: vec![probe("One.", FAULT), probe("Two.", &second)], secs: 120 };
+    let exec = as_exec(&Arc::new(Closed::default().plays(FAULT, &[FINE]).plays(&second, &[SHOWS])));
+    assert!(gives_up(ctx, &task).await.unwrap().is_none(), "nothing of it is known to be mended");
+    let said = answer(ctx, &exec, (&task, FIRST, "c1"), &faults).await.unwrap();
+    assert!(said.content.contains("1. Gone: One.") && said.content.contains("2. STILL HAPPENS: Two."), "{said:?}");
+    let told = gives_up(ctx, &task).await.unwrap().unwrap();
+    assert!(told.is_error && !told.end && told.content.contains("`outcome` = `done`"), "{}", told.content);
+    assert!(gives_up(ctx, &task).await.unwrap().is_none() && gives_up(ctx, &other).await.unwrap().is_none());
+
+    assert!(!stands_by_it(ctx, &task).await.unwrap());
+    let exec = as_exec(&Arc::new(Closed::default().plays(FAULT, &[SHOWS])));
+    assert!(refused(ctx, &exec, (&task, SECOND, "f1")).await.unwrap().is_some());
+    assert!(stands_by_it(ctx, &task).await.unwrap(), "handed in all the same");
 }
 
 #[tokio::test]

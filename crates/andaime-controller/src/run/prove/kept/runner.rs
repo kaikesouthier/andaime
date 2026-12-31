@@ -24,6 +24,9 @@ use tokio_util::sync::CancellationToken;
 /// What is carried is tried with the outcomes that take so long together, the quickest first, and one at least.
 const QUICK_MS: i64 = 60_000;
 
+/// An outcome that takes longer is tried after those that do not: the time for one of them is enough for ten others.
+const LONG_MS: i64 = 60_000;
+
 /// An outcome that a batch broke is tried first for so long: the change that did it is still on its way.
 const LATELY_MS: i64 = 2 * 3_600_000;
 /// An outcome that stopped at the same place on main within this, and worked again since, is tried so often on
@@ -155,7 +158,8 @@ impl Runner {
     /// Puts what is tried in the order it is tried in, and says how many of the first are what `lately` broke. Of
     /// what is carried only the quickest stay.
     fn sort(&self, kept: &mut Vec<Kept>, lately: impl Fn(&Kept) -> bool) -> usize {
-        kept.sort_by_cached_key(|k| (!lately(k), repo::fingerprint(&format!("{} {}", self.batch, k.row.id))));
+        let turn = |k: &Kept| repo::fingerprint(&format!("{} {}", self.batch, k.row.id));
+        kept.sort_by_cached_key(|k| (!lately(k), k.last.run.ms > LONG_MS, turn(k)));
         if !self.progress.carried.load(Ordering::Relaxed) {
             return kept.iter().filter(|k| lately(k)).count();
         }
@@ -184,7 +188,7 @@ impl Runner {
         for turn in 1..=TRIES {
             let seen = site.prove(main.recipe, what, turn).await?;
             let seen = took::judged(&self.ctx, &k.row, k.version, seen).await?;
-            if matches!(seen.result, ProofResult::Green | ProofResult::Broken) {
+            if matches!(seen.result, ProofResult::Green | ProofResult::Broken | ProofResult::TimedOut) {
                 if turn > 1 || seen.result == ProofResult::Broken {
                     tracing::info!(batch = self.batch, outcome = %k.row.id, result = %seen.result, turn,
                         "an outcome failed on a batch by chance, or its test did by itself");
@@ -220,7 +224,7 @@ impl Runner {
     async fn once_more(&self, site: &Site<'_>, recipe: &Recipe, k: &Kept) -> Result<Option<Seen>, GateError> {
         let seen = site.prove(recipe, (k.row.id.as_str(), &k.proof, k.row.steps()), 1).await?;
         let seen = took::judged(&self.ctx, &k.row, k.version, seen).await?;
-        Ok((!matches!(seen.result, ProofResult::Green | ProofResult::Broken)).then_some(seen))
+        Ok((!matches!(seen.result, ProofResult::Green | ProofResult::Broken | ProofResult::TimedOut)).then_some(seen))
     }
 
     /// What the test of `k` sees in a checkout of its own, if it fails there too. It failed as `seen` says where
@@ -237,8 +241,10 @@ impl Runner {
         let ids = format!("{}.{id}.alone", at.ids);
         let own = Site { dir: &at.alone_dir, ids: &ids, ..*site };
         own.checkout(&self.ctx.settings.project, &self.commit).await?;
-        if own.build(recipe).await?.is_some() {
-            return Ok(Some(seen));
+        match own.build(recipe).await? {
+            Some(seen) if seen.result == ProofResult::TimedOut => return Ok(None),
+            Some(_) => return Ok(Some(seen)),
+            None => {}
         }
         let again = own.prove(recipe, (id, &k.proof, k.row.steps()), 1).await?;
         let again = took::judged(&self.ctx, &k.row, k.version, again).await?;
@@ -249,7 +255,7 @@ impl Runner {
                 shaky::note(&self.ctx, id, &Seen { left, ..seen }).await?;
                 Ok(None)
             }
-            ProofResult::Broken => Ok(None),
+            ProofResult::Broken | ProofResult::TimedOut => Ok(None),
             _ => Ok(Some(again)),
         }
     }

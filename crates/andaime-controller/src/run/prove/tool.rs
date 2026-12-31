@@ -173,7 +173,7 @@ impl How {
     ) -> Result<Result<ProofRunRow, GateError>, StoreError> {
         let (recipe, proof) = (&self.recipe.1, &self.proof.1);
         let task = caller.task.as_deref().unwrap_or_default();
-        let worker = &super::where_to_try(ctx, &HubExec::new(Arc::clone(&ctx.hub)), [proof], worker);
+        let worker = &super::where_to_try(ctx, &HubExec::of_run(ctx), [proof], worker);
         let began = now_ms();
         let times = 1 + u64::try_from(proof.through.len()).unwrap_or(0);
         let time = u64::from(recipe.build_secs) + times * u64::from(super::script::prove_secs(recipe, proof));
@@ -190,7 +190,8 @@ impl How {
             }
             let what = (row.id.as_str(), proof, row.steps());
             let seen = site.prove_first(recipe, what).await?;
-            let hollow = if seen.result == ProofResult::Green { site.unplugged(recipe, what, 2).await? } else { None };
+            let green = seen.result == ProofResult::Green;
+            let hollow = if green { site.unplugged(recipe, what, 2, &seen).await? } else { None };
             Ok(took::judged(ctx, row, self.proof.0, hollow.unwrap_or(seen)).await?)
         };
         let seen: Result<_, GateError> = tried.await;

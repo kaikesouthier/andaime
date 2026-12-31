@@ -148,9 +148,11 @@ pub struct Session {
     /// The route that last served a response: retries and later turns stick to it while it is
     /// healthy and nearly as good as the best. Cleared on a route-declining outcome.
     sticky: Option<RouteKey>,
-    /// What the last good answer's prompt was taken for and what it came to, in tokens. Tables and code have more of
-    /// them than a rough count by length says, and much of the next prompt is the same text.
-    counted: Option<(u64, u64)>,
+    /// What the last good answer's prompt was taken for and what it came to, in tokens, per
+    /// route and replay capability. Tables and code have more of them than a rough count by
+    /// length says, and much of the next prompt is the same text; a ratio learned on one route
+    /// does not hold for another tokenizer or wire.
+    counted: HashMap<(RouteKey, bool), (u64, u64)>,
     /// What each model was sent last and what that came to, to notice an answer that was given less.
     talk: Talk,
     /// Routes whose model limit refused a request of the current turn.
@@ -213,7 +215,7 @@ impl Session {
             unusable: HashSet::new(),
             route_failures: HashMap::new(),
             sticky: None,
-            counted: None,
+            counted: HashMap::new(),
             talk: Talk::default(),
             model_limited: HashSet::new(),
             lazy_streaks: HashMap::new(),

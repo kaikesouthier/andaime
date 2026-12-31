@@ -18,7 +18,7 @@ use super::api::{cluster_of, parse_role, role_label, state_rank};
 use super::live::LiveTurn;
 use super::skills;
 use crate::auth::{AgentRead, Auth, ResolvedProject, SystemFleetRead};
-use crate::panel::{ApiError, DemoQuery, PanelState};
+use crate::panel::{ApiError, ApiRoutes, DemoQuery, PanelState};
 use andaime_agent::{Role, system_prompt};
 use andaime_core::{ChatMessage, ContentPart, Picture};
 use andaime_proto::Capabilities;
@@ -26,7 +26,6 @@ use andaime_store::{AgentState, SessionTail, StoreError};
 use axum::extract::{Path, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,11 +42,16 @@ const DEMO_WINDOWS: &str = include_str!("../../../../panel/demo/windows.json");
 
 /// The windows' routes, merged into the run's.
 pub fn routes() -> Router<PanelState> {
-    Router::new()
-        .route("/api/agents/{id}/messages", get(agent_messages))
-        .route("/api/projects/{project}/agents/{id}/messages", get(agent_messages))
-        .route("/api/pictures/{file}", get(picture))
-        .route("/api/workers/{id}/agents", get(worker_agents))
+    api_routes().into_router()
+}
+
+/// The windows' routes, with the `(method, path)` pairs they register.
+pub(crate) fn api_routes() -> ApiRoutes<PanelState> {
+    ApiRoutes::new()
+        .get("/api/agents/{id}/messages", agent_messages)
+        .get("/api/projects/{project}/agents/{id}/messages", agent_messages)
+        .get("/api/pictures/{file}", picture)
+        .get("/api/workers/{id}/agents", worker_agents)
 }
 
 // ---- an agent's transcript ---------------------------------------------------------------------
@@ -376,11 +380,9 @@ pub async fn worker_window(st: &PanelState, project: &str, id: &str) -> Result<O
     let mut agents = Vec::new();
     if let Some(ctx) = st.projects.run_ctx(project) {
         let rows = ctx.store.agents_on_worker(ctx.run_id, id).await?;
-        let titles: HashMap<String, String> = if rows.iter().any(|(a, _)| a.task_id.is_some()) {
-            ctx.store.tasks(ctx.run_id).await?.into_iter().map(|t| (t.id, t.title)).collect()
-        } else {
-            HashMap::new()
-        };
+        let ids: Vec<String> = rows.iter().filter_map(|(a, _)| a.task_id.clone()).collect();
+        let titles: HashMap<String, String> =
+            if ids.is_empty() { HashMap::new() } else { ctx.store.task_titles(&ids).await? };
         for (a, since) in rows {
             let task_title = a.task_id.as_ref().and_then(|t| titles.get(t)).cloned().unwrap_or_default();
             agents.push(WorkerAgent {

@@ -198,14 +198,7 @@ async fn run_session(
 ) -> Result<Ended, StoreError> {
     let mut specs = tools.specs.clone();
     let parallel: HashSet<String> = specs.iter().map(|s| s.name.clone()).collect();
-    let own: Vec<Arc<dyn ControllerTool>> = vec![
-        Arc::new(AddTasks),
-        Arc::new(AmendTask),
-        Arc::new(RetireTask::new(live.clone())),
-        Arc::new(NarrowLease),
-        Arc::new(ReleaseLease),
-        Arc::new(FinishPlan),
-    ];
+    let own = own_tools(live);
     specs.extend(own.iter().map(|t| t.spec()));
     let limits = FlowLimits::for_settings(&ctx.settings);
     let max_turns = limits.planner_turns(ctx.settings.max_turns);
@@ -241,6 +234,23 @@ async fn run_session(
     ctx.store.set_agent_activity(agent, AgentState::Idle, "").await?;
     ctx.emit(RunEvent::Plan);
     Ok(ended)
+}
+
+/// The plan master's own controller tools, besides the read-only worker tools.
+fn own_tools(live: &LiveSessions) -> Vec<Arc<dyn ControllerTool>> {
+    vec![
+        Arc::new(AddTasks),
+        Arc::new(AmendTask),
+        Arc::new(RetireTask::new(live.clone())),
+        Arc::new(NarrowLease),
+        Arc::new(ReleaseLease),
+        Arc::new(FinishPlan),
+    ]
+}
+
+/// The specs of the plan master's own tools, whose text counts against its packet budget.
+pub(super) fn own_specs() -> Vec<ToolSpec> {
+    own_tools(&LiveSessions::none()).iter().map(|t| t.spec()).collect()
 }
 
 /// `finish` for the plan master: ends the plan with its summary.

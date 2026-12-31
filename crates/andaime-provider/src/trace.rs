@@ -51,6 +51,11 @@ impl Caller {
         self.keys.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[must_use]
+    pub fn agent(&self) -> &str {
+        &self.agent
+    }
+
     /// The key of the pool `provider` this session is on, if any.
     #[must_use]
     pub fn key(&self, provider: &str) -> Option<String> {
@@ -164,8 +169,15 @@ pub struct RequestTrace {
     /// When the last attempt went out, and when its first output came.
     sent: Option<Instant>,
     first: Option<Instant>,
+    /// Bytes of what the model thought, and of what it wrote: text and tool calls.
+    thought: usize,
+    written: usize,
+    /// When the last piece of the answer came.
+    newest: Option<Instant>,
     usage: Option<Usage>,
     paces: Option<Arc<Paces>>,
+    /// The account refused the last attempt for its limit.
+    refused: bool,
     logged: bool,
 }
 
@@ -190,8 +202,12 @@ impl RequestTrace {
             limiter_wait: Duration::ZERO,
             sent: None,
             first: None,
+            thought: 0,
+            written: 0,
+            newest: None,
             usage: None,
             paces: None,
+            refused: false,
             logged: false,
         }
     }
@@ -237,9 +253,15 @@ impl RequestTrace {
     /// The attempt failed. One that timed out counts for its route's pace with the time it took:
     /// a route that hangs must not pass for one nobody has measured.
     pub(crate) fn attempt_failed(&mut self, error: &ProviderError) {
+        self.refused = error.is_rate_limited();
         if let (ProviderError::IdleTimeout(_), Some(paces), Some(sent)) = (error, &self.paces, self.sent) {
             paces.record(&self.model, sent.elapsed(), Duration::ZERO, 0);
         }
+    }
+
+    /// Whether the last attempt had its turn for nothing: the account refused it for its limit.
+    pub(crate) fn was_refused(&self) -> bool {
+        self.refused
     }
 
     /// The request failed for good, before its stream reached the caller.
@@ -275,12 +297,26 @@ impl RequestTrace {
                     self.log(error);
                 }
                 Poll::Ready(None) => self.log(&ProviderError::Incomplete),
-                _ => {}
+                Poll::Ready(Some(Ok(piece))) => self.came(piece),
+                Poll::Pending => {}
             }
             item
         })
         .fuse()
         .boxed()
+    }
+
+    /// A piece of the answer came.
+    fn came(&mut self, piece: &StreamEvent) {
+        self.newest = Some(Instant::now());
+        let (thought, written) = match piece {
+            StreamEvent::ReasoningDelta { text } => (text.len(), 0),
+            StreamEvent::TextDelta { text } => (0, text.len()),
+            StreamEvent::ToolCallArgsDelta { delta, .. } => (0, delta.len()),
+            StreamEvent::ToolCallStart { .. } | StreamEvent::Usage { .. } | StreamEvent::Finish { .. } => (0, 0),
+        };
+        self.thought = self.thought.saturating_add(thought);
+        self.written = self.written.saturating_add(written);
     }
 
     fn log(&mut self, outcome: &dyn Display) {
@@ -301,6 +337,9 @@ impl RequestTrace {
             slot_wait_ms = self.slot_wait.as_millis(),
             limiter_wait_ms = self.limiter_wait.as_millis(),
             first_token_ms = first_token.map(|d| d.as_millis()),
+            thought_bytes = self.thought,
+            written_bytes = self.written,
+            silent_ms = self.newest.or(self.sent).map(|at| at.elapsed().as_millis()),
             total_ms = self.asked.elapsed().as_millis(),
             output_tokens = usage.output_tokens,
             input_tokens = usage.input_tokens,

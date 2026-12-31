@@ -63,7 +63,7 @@ pub use egress::{
     MAX_BLOCKED_HOSTS, MAX_RULES, canonical_ip,
 };
 pub use sandbox::{GATE_ROOTS, Network, Sandbox, SandboxCaps, SandboxError, gate_sandbox_name};
-pub use sandbox_image::{DEFAULT_IMAGE, IMAGE_FILES, IMAGE_NAME, sandbox_image_version};
+pub use sandbox_image::{DEFAULT_IMAGE, IMAGE_FILES, IMAGE_NAME, sandbox_image_recipe, sandbox_image_version};
 pub use service::{
     HELPER_PATH, PLACE_PATH, SERVICE_PATH, SERVICE_TOKEN_MAX, ServiceAccess, ServiceVar, is_service_env,
     is_service_name, is_service_token,
@@ -314,15 +314,34 @@ pub struct Load {
     pub disk_free_mb: u64,
     #[serde(default)]
     pub disk_total_mb: u64,
+    /// How many more files that disk takes, and how many it does in all. Zeros where a file
+    /// system has no such limit, and from older workers.
+    #[serde(default)]
+    pub disk_free_files: u64,
+    #[serde(default)]
+    pub disk_total_files: u64,
 }
 
 impl Load {
-    /// Whether the workspace's disk is nearly full: little is left, as such and for its size. A
-    /// checkout with its packages takes about half a gigabyte.
+    /// Whether the workspace's disk is nearly full: of bytes or of files.
     #[must_use]
     pub fn short_of_disk(&self) -> bool {
+        self.short_of_space() || self.short_of_files()
+    }
+
+    /// Little space is left, as such and for the disk's size. A checkout with its packages takes
+    /// about half a gigabyte.
+    fn short_of_space(&self) -> bool {
         const LITTLE_MB: u64 = 10 * 1024;
         self.disk_free_mb < LITTLE_MB && self.disk_free_mb.saturating_mul(10) < self.disk_total_mb
+    }
+
+    /// Few more files fit, as such and for the disk's size. Seen live: 60,000 small ones in each
+    /// checkout, and nothing could be written any more with a fifth of the space free.
+    #[must_use]
+    pub fn short_of_files(&self) -> bool {
+        const FEW: u64 = 1_500_000;
+        self.disk_free_files < FEW && self.disk_free_files.saturating_mul(8) < self.disk_total_files
     }
 }
 

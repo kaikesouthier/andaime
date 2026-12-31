@@ -13,7 +13,7 @@ step "clippy (warnings are errors)"
 cargo clippy --workspace --all-targets --locked -- -D warnings
 
 step "tests (nextest)"
-cargo nextest run --workspace --locked --profile "${NEXTEST_PROFILE:-default}"
+cargo nextest run --workspace --locked --profile "${NEXTEST_PROFILE:-ci}"
 
 step "doc tests"
 cargo test --workspace --doc --locked
@@ -26,6 +26,15 @@ if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -x scripts/*.sh deploy/*.sh examples/*/*.sh
 else
   printf '\n(skipped shellcheck: it is not installed)\n'
+fi
+
+if [ -f scripts/publish.test.mjs ]; then
+  if command -v node >/dev/null 2>&1; then
+    step "publish script: node tests"
+    node --test scripts/publish.test.mjs
+  else
+    printf '\n(skipped the publish script tests: node is not installed)\n'
+  fi
 fi
 
 if command -v npm >/dev/null 2>&1; then

@@ -2,7 +2,7 @@
 
 use crate::world::world;
 use andaime_controller::run::gate::{HOLD_AFTER, Step};
-use andaime_store::{GateState, TaskState};
+use andaime_store::{AttemptState, FailureClass, GateState, TaskState};
 use std::sync::atomic::Ordering;
 
 /// Control: with workers that behave, the harness merges T-001 and the second entry, so what
@@ -46,6 +46,14 @@ async fn an_entry_that_keeps_breaking_is_held_without_charging_the_task() {
     let last = attempts.iter().max_by_key(|a| a.attempt_no).expect("an attempt");
     assert_eq!((last.cause.as_str(), last.failures), ("infra", HOLD_AFTER));
     assert!(last.reason.contains("unrelated"), "{}", last.reason);
+    let failure = t1.data.last_failure.clone().expect("the hold records its real cause");
+    assert_eq!(
+        (failure.class, failure.cause.as_str(), failure.attempt_id),
+        (FailureClass::WorkerInfra, "infra", Some(last.id))
+    );
+    assert_eq!(t1.data.held_for, vec![failure]);
+    assert!(t1.data.recovery_escalated, "automatic recovery leaves the held task alone");
+    assert!(t1.data.paused_at.is_some());
     let escalations = w.escalations();
     assert_eq!(escalations.len(), 1, "{escalations:?}");
     assert!(escalations[0].1.contains("unrelated"), "{escalations:?}");
@@ -114,8 +122,19 @@ async fn main_moving_under_the_gate_backs_off_then_holds_the_entry() {
     assert_eq!(w.merges(), 4);
     assert_eq!(gate.step().await.unwrap(), Step::Done, "held at the fifth move");
     assert_eq!(w.merges(), 5);
-    assert_eq!(w.task("T-001").await.state, TaskState::Paused);
+    let t = w.task("T-001").await;
+    assert_eq!(t.state, TaskState::Paused);
     assert!(!w.bare.contains(&w.task_commit, &w.main()), "T-001's work is not on main");
+    let attempts = w.ctx.store.gate_attempts(w.gate_id).await.unwrap();
+    let last = attempts.iter().max_by_key(|a| a.attempt_no).expect("an attempt");
+    assert_eq!(last.cause.as_str(), "main_moved_external");
+    let failure = t.data.last_failure.clone().expect("the hold records its real cause");
+    assert_eq!(
+        (failure.class, failure.cause.as_str(), failure.attempt_id),
+        (FailureClass::StaleBase, "main_moved_external", Some(last.id))
+    );
+    assert_eq!(t.data.held_for, vec![failure]);
+    assert!(t.data.recovery_escalated, "automatic recovery leaves the held task alone");
     let escalations = w.escalations();
     assert!(
         escalations.iter().any(|(_, why)| why.contains("Main moved under the merge gate 5 times")),
@@ -176,4 +195,74 @@ async fn a_merge_commit_the_repository_lost_is_merged_again() {
     assert_eq!(w.merges(), 1, "merged again");
     assert_eq!(w.task("T-001").await.state, TaskState::Merged);
     assert!(w.bare.contains(&w.task_commit, &w.main()));
+}
+
+/// A worker that keeps going away (still listed, but every attempt finds it gone) is bounded:
+/// each failure counts toward the entry's streak, the entry waits between tries instead of
+/// spinning, and at `HOLD_AFTER` it is held without charging the task's send-backs.
+#[tokio::test]
+async fn a_worker_that_keeps_going_away_is_bounded_and_held_without_charging_the_task() {
+    let mut w = world(None, 3, 50).await;
+    let before = w.main();
+    w.fake.gone_calls.store(HOLD_AFTER, Ordering::SeqCst);
+    let mut gate = w.gate();
+    for _ in 1..HOLD_AFTER {
+        let step = gate.step().await.unwrap();
+        assert!(matches!(&step, Step::Wait(why) if why.contains("cannot host the gate")), "{step:?}");
+        let t = w.task("T-001").await;
+        assert_eq!((t.state, t.data.send_backs), (TaskState::Gate, 0), "not held or charged before the bound");
+    }
+    assert_eq!(gate.step().await.unwrap(), Step::Done, "held at the last try");
+    assert_eq!(w.main(), before, "main never moved");
+    assert_eq!(w.merges(), 0, "no merge ran on the gone worker");
+    let t = w.task("T-001").await;
+    assert_eq!((t.state, t.data.send_backs), (TaskState::Paused, 0), "held, never sent back");
+    let entry = w.entry().await;
+    assert_eq!(entry.state, GateState::SentBack, "the held entry is closed");
+    assert!(entry.reason.contains("could not check T-001 5 times in a row"), "{}", entry.reason);
+    assert!(entry.reason.contains("cannot host the gate"), "{}", entry.reason);
+    let attempts = w.ctx.store.gate_attempts(entry.id).await.unwrap();
+    assert_eq!(attempts.len(), usize::try_from(HOLD_AFTER).unwrap(), "one attempt per try");
+    let last = attempts.iter().max_by_key(|a| a.attempt_no).unwrap();
+    assert_eq!((last.cause.as_str(), last.failures), ("worker_gone", HOLD_AFTER));
+    let failure = t.data.last_failure.clone().expect("the hold records its real cause");
+    assert_eq!(
+        (failure.class, failure.cause.as_str(), failure.attempt_id),
+        (FailureClass::WorkerInfra, "worker_gone", Some(last.id))
+    );
+    assert_eq!(t.data.held_for, vec![failure]);
+    assert!(t.data.recovery_escalated, "automatic recovery leaves the held task alone");
+    let escalations = w.escalations();
+    assert_eq!(escalations.len(), 1, "{escalations:?}");
+    assert!(escalations[0].1.contains("could not check T-001 5 times in a row"), "{escalations:?}");
+    let events = w.ctx.store.recent_events(50).await.unwrap();
+    assert!(events.iter().any(|e| e.title.contains("held by the gate")), "{events:?}");
+}
+
+/// A worker that goes away twice and comes back: the failures carry in the streak, the healthy
+/// attempt lands the task, nothing is charged and no hold happens.
+#[tokio::test]
+async fn a_worker_that_comes_back_resets_the_fault_streak_and_the_task_lands() {
+    let mut w = world(None, 3, 50).await;
+    w.fake.gone_calls.store(2, Ordering::SeqCst);
+    let mut gate = w.gate();
+    for _ in 0..2 {
+        let step = gate.step().await.unwrap();
+        assert!(matches!(&step, Step::Wait(why) if why.contains("cannot host the gate")), "{step:?}");
+        assert_eq!(w.task("T-001").await.state, TaskState::Gate);
+    }
+    assert_eq!(gate.step().await.unwrap(), Step::Done);
+    let t = w.task("T-001").await;
+    assert_eq!((t.state, t.data.send_backs), (TaskState::Merged, 0), "healthy recovery lands uncharged");
+    let entry = w.entry().await;
+    let attempts = w.ctx.store.gate_attempts(entry.id).await.unwrap();
+    let merged = attempts.iter().max_by_key(|a| a.attempt_no).unwrap();
+    assert_eq!(
+        (merged.state, merged.failures),
+        (AttemptState::Merged, 2),
+        "the streak carried into the healthy attempt, which reset it by ending cleanly"
+    );
+    let events = w.ctx.store.recent_events(50).await.unwrap();
+    assert!(events.iter().all(|e| !e.title.contains("held by the gate")), "{events:?}");
+    assert!(w.escalations().is_empty(), "nothing to escalate");
 }

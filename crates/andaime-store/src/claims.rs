@@ -107,22 +107,22 @@ pub(crate) fn refresh_active(
     .map(drop)
 }
 
-/// The stored data of a task that `owner` runs in this run and may end now: `Err` is the refusal
-/// to answer when it is not running under `owner`, or has open helper tasks.
+/// The stored kind and data of a task that `owner` runs in this run and may end now: `Err` is the
+/// refusal to answer when it is not running under `owner`, or has open helper tasks.
 fn held_task(
     c: &Connection,
     run_id: i64,
     id: &str,
     owner: &str,
-) -> Result<Result<TaskData, FinishOutcome>, StoreError> {
-    let raw: Option<String> = query_one(
+) -> Result<Result<(String, TaskData), FinishOutcome>, StoreError> {
+    let row: Option<(String, String)> = query_one(
         c,
-        "SELECT data FROM tasks WHERE id = ?1 AND run_id = ?2 AND owner = ?3 AND state = 'running'",
+        "SELECT kind, data FROM tasks WHERE id = ?1 AND run_id = ?2 AND owner = ?3 AND state = 'running'",
         params![id, run_id, owner],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
         "read a task its agent ends",
     )?;
-    let Some(raw) = raw else { return Ok(Err(FinishOutcome::NotYours)) };
+    let Some((kind, raw)) = row else { return Ok(Err(FinishOutcome::NotYours)) };
     let open: Vec<(String, TaskState)> = query_all(
         c,
         "SELECT id, state FROM tasks
@@ -136,7 +136,7 @@ fn held_task(
     if !open.is_empty() {
         return Ok(Err(FinishOutcome::ChildrenOpen(open)));
     }
-    serde_json::from_str(&raw).map(Ok).map_err(|_| StoreError::Encode("task data"))
+    serde_json::from_str(&raw).map(|data| Ok((kind, data))).map_err(|_| StoreError::Encode("task data"))
 }
 
 impl Store {
@@ -161,8 +161,8 @@ impl Store {
         let (cause, reason) = (cause.to_owned(), reason.to_owned());
         self.db
             .write(move |c| {
-                let mut data = match held_task(c, run_id, &id, &owner)? {
-                    Ok(data) => data,
+                let (_, mut data) = match held_task(c, run_id, &id, &owner)? {
+                    Ok(held) => held,
                     Err(refused) => return Ok(refused),
                 };
                 let now = now_ms();

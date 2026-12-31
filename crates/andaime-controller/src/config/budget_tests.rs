@@ -44,6 +44,7 @@ fn budgets_cover_key_billing_accounts() {
             id = "k1"
             [[providers.p.keys]]
             id = "k2"
+            api_key_env = "P_KEY_2"
             billing_account = "acct-b"
             [providers.q]
             base_url = "https://y/v1"
@@ -81,6 +82,75 @@ fn budgets_cover_key_billing_accounts() {
     // A billing account no provider/key has cannot be budgeted.
     let nobody = format!("{base}\n[budget.nobody]\ntarget_dollars_per_day = 1.0\ncap_dollars_per_day = 2.0\n");
     assert!(err(&nobody).starts_with("budget.nobody"), "{}", err(&nobody));
+}
+
+#[test]
+fn disabled_keys_add_no_billing_accounts_or_budget_requirements() {
+    let base = r#"
+            [providers.p]
+            base_url = "https://x/v1"
+            api_key_env = "P_KEY"
+            model = "m"
+            [providers.p.prices]
+            input_cache_hit = 0.0
+            input_cache_miss = 1.0
+            output = 2.0
+            [[providers.p.keys]]
+            id = "k1"
+            billing_account = "acct-a"
+            [[providers.p.keys]]
+            id = "k2"
+            billing_account = "acct-d"
+            enabled = false
+        "#;
+    let c = Config::parse(base).unwrap();
+    assert_eq!(c.providers["p"].billing_accounts("p"), ["acct-a"]);
+    assert_eq!(c.accounts().keys().map(String::as_str).collect::<Vec<_>>(), ["acct-a"]);
+    assert_eq!(c.limiter_specs().keys().map(String::as_str).collect::<Vec<_>>(), ["p/k1"]);
+    assert!(!c.provider_bills_account("p", "acct-d"));
+    assert_eq!(c.budget_account("acct-d"), None);
+    assert_eq!(c.budget_account("acct-a"), Some("acct-a".into()));
+    // A budget naming only the disabled key's account fails clearly, naming the provider.
+    let e = err(&format!("{base}\n[budget.acct-d]\ntarget_dollars_per_day = 1.0\ncap_dollars_per_day = 2.0\n"));
+    assert!(e.starts_with("budget.acct-d"), "{e}");
+    assert!(e.contains("providers.p") && e.contains("disabled"), "{e}");
+    // The disabled key's account needs no price or budget; an enabled key's account does.
+    let unpriced = base.replace(
+        "            [providers.p.prices]\n            input_cache_hit = 0.0\n            input_cache_miss = 1.0\n            output = 2.0\n",
+        "",
+    );
+    assert!(Config::parse(&unpriced).is_ok());
+    let e = err(&format!("{unpriced}\n[budget.acct-a]\ntarget_dollars_per_day = 1.0\ncap_dollars_per_day = 2.0\n"));
+    assert!(e.starts_with("providers.p.prices"), "{e}");
+}
+
+#[test]
+fn a_budget_named_after_a_split_provider_says_which_accounts_to_budget() {
+    let base = r#"
+            [providers.p]
+            base_url = "https://x/v1"
+            api_key_env = "P_KEY"
+            model = "m"
+            [providers.p.prices]
+            input_cache_hit = 0.0
+            input_cache_miss = 1.0
+            output = 2.0
+            [[providers.p.keys]]
+            id = "k1"
+            api_key_env = "P_KEY_1"
+            billing_account = "acct-a"
+            [[providers.p.keys]]
+            id = "k2"
+            api_key_env = "P_KEY_2"
+            billing_account = "acct-b"
+            [budget.p]
+            target_dollars_per_day = 1.0
+            cap_dollars_per_day = 2.0
+        "#;
+    let e = err(base);
+    assert!(e.starts_with("budget.p"), "{e}");
+    assert!(e.contains("acct-a") && e.contains("acct-b"), "{e}");
+    assert!(e.contains("[budget.acct-a]") && e.contains("[budget.acct-b]"), "{e}");
 }
 
 #[test]

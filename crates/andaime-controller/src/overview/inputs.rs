@@ -7,6 +7,7 @@ use crate::run::RunSettings;
 use crate::run::first::urgent;
 use crate::run::flow::{FlowLimits, gate_bound};
 use crate::run::seats::Seats;
+use andaime_proto::Load;
 use andaime_store::{AgentRow, AgentState, TaskRow, TaskState};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -109,7 +110,7 @@ pub struct WorkStats {
     pub waiting: u32,
 }
 
-/// Workers able to run work right now.
+/// Workers able to host the merge gate right now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkerCapacity {
     pub eligible: u32,
@@ -119,17 +120,99 @@ pub struct WorkerCapacity {
 }
 
 impl WorkerCapacity {
-    /// What `live` offers a project that leaves the workers in `exclude` alone.
+    /// What `live` offers a run's merge gate that leaves the workers in `exclude` alone, with
+    /// `sandboxed` when the gate's checks run in sandboxes: only workers that can host the gate
+    /// count as eligible and contribute free slots.
     #[must_use]
-    pub fn of(live: &[LiveWorker], exclude: &[String]) -> Self {
-        let at_work = || live.iter().filter(|w| !w.draining);
-        let short = live.iter().filter(|w| w.load.short_of_disk());
+    pub fn of(live: &[LiveWorker], exclude: &[String], sandboxed: bool) -> Self {
+        let at_work =
+            || live.iter().filter(|w| !exclude.contains(&w.id) && crate::run::gate::gate_capable(w, sandboxed));
+        let short = live.iter().filter(|w| w.short_of_disk());
         Self {
-            eligible: u32::try_from(at_work().filter(|w| !exclude.contains(&w.id)).count()).unwrap_or(u32::MAX),
+            eligible: u32::try_from(at_work().count()).unwrap_or(u32::MAX),
             slots_free: at_work().map(|w| u64::from(w.capabilities.slots.saturating_sub(w.load.running))).sum(),
-            short_of_disk: short.map(|w| format!("{}: {} GB free", w.name, w.load.disk_free_mb / 1024)).collect(),
+            short_of_disk: short
+                .map(|w| {
+                    let why = if w.load.short_of_disk() {
+                        room_left(&w.load)
+                    } else {
+                        "last write failed, disk full".to_owned()
+                    };
+                    format!("{}: {why}", w.name)
+                })
+                .collect(),
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkerCapacity;
+    use crate::hub::LiveWorker;
+    use andaime_proto::{Capabilities, Load, SandboxCaps};
+
+    #[allow(clippy::too_many_arguments)]
+    fn worker(
+        id: &str,
+        draining: bool,
+        tools: &[&str],
+        gate: bool,
+        ready: bool,
+        slots: u32,
+        running: u32,
+    ) -> LiveWorker {
+        LiveWorker {
+            id: id.into(),
+            name: id.into(),
+            address: "127.0.0.1:9".into(),
+            connected_secs: 0,
+            last_heartbeat_secs: 0,
+            draining,
+            capabilities: Capabilities {
+                tools: tools.iter().map(|t| (*t).to_owned()).collect(),
+                sandbox: SandboxCaps { gate, ready, ..SandboxCaps::default() },
+                slots,
+                ..Capabilities::default()
+            },
+            load: Load { running, ..Load::default() },
+            disk_low: false,
+        }
+    }
+
+    #[test]
+    fn worker_capacity_counts_only_workers_that_can_host_the_gate() {
+        let live = vec![
+            worker("w-01", false, &["repo"], true, true, 4, 1),
+            worker("w-02", false, &["shell"], true, true, 4, 0),
+            worker("w-03", false, &["repo"], true, false, 2, 0),
+            worker("w-04", true, &["repo"], true, true, 4, 0),
+            worker("w-05", false, &["repo"], true, true, 4, 0),
+        ];
+        let exclude = vec!["w-05".to_owned()];
+        let sandboxed = WorkerCapacity::of(&live, &exclude, true);
+        assert_eq!((sandboxed.eligible, sandboxed.slots_free), (1, 3));
+        let open = WorkerCapacity::of(&live, &exclude, false);
+        assert_eq!((open.eligible, open.slots_free), (2, 5));
+    }
+
+    #[test]
+    fn worker_capacity_does_not_count_a_full_worker_as_eligible() {
+        let healthy = worker("w-01", false, &["repo"], true, true, 4, 1);
+        let mut full = worker("w-02", false, &["repo"], true, true, 4, 0);
+        full.load = Load { disk_free_mb: 1024, disk_total_mb: 200 * 1024, ..Load::default() };
+        let capacity = WorkerCapacity::of(&[healthy, full], &[], false);
+        assert_eq!((capacity.eligible, capacity.slots_free), (1, 3), "the full worker takes no gate work");
+        assert_eq!(capacity.short_of_disk, ["w-02: 1 GB free"]);
+    }
+}
+
+/// What is left on a disk that is nearly full, of what it runs out of.
+pub(super) fn room_left(load: &Load) -> String {
+    let space = load.disk_free_mb / 1024;
+    if load.short_of_files() {
+        return format!("room for only {} thousand more files, with {space} GB free", load.disk_free_files / 1000);
+    }
+    format!("{space} GB free")
 }
 
 /// Ready tasks and the agents beside them that have nothing to do.

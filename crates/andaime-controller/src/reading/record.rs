@@ -70,14 +70,23 @@ pub(super) struct Stored {
 }
 
 impl Reader {
-    /// Stores what changed since the last time.
+    /// Stores what changed since the last time. One save runs at a time, from its snapshot to its write, so
+    /// a snapshot taken before a stop, a release or another change cannot overwrite one taken after it.
     pub(super) async fn save(&self) {
+        let _one = self.saving.lock().await;
         if !self.changed.swap(false, Ordering::Relaxed) {
             return;
         }
         let sites = lock(&self.sites).iter().map(|(host, site)| (host.clone(), site.known().clone())).collect();
         let stored = Stored { sites, not_listed: lock(&self.not_listed).clone() };
         let Ok(text) = serde_json::to_string(&stored) else { return };
+        #[cfg(test)]
+        {
+            let gate = lock(&self.save_gate).clone();
+            if let Some(gate) = gate {
+                gate.pass().await;
+            }
+        }
         if let Err(e) = self.store.set_meta(&format!("{META}{}", self.limit.name), &text).await {
             tracing::warn!(reading = %self.limit.name, error = %e, "the record of what was read could not be stored");
             self.note();

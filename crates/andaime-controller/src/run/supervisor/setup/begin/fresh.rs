@@ -102,13 +102,21 @@ impl Supervisor {
             Ok(made) => made,
             Err(e) => {
                 self.bump_setup_retry(&start.retry_key, start.tries).await;
-                if !matches!(e, repo::RepoRunError::Cancelled) {
-                    self.record_repo_fault(&place.worker, &agent.id, &e).await;
+                if matches!(e, repo::RepoRunError::Cancelled) {
+                    return Err(SupervisorError::Stopped);
                 }
-                return Err(match e {
-                    repo::RepoRunError::Cancelled => SupervisorError::Stopped,
-                    e => SupervisorError::Checkout { branch: branch.clone(), reason: e.to_string() },
-                });
+                let disk_full = e.is_disk_full();
+                self.record_repo_fault(&place.worker, &agent.id, &e).await;
+                let quarantined = self.inner.ctx.hub.worker_quarantined(&place.worker).await;
+                if disk_full || quarantined {
+                    let code = e.fault_code().unwrap_or_else(|| "worker_quarantined".into());
+                    return Err(SupervisorError::WorkerUnavailable {
+                        worker: place.worker.clone(),
+                        code,
+                        reason: repo::first_line(&e.to_string()),
+                    });
+                }
+                return Err(SupervisorError::Checkout { branch: branch.clone(), reason: e.to_string() });
             }
         };
         // A branch that already exists (a later fresh claim after reassign/sent-back) checks out

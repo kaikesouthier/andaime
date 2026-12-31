@@ -57,6 +57,7 @@ impl Sandboxes {
         let problem = match self.agents_left(&running.container).await {
             Ok(None) => {
                 lock(&self.dirty).remove(name);
+                self.mark_used(name);
                 return Ok(Settled::Clean);
             }
             Ok(Some(left)) => format!("the agent's processes were left running: {left}"),
@@ -65,6 +66,7 @@ impl Sandboxes {
         // A container that is not running holds no process.
         if let Ok(found @ (None | Some(Found { running: false, .. }))) = self.container(&running.container).await {
             lock(&self.dirty).remove(name);
+            self.mark_used(name);
             return Ok(Settled::Stopped(self.why_stopped(&running.container, found).await));
         }
         tracing::warn!(container = %running.container, problem = %problem, "removing a sandbox to kill what a shell call left");

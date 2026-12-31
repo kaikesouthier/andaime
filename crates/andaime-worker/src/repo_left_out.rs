@@ -242,6 +242,43 @@ impl Git<'_> {
         Ok(LeftOut { dumps, large, built, by_name })
     }
 
+    /// Removes untracked ELF crash dumps from `co`, so a finished checkout holding one is not
+    /// kept for ever as "uncommitted work". Links are never followed and nothing else is removed.
+    pub(super) async fn remove_crash_dumps(&self, co: &Checkout) -> Result<(), String> {
+        let keep = usize::try_from(MAX_READ).unwrap_or(usize::MAX);
+        let untracked = ["ls-files", "-z", "--others", "--exclude-standard"];
+        let untracked = names(&self.run_keeping(co, &untracked, "", keep).await?.into_result("ls-files")?);
+        if untracked.is_empty() {
+            return Ok(());
+        }
+        let (guard, work) = (self.ctx.guard.clone(), co.work.clone());
+        let dumps = tokio::task::spawn_blocking(move || files_that(is_dump, &guard, &work, untracked))
+            .await
+            .map_err(|e| format!("cannot look for crash dumps: {e}"))?;
+        for dump in dumps {
+            // `ls-files` gives a relative path with plain parts; a link is left alone.
+            let relative = Path::new(&dump);
+            let plain = !dump.starts_with('/')
+                && relative.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+            if !plain {
+                continue;
+            }
+            let path = co.work.join(relative);
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => match std::fs::remove_file(&path) {
+                    Ok(()) => {
+                        tracing::info!(dir = %co.work.display(), dump, "removed a crash dump from a finished checkout");
+                    }
+                    Err(e) => {
+                        tracing::debug!(path = %path.display(), error = %e, "a crash dump could not be removed");
+                    }
+                },
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Takes out of the branch what an earlier commit of it `brought` and is ignored now: litter and the
     /// folders `caches`.
     async fn take_out(&self, co: &Checkout, brought: &[String], caches: &[String], keep: usize) -> Result<(), String> {

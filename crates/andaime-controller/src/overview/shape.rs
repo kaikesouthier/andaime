@@ -80,19 +80,24 @@ pub struct Overview {
     pub own: Option<Own>,
 }
 
-/// The Overview's lists with only what is surely the project's own: not what the machine does for
-/// every project (its workers and their addresses, its accounts) and no event of unknown project.
+/// The Overview's fields with only what is surely the project's own: not what the machine does for
+/// every project (its workers and their addresses, its accounts, capacity and throughput) and no
+/// event of unknown project.
 #[derive(Clone, Debug)]
 pub struct Own {
     pub(super) attention: Vec<Attention>,
     pub(super) desk: Desk,
     pub(super) recent: Vec<EventRow>,
+    pub(super) limit: Option<Limit>,
+    /// The project's own health, without the machine's workers and provider accounts.
+    pub(super) healthy: bool,
 }
 
 impl Overview {
     /// What a caller who `may` do only so much sees of a whole Overview. One who reads the project
-    /// but not the machine's events and budget gets the project's own lists and no account's spend
-    /// or balance. It only picks from what was built, so one Overview serves every caller.
+    /// but not the machine's events, fleet, providers and budget gets the project's own lists,
+    /// health and totals, and no account's spend or balance. It only picks from what was built, so
+    /// one Overview serves every caller.
     #[must_use]
     pub fn seen_by(mut self, may: impl Fn(Permission) -> bool) -> Self {
         let budget = may(Permission::SystemBudgetRead);
@@ -104,13 +109,30 @@ impl Overview {
         if !pictures {
             self.shots = Vec::new();
         }
-        // The whole attention list holds both the machine's events and the balance warnings.
+        // The fleet, the providers' capacity and its throughput are the machine's, for who may
+        // read them on the Fleet and Providers pages; a project's member sees its own work only.
+        if !self.demo {
+            if !may(Permission::SystemFleetRead) {
+                self.workers = Workers::default();
+                if let Some(mesh) = self.mesh.as_mut() {
+                    mesh.workers.clear();
+                }
+            }
+            if !may(Permission::SystemProvidersRead) {
+                self.slots = Slots::default();
+                self.throughput = Throughput::default();
+            }
+        }
+        // The whole lists hold both the machine's events and its limits and warnings, and
+        // `controller.healthy` speaks for the machine's workers and accounts too.
         if let Some(own) = self.own.take()
             && !(budget && may(Permission::SystemEventsRead))
         {
             self.attention = own.attention;
             self.desk = Some(own.desk);
             self.recent = own.recent;
+            self.limit = own.limit;
+            self.controller.healthy = own.healthy;
         }
         if let Some(desk) = self.desk.as_mut().filter(|_| !pictures) {
             desk.show(&HashMap::new());

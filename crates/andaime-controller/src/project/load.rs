@@ -1,7 +1,7 @@
 //! Reads the projects when the controller starts: the one in its own settings, those in files of their
 //! own, and what the store kept of each.
 
-use super::{ProjectEntry, ProjectError, ProjectRegistry, RegistryState, Shared};
+use super::{ProjectEntry, ProjectError, ProjectRegistry, RegistryState, Shared, changed};
 use crate::config::{Config, ConfigError, Env, ProjectConfig};
 use crate::git::Repos;
 use crate::hub::Hub;
@@ -132,6 +132,7 @@ impl ProjectRegistry {
     /// A store write failed.
     pub async fn sync_store(&self) -> Result<(), StoreError> {
         self.keep_unnamed().await?;
+        self.recall_changes().await?;
         let entries: Vec<ProjectEntry> = {
             let state = self.state.read().unwrap_or_else(PoisonError::into_inner);
             state.entries.values().cloned().collect()
@@ -167,6 +168,23 @@ impl ProjectRegistry {
             // Its file has no name, and until here it was called by its folder.
             self.edit(&entry.id, |e| (e.name, e.state, e.wanted) = (row.name, row.state, row.wanted));
         }
+        Ok(())
+    }
+
+    /// Gives the project in Andaime's own settings file what the owner changed of it ([`changed`]).
+    async fn recall_changes(&self) -> Result<(), StoreError> {
+        let Shared { config, store, .. } = &self.shared;
+        let named = self.state.read().unwrap_or_else(PoisonError::into_inner).legacy.clone();
+        let Some(id) = named else { return Ok(()) };
+        let Some(mut settings) = changed::recall(store, &config.legacy_project_config()).await? else { return Ok(()) };
+        if let Err(error) = config.validate_project_config(&mut settings) {
+            tracing::warn!(project = id, %error, "what the owner changed is no longer possible; the settings file counts");
+            return Ok(());
+        }
+        self.edit(&id, |entry| {
+            entry.description.clone_from(&settings.project.description);
+            entry.config = Some(Arc::new(settings));
+        });
         Ok(())
     }
 

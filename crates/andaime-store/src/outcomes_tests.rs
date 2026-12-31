@@ -139,6 +139,7 @@ async fn the_last_good_run_is_one_on_main_with_as_many_steps() {
         ("c3", None, ProofResult::Broken, 2),
         ("c4", Some("T-1"), ProofResult::Green, 2),
         ("c5", None, ProofResult::Wrong, 0),
+        ("c6", None, ProofResult::TimedOut, 0),
     ] {
         let run = NewProofRun { commit: commit.into(), ..found("A", task, result, green) };
         s.add_proof_run(run).await.unwrap();
@@ -146,6 +147,7 @@ async fn the_last_good_run_is_one_on_main_with_as_many_steps() {
     let commit = async |green| s.last_good_run("p", "A", green).await.unwrap().map(|r| r.run.commit);
     assert_eq!(commit(2).await.as_deref(), Some("c1"));
     assert_eq!(commit(1).await.as_deref(), Some("c2"));
+    assert_eq!(commit(0).await.as_deref(), Some("c5"), "a build timeout is no good run");
     assert_eq!(commit(3).await, None);
 }
 
@@ -183,8 +185,9 @@ async fn the_last_run_on_main_says_how_an_outcome_stands_and_old_logs_go() {
     let last = s.last_proof_runs("p").await.unwrap();
     assert_eq!((last["A"].run.result, last["A"].run.green), (ProofResult::Green, 2), "a branch counts for nothing");
     assert_eq!(last["B"].run.result, ProofResult::NotStarted);
-    // One that could not be started, or whose proof failed, says nothing of what worked before.
-    for silent in [ProofResult::NotStarted, ProofResult::Broken] {
+    // One that could not be started, whose proof failed, or whose build did not end in time says nothing of what
+    // worked before.
+    for silent in [ProofResult::NotStarted, ProofResult::Broken, ProofResult::TimedOut] {
         s.add_proof_run(found("C", None, silent, 0)).await.unwrap();
         assert!(s.last_telling_run("p", "C").await.unwrap().is_none());
     }

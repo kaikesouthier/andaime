@@ -2,7 +2,7 @@
 
 use crate::bare::Bare;
 use andaime_controller::git::MAIN;
-use andaime_controller::run::gate::{ExecCall, GateError, GateExec};
+use andaime_controller::run::gate::{ExecCall, GateError, GateExec, GateWorker};
 use andaime_core::ToolOutput;
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -11,11 +11,26 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
+/// One shell answer chosen by the call's folder and the command it contains.
+#[derive(Clone)]
+pub(super) struct ShellRule {
+    pub(super) cwd_prefix: Option<String>,
+    pub(super) cwd_suffix: Option<String>,
+    pub(super) command_contains: String,
+    pub(super) out: ToolOutput,
+}
+
 /// Workers that answer from a journal by exec id, like real ones: a repeated id is not run again.
 pub(super) struct Fake {
     bare: Bare,
     journal: Mutex<HashMap<String, ToolOutput>>,
     pub(super) ran: Mutex<Vec<ExecCall>>,
+    /// Extra eligible workers besides controller-box and w-01.
+    pub(super) extra_workers: Mutex<Vec<String>>,
+    /// Reports workers that can verify checkouts, and answers checkout/verify repo actions.
+    pub(super) own_checkouts: AtomicBool,
+    /// Shell answers chosen by a folder and a command substring, checked before `shell`.
+    pub(super) shell_rules: Mutex<Vec<ShellRule>>,
     /// Merges of these branches fail the way `git merge` fails without conflicts (unrelated
     /// histories, an invalid path on this OS, a stale lock, ...).
     pub(super) merge_fails: Mutex<Vec<String>>,
@@ -37,6 +52,8 @@ pub(super) struct Fake {
     pub(super) stop_on_command: Mutex<Option<(String, CancellationToken)>>,
     /// The worker is gone when the next `read` comes, and back after it.
     pub(super) gone_on_read: AtomicBool,
+    /// How many exec calls the worker still answers with `WorkerGone` while staying listed.
+    pub(super) gone_calls: AtomicU32,
     pub(super) merges: AtomicU32,
 }
 
@@ -46,6 +63,9 @@ impl Fake {
             bare,
             journal: Mutex::default(),
             ran: Mutex::default(),
+            extra_workers: Mutex::default(),
+            own_checkouts: AtomicBool::new(false),
+            shell_rules: Mutex::default(),
             merge_fails: Mutex::default(),
             answer_commit_of: Mutex::default(),
             base_is_task_head: AtomicBool::new(false),
@@ -56,8 +76,15 @@ impl Fake {
             stop_on_read: Mutex::default(),
             stop_on_command: Mutex::default(),
             gone_on_read: AtomicBool::new(false),
+            gone_calls: AtomicU32::new(0),
             merges: AtomicU32::new(0),
         })
+    }
+
+    /// Takes one of the worker-gone calls left to answer, while the worker stays listed.
+    #[allow(deprecated, reason = "its new name, `try_update`, needs a newer Rust than this project's")]
+    fn take_gone(&self) -> bool {
+        self.gone_calls.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
     }
 
     fn run(&self, call: &ExecCall) -> ToolOutput {
@@ -74,7 +101,8 @@ impl Fake {
                     // As a push to it would be: the repository refuses to rewrite a branch.
                     return ToolOutput::error("Error: git push failed: ! [rejected] (non-fast-forward)");
                 }
-                let (mut base, mut commit) = self.bare.merge(branch, gate_branch);
+                let into = call.input["into"].as_str().unwrap_or(MAIN);
+                let (mut base, mut commit) = self.bare.merge_into(branch, into, gate_branch);
                 if let Some(r) = self.answer_commit_of.lock().unwrap().as_deref() {
                     commit = self.bare.rev(r);
                 }
@@ -82,6 +110,11 @@ impl Fake {
                     base = self.bare.rev(&format!("refs/heads/{branch}"));
                 }
                 ToolOutput::ok(json!({"merged": true, "base": base, "commit": commit, "conflicts": []}).to_string())
+            }
+            ("repo", "checkout_commit" | "verify_checkout") => {
+                let commit = call.input["commit"].as_str().unwrap_or_default();
+                let tree = self.bare.rev(&format!("{commit}^{{tree}}"));
+                ToolOutput::ok(json!({"head": commit, "tree": tree, "clean": true}).to_string())
             }
             ("repo", "diff") => ToolOutput::ok(
                 json!({"files": ["app.py"], "stat": " app.py | 2 +-", "patch": "-a\n+b", "truncated": false})
@@ -101,6 +134,21 @@ impl Fake {
                     stop.take().unwrap().1.cancel();
                 }
                 drop(stop);
+                let cwd = call.cwd.as_deref().unwrap_or_default();
+                let rule = self
+                    .shell_rules
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|rule| {
+                        rule.cwd_prefix.as_deref().is_none_or(|p| cwd.starts_with(p))
+                            && rule.cwd_suffix.as_deref().is_none_or(|s| cwd.ends_with(s))
+                            && command.contains(&rule.command_contains)
+                    })
+                    .cloned();
+                if let Some(rule) = rule {
+                    return rule.out;
+                }
                 if let Some((log, code)) = self.shell.lock().unwrap().get(command) {
                     return ToolOutput::ok(log.clone()).with_metadata(json!({"exit_code": code}));
                 }
@@ -128,7 +176,31 @@ impl Fake {
 #[async_trait]
 impl GateExec for Fake {
     fn workers(&self) -> Vec<String> {
-        vec!["controller-box".into(), "w-01".into()]
+        let mut ids = vec!["controller-box".into(), "w-01".into()];
+        for worker in self.extra_workers.lock().unwrap().iter() {
+            if !ids.contains(worker) {
+                ids.push(worker.clone());
+            }
+        }
+        ids
+    }
+
+    fn worker_info(&self, worker: &str) -> Option<GateWorker> {
+        if !self.own_checkouts.load(Ordering::SeqCst) || !self.workers().iter().any(|w| w == worker) {
+            return None;
+        }
+        Some(GateWorker {
+            id: worker.into(),
+            boot_id: format!("boot-{worker}"),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            shell_env_digest: "0123456789abcdef".into(),
+            cpus: 4,
+            slots: 4,
+            checkout_commit: true,
+            verify_checkout: true,
+            ..GateWorker::default()
+        })
     }
 
     async fn exec(&self, call: ExecCall, cancel: &CancellationToken) -> Result<ToolOutput, GateError> {
@@ -136,6 +208,9 @@ impl GateExec for Fake {
         // Like `HubExec`: a stopping controller asks for nothing more.
         if cancel.is_cancelled() {
             return Err(GateError::Stopped);
+        }
+        if self.take_gone() {
+            return Err(GateError::WorkerGone(format!("the gate worker {} cannot host the gate now", call.worker)));
         }
         if let Some(out) = self.journal.lock().unwrap().get(&call.id) {
             return Ok(out.clone());

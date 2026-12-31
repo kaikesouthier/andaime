@@ -1,6 +1,7 @@
 //! Workers of an older version and a roll-out to them, for the tests of this folder.
 
 use super::Next;
+use super::look::LEAVE;
 use super::rollout::{Phase, Rollout, RolloutState, RolloutWorker, Step, Stored, WorkerUpdate};
 use super::turn::WAITS;
 use crate::hub::Hub;
@@ -9,6 +10,7 @@ use crate::hub::testing::{enroll_as, hub_with_worker};
 use andaime_proto::{BuildInfo, Capabilities, ControllerMsg};
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
 
 impl Hub {
     /// Has `worker` be under way.
@@ -17,12 +19,26 @@ impl Hub {
     }
 
     /// Has the agents of `worker` leave it for an update, and says what is next.
-    pub(crate) async fn leaves_for_an_update(&self, worker: &str) -> String {
+    pub(crate) async fn leaves_for_an_update(self: &Arc<Self>, worker: &str) -> String {
+        loop {
+            return match self.look_at_calls(&step(worker, Phase::Finish)).await.unwrap() {
+                Next::Wait(why) if why == LEAVE => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    continue;
+                }
+                Next::Wait(why) => why,
+                Next::Phase(Phase::Settle) => "they left".into(),
+                Next::Failed { reason, .. } => format!("failed: {reason}"),
+                _ => "something else".into(),
+            };
+        }
+    }
+
+    /// What one look at `worker` comes to while its agents may still leave.
+    pub(crate) async fn waits_for_an_update(self: &Arc<Self>, worker: &str) -> Option<String> {
         match self.look_at_calls(&step(worker, Phase::Finish)).await.unwrap() {
-            Next::Wait(why) => why,
-            Next::Phase(Phase::Settle) => "they left".into(),
-            Next::Failed { reason, .. } => format!("failed: {reason}"),
-            _ => "something else".into(),
+            Next::Wait(why) => Some(why),
+            _ => None,
         }
     }
 }

@@ -37,12 +37,13 @@ pub(super) fn given_up_on_owner(task: &TaskRow, now: i64, elsewhere: &HashSet<&s
 }
 
 /// Whether `agent` may take `task`. Sent-back work goes on with the agent that has it in its
-/// checkout and its conversation, unless that agent does not come for it.
+/// checkout and its conversation, as long as that agent may take it (same cluster, not in
+/// `not_by`); otherwise it waits for an agent of the cluster once the owner does not come for it.
 pub(super) fn takes(agent: &AgentRow, task: &TaskRow, now: i64, elsewhere: &HashSet<&str>) -> bool {
     let may = agent.cluster == task.cluster && !task.data.not_by.contains(&agent.id);
     match task.owner.as_deref() {
         Some(owner) if task.state == TaskState::SentBack => {
-            agent.id == owner || (may && given_up_on_owner(task, now, elsewhere))
+            may && (agent.id == owner || given_up_on_owner(task, now, elsewhere))
         }
         _ => may,
     }
@@ -55,7 +56,10 @@ pub(super) fn position_for(idle: &[&AgentRow], task: &TaskRow, now: i64, elsewhe
     let first = |known: bool| {
         idle.iter().position(|a| task.data.worked_by.contains(&a.id) == known && takes(a, task, now, elsewhere))
     };
-    idle.iter().position(|a| owner == Some(a.id.as_str())).or_else(|| first(false)).or_else(|| first(true))
+    idle.iter()
+        .position(|a| owner == Some(a.id.as_str()) && takes(a, task, now, elsewhere))
+        .or_else(|| first(false))
+        .or_else(|| first(true))
 }
 
 /// Puts the idle agents of `agents` on the least busy workers first, since [`assign`] gives a task

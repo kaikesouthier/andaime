@@ -128,6 +128,15 @@ async fn a_page_nobody_would_show_yet_becomes_a_task_until_it_is_finished() {
     let mut w = World::new(&["/"]).await;
     w.says(&["The map: at 1440 px the box is almost empty. Fill it or take it away."]);
     w.go().await;
+    assert_eq!(
+        w.kit.script.seen()[0].system,
+        andaime_agent::system_prompt(andaime_agent::Role::Critic, None),
+        "the critic speaks under its own card"
+    );
+    assert!(
+        w.kit.script.seen()[0].system.contains("# Role: critic")
+            && !w.kit.script.seen()[0].system.contains("You review one task's change before it merges")
+    );
     let tasks = w.tasks().await;
     assert_eq!(tasks.len(), 1);
     assert_eq!((tasks[0].title.as_str(), tasks[0].cluster.as_str()), ("Make the page / look finished", "core"));

@@ -66,6 +66,13 @@ impl Action {
         matches!(self, Self::Look { good: false, .. })
     }
 
+    /// Whether the action still works once its run is done: the owner's look at an outcome,
+    /// whose "change" opens the next run.
+    #[must_use]
+    pub fn works_after_done(&self) -> bool {
+        matches!(self, Self::Look { .. })
+    }
+
     /// What a click does, for the panel.
     #[must_use]
     pub fn does(&self) -> String {

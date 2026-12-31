@@ -299,6 +299,7 @@ impl Rig {
             UsageRole::Overseer,
             "deepseek",
             "deepseek-v4-pro",
+            None,
             &Usage { output_tokens: 3_000_000, ..Usage::default() },
         );
     }

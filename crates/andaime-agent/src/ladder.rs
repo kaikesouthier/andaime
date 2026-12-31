@@ -40,6 +40,8 @@ pub enum BadKind {
     Truncated,
     /// The answer ran on far past any useful length (a repetition loop).
     Runaway,
+    /// The answer had run for long, in thoughts or in what it wrote, when it broke off.
+    LongLost,
     /// The model's shared usage limit is reached for now.
     ModelLimited,
     /// The model may not be used now: its paid account's daily budget is spent.
@@ -69,6 +71,7 @@ impl BadKind {
             Self::Filtered => "blocked by the content filter",
             Self::Truncated => "cut off by the output limit",
             Self::Runaway => "runaway reply",
+            Self::LongLost => "long answer broke off",
             Self::ModelLimited => "model over its usage limit",
             Self::Unavailable => "model unavailable",
         }
@@ -95,6 +98,8 @@ pub enum Nudge {
     Continue,
     /// After a cut-off turn: smaller steps.
     SmallerSteps,
+    /// After a long answer that broke off: a short one.
+    Shorter,
 }
 
 impl Nudge {
@@ -109,6 +114,11 @@ impl Nudge {
             Self::SmallerSteps => {
                 "Your last answer was cut off by the output token limit, so it was discarded. Work in smaller \
                  steps: write large files in several parts, and make one change per tool call."
+            }
+            Self::Shorter => {
+                "Your last answer ran for very long and broke off before it was complete, so all of it is lost. Keep \
+                 this one short: think briefly, choose the next small step and take it with a tool call. Write a \
+                 large file in several parts. You can think on once you have the result."
             }
         }
     }
@@ -263,6 +273,7 @@ impl Ladder {
                 self.retry(self.ordinary_wait(), jitter, true, nudge, false)
             }
             BadKind::Truncated => self.retry(self.ordinary_wait(), jitter, false, Some(Nudge::SmallerSteps), true),
+            BadKind::LongLost => self.retry(self.ordinary_wait(), jitter, false, Some(Nudge::Shorter), false),
             BadKind::Failed => {
                 // A failure that named a wait (an out-of-quota 429, a 503 with Retry-After) waits
                 // it, bounded like a model limit; the limiter handles shorter account pauses.

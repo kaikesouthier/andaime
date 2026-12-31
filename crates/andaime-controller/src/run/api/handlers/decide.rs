@@ -5,7 +5,7 @@ use super::{not_done, path_id, run_ctx, tell_overseer};
 use crate::auth::audit::{AuditActor, record as record_audit};
 use crate::auth::{Auth, DeskAnswer, Permission, Principal, authorize};
 use crate::panel::{ApiError, PanelState};
-use crate::run::desk::{Action, CardOption, FROM_OVERSEER, card_options};
+use crate::run::desk::{Action, CardOption, FROM_OVERSEER, card_options, stale_why};
 use crate::run::overseer;
 use crate::run::prove::{words::ANSWER_CHARS, yours};
 use crate::run::{RunCtx, RunEvent};
@@ -72,17 +72,33 @@ pub(in crate::run::api) async fn decide(
     Ok(Json(json!({"ok": true, "id": id, "option": decision.option.key})))
 }
 
-/// The card `id` of this run, if it asks something that nobody has answered.
+/// The card `id` of this run, if it asks something that nobody has answered and the run still
+/// offers it. A card left open on a run that is no longer active is taken off the desk here.
 async fn open_decision(ctx: &RunCtx, id: i64) -> Result<CardRow, ApiError> {
     let card =
         ctx.store.card(id).await?.filter(|c| c.run_id == ctx.run_id).ok_or(ApiError::NotFound("no such decision"))?;
     if card.kind != CardKind::Decision {
         return Err(ApiError::BadRequest("this card asks nothing".into()));
     }
-    if card.state != CardState::Open {
-        return Err(ApiError::Conflict("this decision is already answered".into()));
+    match card.state {
+        CardState::Open => {}
+        CardState::Answered => return Err(ApiError::Conflict("this decision is already answered".into())),
+        CardState::Merged => return Err(ApiError::Conflict("this decision was merged into another one".into())),
+        CardState::Closed => return Err(ApiError::Conflict(closed_message(&card.closed_why))),
+    }
+    if let Some(run) = ctx.store.run_by_id(ctx.run_id).await?
+        && let Some(why) = stale_why(&card, &run)
+    {
+        ctx.store.close_card(card.id, why).await?;
+        ctx.emit(RunEvent::Desk);
+        return Err(ApiError::Conflict(closed_message(why)));
     }
     Ok(card)
+}
+
+/// Why a closed card is not answered.
+fn closed_message(why: &str) -> String {
+    if why.is_empty() { "this decision is closed".into() } else { format!("this decision is closed: {why}") }
 }
 
 /// The action the chosen option performs needs its own permission too, so an answer cannot
@@ -154,7 +170,7 @@ impl Decision<'_> {
     }
 
     /// Does what the option does; returns the owner's words for the overseer, if any. When it fails, the card is open
-    /// again.
+    /// again, unless its run stopped offering it meanwhile: then it leaves the desk with why.
     async fn carry_out(&self) -> Result<Option<String>, ApiError> {
         let Self { ctx, card, option, .. } = self;
         match act(self.st, ctx, option, self.words).await {
@@ -164,9 +180,18 @@ impl Decision<'_> {
                 Ok(told)
             }
             Err(e) => {
+                let run = ctx.store.run_by_id(ctx.run_id).await?;
+                let stale = run.as_ref().and_then(|run| stale_why(card, run));
                 ctx.store.reopen_card(card.id).await?;
+                let error = if let Some(why) = stale {
+                    ctx.store.close_card(card.id, why).await?;
+                    ctx.emit(RunEvent::Desk);
+                    ApiError::Conflict(closed_message(why))
+                } else {
+                    e
+                };
                 self.audit(AuditOutcome::Failed, &format!("option={}", option.key)).await;
-                Err(e)
+                Err(error)
             }
         }
     }
@@ -263,7 +288,10 @@ async fn act(st: &PanelState, ctx: &RunCtx, option: &CardOption, said: &str) -> 
             }
             Ok(None)
         }
-        Action::PauseRun => Ok(crate::panel::set_run_paused(st, &ctx.settings.project, true).await.map(|()| None)?),
+        Action::PauseRun => {
+            not_done(ctx).await?;
+            Ok(crate::panel::set_run_paused(st, &ctx.settings.project, true).await.map(|()| None)?)
+        }
         Action::ResumeRun => {
             not_done(ctx).await?;
             Ok(crate::panel::set_run_paused(st, &ctx.settings.project, false).await.map(|()| None)?)

@@ -61,17 +61,25 @@ impl GateCommitter {
     }
 
     /// Ends a gate entry held with no active attempt left (move/failure threshold reached): the
-    /// entry ends `sent_back`, the task pauses with the reason, the overseer hears of it and the
-    /// entry's gate branches are deleted.
+    /// entry ends `sent_back`, the task pauses with the true `cause`, `reason` and `attempt_id`
+    /// recorded for lifecycle recovery and history, the overseer hears of it and the entry's
+    /// gate branches are deleted. The task's send-back budget is never charged.
     ///
     /// # Errors
     /// The store or the repository failed.
-    pub async fn hold_entry(&self, entry: &GateRow, task: &TaskRow, reason: &str) -> Result<(), GateError> {
-        let wrote = self.ctx.store.gate_hold_entry(entry.id, &task.id, reason, &task.data).await?;
+    pub async fn hold_entry(
+        &self,
+        entry: &GateRow,
+        task: &TaskRow,
+        cause: &str,
+        reason: &str,
+        attempt_id: Option<i64>,
+    ) -> Result<(), GateError> {
+        let wrote = self.ctx.store.gate_hold_entry(entry.id, &task.id, cause, reason, attempt_id, &task.data).await?;
         if !wrote {
             return Ok(());
         }
-        tracing::warn!(task = %task.id, reason = %gist(reason), "the gate held a task for the overseer");
+        tracing::warn!(task = %task.id, cause, reason = %gist(reason), "the gate held a task for the overseer");
         let title = format!("{} held by the gate for the overseer", task.id);
         record_gate_event(&self.ctx, Level::Warn, &task.id, title, gist(reason)).await;
         self.ctx.emit(RunEvent::Task { id: task.id.clone() });

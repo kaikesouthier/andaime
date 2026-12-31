@@ -13,6 +13,7 @@ use crate::run::prove::outsider::Shown;
 use crate::run::prove::round::Site;
 use crate::run::prove::{beside, brief, doors, draft, played};
 use crate::run::{Caller, RunCtx, repo};
+use andaime_agent::Role;
 use andaime_store::{OutcomeData, OutcomeRow, OutcomeStep, TaskRow};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,6 +37,7 @@ pub(super) async fn review(
 ) -> Result<Result<(), Vec<String>>, Stop> {
     let begun = desk.begun.iter().flat_map(|begun| &begun.asked);
     let asked: Vec<&str> = desk.wrong.iter().chain(begun).chain(&before.asked).map(String::as_str).collect();
+    let says = task.data.result.as_ref().and_then(|result| result.get("done")?.as_str()).unwrap_or_default();
     // It reads the test where it lies, beside the project.
     let mut files = draft::around(&handed.recipe, &handed.draft.more);
     files.extend(handed.files.clone());
@@ -54,7 +56,7 @@ pub(super) async fn review(
             &desk.row,
             &handed.draft,
             (desk.recipe(), &crate::run::prove::machines(ctx)),
-            (&before.report, &asked),
+            (&before.report, &asked, says),
         ) + &beside::for_reviewer(desk.fixed.as_ref(), &handed.draft.more, &kin)
             + &shown.map_or_else(String::new, |shown| shown.told(&folder, "send the test back"))
             + &played
@@ -126,6 +128,7 @@ pub(in crate::run::prove) async fn read_by_auditor(
             must_see: false,
             web: reading.web,
             standards: crate::run::skills::standards_of(ctx, task, &[]).await,
+            role: Role::TestReviewer,
             budget: REVIEW_BUDGET,
             asker: Some(&caller.agent),
         };

@@ -17,6 +17,7 @@ use andaime_agent::HostResult;
 use andaime_core::ToolSpec;
 use andaime_store::{StoreError, TaskState};
 use async_trait::async_trait;
+use futures::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -41,6 +42,10 @@ pub(super) struct Tried {
     pub(super) reviews: usize,
     /// The files of that draft, for the next writer if this one brings no test.
     pub(super) files: BTreeMap<String, String>,
+    /// Whether it says something else than the test that the outcome had then.
+    pub(super) changed: Option<bool>,
+    /// Its writer wanted to give it back all the same, and was told what that means.
+    pub(super) warned: bool,
     /// What the auditor asked for each time, the newest last.
     pub(super) asked: Vec<String>,
     /// The draft the auditor approved.
@@ -82,6 +87,13 @@ pub(super) async fn tried(ctx: &RunCtx, task: &str) -> Result<Tried, StoreError>
 pub(super) async fn remember(ctx: &RunCtx, task: &str, tried: &Tried) -> Result<(), StoreError> {
     let text = serde_json::to_string(tried).map_err(|_| StoreError::Encode("a test's exam"))?;
     ctx.store.set_meta(&tried_key(task), &text).await
+}
+
+/// Remembers what an exam of `task` that still goes on found out about other outcomes.
+async fn learnt(ctx: &RunCtx, task: &str, past: BTreeMap<String, Past>) -> Result<(), StoreError> {
+    let mut now = tried(ctx, task).await?;
+    now.past.extend(past);
+    remember(ctx, task, &now).await
 }
 
 /// Tries a draft in a clean checkout of main on its writer's worker.
@@ -128,7 +140,7 @@ pub(super) async fn examine(
         let main = main.map_err(|e| Stop::Tell(format!("main could not be read: {e}")))?;
         let Some(main) = main else { return Err(Stop::Tell("the project has nothing on main yet".into())) };
         let proofs = others.iter().map(|other| &other.proof).chain([&handed.draft.proof]);
-        let worker = crate::run::prove::where_to_try(ctx, &HubExec::new(Arc::clone(&ctx.hub)), proofs, &handed.worker);
+        let worker = crate::run::prove::where_to_try(ctx, &HubExec::of_run(ctx), proofs, &handed.worker);
         let around = around::workers(ctx, &worker, &others);
         let new = Sitting { call: exec_id.to_owned(), main, worker, recipe: desk.version(), around };
         remember(ctx, task, &Tried { begun: Some(new.clone()), ..before.clone() }).await?;
@@ -141,6 +153,17 @@ pub(super) async fn examine(
     let (cancel, ids) = (CancellationToken::new(), format!("{exec_id}.exam"));
     let site = Site { exec: &exec, cancel: &cancel, worker: &worker, dir: &dir, ids: &ids };
     let around = Around { ctx, link, caller, main: &main, ids: &ids, until, workers: &workers, made: Mutex::default() };
+    let one = Arc::new(tokio::sync::Mutex::new(()));
+    let keeps = |past| {
+        let (ctx, task, one) = (ctx.clone(), task.to_owned(), Arc::clone(&one));
+        async move {
+            let _one = one.lock().await;
+            if let Err(error) = learnt(&ctx, &task, past).await {
+                tracing::warn!(%task, %error, "what an exam found out so far was not kept");
+            }
+        }
+        .boxed()
+    };
     let paper = Paper {
         row: &desk.row,
         proof: &handed.draft.proof,
@@ -148,7 +171,7 @@ pub(super) async fn examine(
         before: desk.recipe(),
         others: &others,
         past: before.past.clone(),
-        elsewhere: Elsewhere { project, commit: &main, places: &|wanted| around.take(wanted) },
+        elsewhere: Elsewhere { project, commit: &main, places: &|wanted| around.take(wanted), keeps: &keeps },
         only,
     };
     let done: Result<Exam, GateError> = async {
@@ -174,7 +197,8 @@ pub(super) async fn examine(
     let mut now = Tried { past: exam.past.clone(), ..tried(ctx, task).await? };
     if exam.bad == 0 && only.is_none() {
         let (digest, files) = (handed.digest.clone(), handed.files.clone());
-        now = Tried { digest, recipe: desk.version(), report: exam.report.clone(), files, ..now };
+        let changed = Some(desk.is_changed(&files));
+        now = Tried { digest, recipe: desk.version(), report: exam.report.clone(), files, changed, ..now };
     }
     remember(ctx, task, &now).await?;
     Ok(exam)

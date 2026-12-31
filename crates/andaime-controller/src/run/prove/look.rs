@@ -86,8 +86,8 @@ impl Prover {
         let since = reading.since;
         look.reading = Some(reading);
         save(store, project, &look).await?;
-        let mut ended = store.tasks(ctx.run_id).await?;
-        ended.retain(|t| t.writes_list() && !t.state.is_open() && t.updated_at >= since);
+        let mut ended = store.closed_research_tasks_since(ctx.run_id, since).await?;
+        ended.retain(TaskRow::writes_list);
         if ended.len() < TRIES {
             return self.add_reader(look.read > 0).await;
         }

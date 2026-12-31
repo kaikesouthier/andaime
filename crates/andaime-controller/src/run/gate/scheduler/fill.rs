@@ -150,6 +150,10 @@ impl GateScheduler {
         self.gate.metrics.record_selection(&outcome.skips);
         if outcome.skips.iter().any(|(_, why)| matches!(why, SkipReason::WorkerHeadroom | SkipReason::WorkerCapacity)) {
             self.room_retry = Some(Instant::now() + ROOM_RETRY);
+        } else if outcome.skips.iter().any(|(_, why)| matches!(why, SkipReason::NoWorker)) {
+            // Every worker is away, draining or full of disk: look again in a minute even if no
+            // event reaches the gate, and sooner when a worker change or heartbeat does.
+            self.room_retry = Some(Instant::now() + MORE_EVERY);
         }
         Ok(Picked { ranked, picks: outcome.picks })
     }

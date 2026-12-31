@@ -18,11 +18,12 @@ const BATCH: u32 = 500;
 const PAUSE: Duration = Duration::from_millis(50);
 
 /// What a project has under its name, in the order in which it goes.
-const BY_PROJECT: [&str; 8] = [
+const BY_PROJECT: [&str; 9] = [
     "DELETE FROM proof_runs WHERE project = ?1",
     "DELETE FROM proofs WHERE project = ?1",
     "DELETE FROM outcomes WHERE project = ?1",
     "DELETE FROM usage_by_project WHERE project = ?1",
+    "DELETE FROM usage_by_key WHERE project = ?1",
     "DELETE FROM gate_cache WHERE project = ?1",
     "DELETE FROM project_members WHERE project_id = ?1",
     "DELETE FROM invitations WHERE project_id = ?1",

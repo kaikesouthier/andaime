@@ -43,7 +43,14 @@ pub(super) fn is_called(file: &str, name: &str) -> bool {
 
 /// The pages of `pages` that `text` names, by their address or the words in it, in that order. A word
 /// that no page is called by stands for the pages below it: "dashboard" for `/dashboard/servers`.
+///
+/// Who writes one address means addresses. Seen live: "on the site (/en/machines/) the notes about the port, the
+/// prices" was work on four pages, among them `/about`.
 pub(super) fn named(text: &str, pages: &[String]) -> Vec<String> {
+    let addressed = addressed(text, pages);
+    if addressed.iter().any(|page| page != "/") {
+        return addressed;
+    }
     let words = plain_words(text);
     let place = |name: &str| {
         let name = plain_words(name);
@@ -66,6 +73,22 @@ pub(super) fn named(text: &str, pages: &[String]) -> Vec<String> {
     }
     found.sort_by_key(|(at, _)| *at);
     found.into_iter().map(|(_, page)| page.clone()).collect()
+}
+
+/// The pages of `pages` whose address stands in `text`, in that order, also below a language: `/en/blog/` is `/blog`.
+fn addressed(text: &str, pages: &[String]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '/');
+        let address = if word == "/" { word } else { word.trim_end_matches('/') };
+        if !address.starts_with('/') {
+            continue;
+        }
+        let bare = address.get(3..).filter(|rest| rest.starts_with('/')).unwrap_or(address);
+        let page = pages.iter().find(|page| *page == address).or_else(|| pages.iter().find(|page| *page == bare));
+        found.extend(page.filter(|page| !found.contains(page)).cloned());
+    }
+    found
 }
 
 /// The words of `text` in small letters, each without its ending: one page of prices is called "price",

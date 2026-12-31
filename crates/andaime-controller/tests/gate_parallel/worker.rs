@@ -109,6 +109,8 @@ pub(super) struct ParallelFake {
     pub(super) disk_error: AtomicBool,
     pub(super) panic_once: AtomicBool,
     pub(super) error_on_removed: AtomicBool,
+    /// How many exec calls the worker still answers with `WorkerGone` while staying listed.
+    pub(super) gone_calls: AtomicUsize,
     pub(super) in_check: AtomicUsize,
     pub(super) max_in_check: AtomicUsize,
     pub(super) cleaned: Mutex<Vec<(String, String)>>,
@@ -124,8 +126,14 @@ pub(super) struct ParallelFake {
     pub(super) breaks_outcomes: Mutex<Option<String>>,
 }
 
-/// Takes one of what is `left`; false when there is none.
-#[allow(deprecated, reason = "its new name, `try_update`, needs a newer Rust than this project's")]
+impl ParallelFake {
+    /// Takes one of the worker-gone calls left to answer, while the worker stays listed.
+    #[allow(deprecated, reason = "its new name, `try_update`, needs a newer Rust than this project's")]
+    fn take_gone(&self) -> bool {
+        self.gone_calls.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
+    }
+}
+
 /// Whether `call` runs in a checkout of main by itself.
 pub(super) fn is_on_main(call: &ExecCall) -> bool {
     call.cwd.as_deref().is_some_and(|c| c.starts_with("gate-baselines/")) && !is_second_run(call)
@@ -136,6 +144,8 @@ pub(super) fn is_second_run(call: &ExecCall) -> bool {
     call.cwd.as_deref().is_some_and(|c| c.ends_with(".again") || c.ends_with(".againb"))
 }
 
+/// Takes one of what is `left`; false when there is none.
+#[allow(deprecated, reason = "its new name, `try_update`, needs a newer Rust than this project's")]
 fn take_one(left: &AtomicUsize) -> bool {
     left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
 }
@@ -170,6 +180,7 @@ impl ParallelFake {
             disk_error: AtomicBool::new(false),
             panic_once: AtomicBool::new(false),
             error_on_removed: AtomicBool::new(false),
+            gone_calls: AtomicUsize::new(0),
             in_check: AtomicUsize::new(0),
             max_in_check: AtomicUsize::new(0),
             cleaned: Mutex::default(),
@@ -410,6 +421,9 @@ impl GateExec for ParallelFake {
     async fn exec(&self, call: ExecCall, cancel: &CancellationToken) -> Result<ToolOutput, GateError> {
         if cancel.is_cancelled() {
             return Err(GateError::Stopped);
+        }
+        if self.take_gone() {
+            return Err(GateError::WorkerGone(format!("the gate worker {} cannot host the gate now", call.worker)));
         }
         if !self.workers.lock().unwrap().iter().any(|w| w.id == call.worker) {
             return Err(GateError::WorkerGone(format!("the gate worker {} cannot host the gate now", call.worker)));

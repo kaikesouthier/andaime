@@ -24,6 +24,7 @@
 //! may have gone on writing unseen, so it is the request's `max_tokens`, or what arrived if that
 //! is more.
 
+use crate::replays_reasoning;
 use andaime_core::{ChatMessage, ChatRequest, ContentPart, Usage};
 
 /// Tokens a chat template adds to one request, at most: the start of the conversation, the
@@ -70,9 +71,18 @@ pub struct Arrived {
 }
 
 impl Ceiling {
-    /// The ceiling of `req`.
+    /// The ceiling of `req` for a provider that does not pass assistant reasoning back: stored
+    /// reasoning is not part of the wire body.
     #[must_use]
     pub fn of(req: &ChatRequest) -> Self {
+        Self::of_for(req, false)
+    }
+
+    /// The ceiling of `req` for a provider whose `send_reasoning` setting is `send_reasoning`:
+    /// stored assistant reasoning counts only when tools are offered, as the wire sends it.
+    #[must_use]
+    pub fn of_for(req: &ChatRequest, send_reasoning: bool) -> Self {
+        let replays = replays_reasoning(send_reasoning, &req.tools);
         let mut bytes = len(&req.system);
         let mut frames = REQUEST_FRAME;
         for message in &req.messages {
@@ -91,9 +101,13 @@ impl Ceiling {
                     }
                 }
                 ChatMessage::Assistant { reasoning, text, tool_calls } => {
-                    bytes = bytes
-                        .saturating_add(reasoning.as_deref().map_or(0, len))
-                        .saturating_add(text.as_deref().map_or(0, len));
+                    let text = text.as_deref().filter(|t| !t.is_empty());
+                    bytes = bytes.saturating_add(text.map_or(0, len));
+                    // The wire keeps an assistant message only with text or tool calls; replayed
+                    // reasoning is its stored text or the empty fallback (0 bytes).
+                    if replays && (text.is_some() || !tool_calls.is_empty()) {
+                        bytes = bytes.saturating_add(len(reasoning.as_deref().unwrap_or("")));
+                    }
                     for call in tool_calls {
                         frames = frames.saturating_add(CALL_FRAME);
                         bytes = bytes
@@ -160,8 +174,8 @@ fn len(text: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::estimate_prompt_tokens;
     use crate::wire::ChatBody;
+    use crate::{estimate_prompt_tokens, estimate_prompt_tokens_for};
     use andaime_core::{ToolCall, ToolChoice, ToolSpec};
     use proptest::prelude::*;
     use serde_json::{Value, json};
@@ -200,13 +214,62 @@ mod tests {
         assert_eq!(pretty, schema);
         assert!(pretty > parameters.to_string().len() as u64 + 2 * 3);
         req.tools = vec![ToolSpec { name: "read".into(), description: "d".repeat(50), parameters }];
-        let ceiling = Ceiling::of(&req);
-        let text = 100 + (4000 + 2) + (10 + 20) + (2 + 4 + 2) + (2 + 30) + (4 + 50 + schema);
+        let plain_text = 100 + (4000 + 2) + 20 + (2 + 4 + 2) + (2 + 30) + (4 + 50 + schema);
+        let replay_text = plain_text + 10;
         let frames = REQUEST_FRAME + 4 * MESSAGE_FRAME + CALL_FRAME + IMAGE_CEILING + TOOL_FRAME;
-        assert_eq!(ceiling.prompt_tokens(), text + frames);
+        let ceiling = Ceiling::of(&req);
+        assert_eq!(ceiling.prompt_tokens(), plain_text + frames, "stored reasoning is not sent by default");
+        assert_eq!(Ceiling::of_for(&req, true).prompt_tokens(), replay_text + frames, "with tools a replay counts it");
         assert_eq!(ceiling.output_tokens(), 8000);
+        let mut no_tools = req.clone();
+        no_tools.tools.clear();
+        assert_eq!(
+            Ceiling::of_for(&no_tools, true).prompt_tokens(),
+            Ceiling::of(&no_tools).prompt_tokens(),
+            "without tools even a replay provider sends no reasoning"
+        );
         req.max_tokens = None;
         assert_eq!(Ceiling::of(&req).output_tokens(), UNLIMITED_OUTPUT, "no max_tokens: no small bound");
+    }
+
+    #[test]
+    fn reasoning_counts_only_when_the_wire_sends_it() {
+        let tool = ToolSpec {
+            name: "read".into(),
+            description: "Read.".into(),
+            parameters: json!({"type": "object", "properties": {}}),
+        };
+        let mut req = request(vec![ChatMessage::Assistant {
+            reasoning: Some("r".repeat(100)),
+            text: Some("t".into()),
+            tool_calls: Vec::new(),
+        }]);
+        req.tools = vec![tool.clone()];
+        let plain = Ceiling::of(&req);
+        let replay = Ceiling::of_for(&req, true);
+        assert_eq!(replay.prompt_tokens(), plain.prompt_tokens() + 100);
+
+        let mut none = req.clone();
+        if let ChatMessage::Assistant { reasoning, .. } = &mut none.messages[0] {
+            *reasoning = None;
+        }
+        assert_eq!(Ceiling::of_for(&none, true), plain, "the empty fallback adds no bytes");
+
+        let mut dropped = request(vec![ChatMessage::Assistant {
+            reasoning: Some("r".repeat(100)),
+            text: None,
+            tool_calls: Vec::new(),
+        }]);
+        dropped.tools = vec![tool];
+        let mut without = dropped.clone();
+        if let ChatMessage::Assistant { reasoning, .. } = &mut without.messages[0] {
+            *reasoning = None;
+        }
+        assert_eq!(
+            Ceiling::of_for(&dropped, true),
+            Ceiling::of_for(&without, true),
+            "a turn the wire drops does not count its reasoning"
+        );
     }
 
     #[test]
@@ -216,6 +279,7 @@ mod tests {
         let dense = request(vec![ChatMessage::user_text("{}".repeat(2000))]);
         assert!(estimate_prompt_tokens(&dense) < 1100);
         assert!(Ceiling::of(&dense).prompt_tokens() >= 4000);
+        assert_eq!(Ceiling::of_for(&dense, true), Ceiling::of(&dense));
     }
 
     #[test]
@@ -238,8 +302,9 @@ mod tests {
 
     /// Every byte of text the wire body carries, read back from the body as the server gets it:
     /// what a template renders, before its framing.
-    fn wire_text_bytes(req: &ChatRequest) -> u64 {
-        let body: Value = serde_json::from_slice(&serde_json::to_vec(&ChatBody::new(req, true)).unwrap()).unwrap();
+    fn wire_text_bytes(req: &ChatRequest, send_reasoning: bool) -> u64 {
+        let body: Value =
+            serde_json::from_slice(&serde_json::to_vec(&ChatBody::new(req, send_reasoning)).unwrap()).unwrap();
         let s = |v: &Value| v.as_str().map_or(0, |s| s.len() as u64);
         let mut bytes = 0;
         for m in body["messages"].as_array().unwrap() {
@@ -299,31 +364,38 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
         /// The ceiling holds every byte of text the server is sent, each as a token, with the
-        /// framing; it is never below the limiter's four-bytes-a-token estimate.
+        /// framing; it is never below the limiter's four-bytes-a-token estimate, for a provider
+        /// that passes reasoning back or one that does not.
         #[test]
         fn the_ceiling_covers_every_byte_the_wire_carries(req in any_request()) {
-            let ceiling = Ceiling::of(&req);
             let messages = req.messages.len() as u64;
-            prop_assert!(ceiling.prompt_tokens() >= wire_text_bytes(&req) + REQUEST_FRAME + messages * MESSAGE_FRAME);
-            prop_assert!(ceiling.prompt_tokens() >= estimate_prompt_tokens(&req));
+            prop_assert_eq!(Ceiling::of(&req), Ceiling::of_for(&req, false));
+            prop_assert_eq!(estimate_prompt_tokens(&req), estimate_prompt_tokens_for(&req, false));
+            for send in [false, true] {
+                let ceiling = Ceiling::of_for(&req, send);
+                prop_assert!(ceiling.prompt_tokens() >= wire_text_bytes(&req, send) + REQUEST_FRAME + messages * MESSAGE_FRAME);
+                prop_assert!(ceiling.prompt_tokens() >= estimate_prompt_tokens_for(&req, send));
+            }
         }
 
         /// More of anything never lowers the ceiling.
         #[test]
         fn more_never_costs_less(req in any_request(), extra in message(), bytes in 0usize..10_000, calls in 0usize..5) {
-            let before = Ceiling::of(&req);
-            let mut more = req.clone();
-            more.messages.push(extra);
-            prop_assert!(Ceiling::of(&more).prompt_tokens() >= before.prompt_tokens());
-            for finished in [true, false] {
-                let less = before.unreported(Arrived { bytes, calls, finished });
-                let more = before.unreported(Arrived { bytes: bytes + 1, calls: calls + 1, finished });
-                prop_assert!(more.output_tokens >= less.output_tokens);
-                prop_assert!(less.output_tokens >= bytes as u64, "what arrived is never undercounted");
+            for send in [false, true] {
+                let before = Ceiling::of_for(&req, send);
+                let mut more = req.clone();
+                more.messages.push(extra.clone());
+                prop_assert!(Ceiling::of_for(&more, send).prompt_tokens() >= before.prompt_tokens());
+                for finished in [true, false] {
+                    let less = before.unreported(Arrived { bytes, calls, finished });
+                    let more = before.unreported(Arrived { bytes: bytes + 1, calls: calls + 1, finished });
+                    prop_assert!(more.output_tokens >= less.output_tokens);
+                    prop_assert!(less.output_tokens >= bytes as u64, "what arrived is never undercounted");
+                }
+                let finished = before.unreported(Arrived { bytes, calls, finished: true });
+                let cut = before.unreported(Arrived { bytes, calls, finished: false });
+                prop_assert!(cut.output_tokens >= finished.output_tokens.max(before.output_tokens()));
             }
-            let finished = before.unreported(Arrived { bytes, calls, finished: true });
-            let cut = before.unreported(Arrived { bytes, calls, finished: false });
-            prop_assert!(cut.output_tokens >= finished.output_tokens.max(before.output_tokens()));
         }
     }
 }

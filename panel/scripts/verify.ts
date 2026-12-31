@@ -147,9 +147,11 @@ const KB = 1024;
  * (143 KB gzipped) and app.css from 105 to 104 KB.
  *
  * The numbers over the mesh of "All work" took app.js from 416 to 418 KB.
+ *
+ * The Providers page's key slots and effective reasoning pass-back took app.js from 418 to 422 KB.
  */
 const BUDGETS: readonly (readonly [string, number])[] = [
-  ['dist/app.js', 418 * KB],
+  ['dist/app.js', 422 * KB],
   ['dist/login.js', 10.5 * KB],
   ['app.css', 106 * KB],
 ];

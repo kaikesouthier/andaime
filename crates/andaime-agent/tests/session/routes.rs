@@ -1,5 +1,6 @@
 //! Which route a turn takes, and which ones are left alone for a while.
 
+use crate::half_prompts::given;
 use crate::script::{Answer, Script, call, dropped_mid_call, finish, one};
 use crate::world::{Book, Host, LoadProv, named, route, route_on, run_with, spec};
 use andaime_agent::{
@@ -95,6 +96,77 @@ async fn what_the_last_prompt_came_to_says_whether_the_next_one_fits() {
         assert_eq!(r.ended, Ended::Finished);
         assert_eq!((small.seen().len(), big.seen().len()), if stays { (2, 0) } else { (1, 1) }, "{came_to}");
     }
+}
+
+/// An answer that leaves stored reasoning of `bytes` characters in the conversation.
+fn thinking(bytes: usize, answer: Answer) -> Answer {
+    let Answer::Stream(mut events) = answer else { panic!("a stream") };
+    events.insert(0, Ok(StreamEvent::ReasoningDelta { text: "r".repeat(bytes) }));
+    Answer::Stream(events)
+}
+
+/// A 12,000-character task is taken for 3,039 prompt tokens; usage twice that makes a ratio
+/// which would double another route's prompt count if it were shared.
+const LONG_TASK: usize = 12_000;
+const TAKEN_FOR: u64 = 3_039;
+const CAME_TO: u64 = 2 * TAKEN_FOR;
+
+/// A replay route's ratio must not size a non-replay route: the latter does not send the stored
+/// reasoning, so its prompt fits a window that the doubled count would reject.
+#[tokio::test(start_paused = true)]
+async fn a_ratio_learned_on_a_replay_route_does_not_size_a_non_replay_route() {
+    let replay = Script::replays(
+        "deepseek",
+        vec![
+            thinking(40_000, given(CAME_TO, one("c1", "read", json!({"path": "a"})))),
+            Answer::Refuse(ProviderError::Unavailable("daily budget spent".into())),
+        ],
+    );
+    let plain = Script::new("other-provider", vec![finish("c2")]);
+    let routes = Routes {
+        main: route(&replay, "deepseek-flash", 50_000),
+        fallback: None,
+        rescue: None,
+        // Its prompt is about 3,054 tokens without the stored reasoning: 5,000 fits it, while
+        // the replay route's doubled 6,108 plus the answer would not.
+        pool: vec![route(&plain, "qwen", 5_000)],
+    };
+    let book = Arc::new(Book::default());
+    let r =
+        run_with(routes, spec(&[]), Saved::new("t".repeat(LONG_TASK)), Arc::clone(&book), Arc::new(Host::default()))
+            .await;
+    assert_eq!(r.ended, Ended::Finished, "{:?}", r.ended);
+    assert_eq!((replay.seen().len(), plain.seen().len()), (2, 1), "the non-replay route takes over");
+    assert!(book.checkpoints.lock().unwrap().is_empty(), "no premature compaction");
+    assert!(book.bad.lock().unwrap().is_empty(), "the unavailable route fails over within the turn");
+}
+
+/// A non-replay route's ratio must not size a replay route: stored reasoning on the wire makes
+/// the replay route's prompt about 13,054 tokens, fitting 20,000 where the doubled count would not.
+#[tokio::test(start_paused = true)]
+async fn a_ratio_learned_on_a_non_replay_route_does_not_size_a_replay_route() {
+    let plain = Script::new(
+        "other-provider",
+        vec![
+            thinking(40_000, given(CAME_TO, one("c1", "read", json!({"path": "a"})))),
+            Answer::Refuse(ProviderError::Unavailable("daily budget spent".into())),
+        ],
+    );
+    let replay = Script::replays("deepseek", vec![finish("c2")]);
+    let routes = Routes {
+        main: route(&plain, "qwen", 50_000),
+        fallback: None,
+        rescue: None,
+        pool: vec![route(&replay, "deepseek-flash", 20_000)],
+    };
+    let book = Arc::new(Book::default());
+    let r =
+        run_with(routes, spec(&[]), Saved::new("t".repeat(LONG_TASK)), Arc::clone(&book), Arc::new(Host::default()))
+            .await;
+    assert_eq!(r.ended, Ended::Finished, "{:?}", r.ended);
+    assert_eq!((plain.seen().len(), replay.seen().len()), (2, 1), "the replay route takes over");
+    assert!(book.checkpoints.lock().unwrap().is_empty(), "no premature compaction");
+    assert!(book.bad.lock().unwrap().is_empty(), "the unavailable route fails over within the turn");
 }
 
 /// Two sessions ask at once, with a pool route that runs `pool_model`: how many of their requests

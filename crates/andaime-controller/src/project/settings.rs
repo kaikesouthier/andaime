@@ -1,7 +1,7 @@
 //! A project's settings: written when it is made, and again when the owner changes them.
 
 use super::team::{Reach, held_to};
-use super::{ProjectEntry, ProjectError, ProjectRegistry};
+use super::{ProjectEntry, ProjectError, ProjectRegistry, changed};
 use crate::config::{
     ConfigError, MAX_PROJECT_AGENTS, MIN_PROJECT_AGENTS, ProjectConfig, ProjectSection, ProjectSource, is_project_id,
     new_project, project_agents, project_config_toml,
@@ -167,6 +167,8 @@ impl ProjectRegistry {
             }
             std::fs::write(path, text)
                 .map_err(|source| ProjectError::Config(ConfigError::Read { path: path.to_path_buf(), source }))?;
+        } else {
+            changed::keep(&self.shared.store, &self.shared.config.legacy_project_config(), &cfg).await?;
         }
         let config_json =
             serde_json::to_string(&cfg).map_err(|_| ProjectError::Store(StoreError::Encode("project config")))?;

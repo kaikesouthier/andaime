@@ -8,9 +8,22 @@ use futures::stream::BoxStream;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
+#[derive(Default)]
 pub(super) struct EvacLink {
     online: std::sync::Mutex<Vec<String>>,
     pub(super) execs: std::sync::Mutex<Vec<andaime_store::NewExec>>,
+    /// The branch whose work is not saved before `goes_on`.
+    pub(super) hangs: std::sync::Mutex<&'static str>,
+    pub(super) goes_on: tokio::sync::Notify,
+    /// The branch whose work cannot be saved, and what the worker says of it.
+    pub(super) fails: std::sync::Mutex<(&'static str, &'static str)>,
+}
+
+impl EvacLink {
+    /// Makes `worker` online in the fake link (another worker connected).
+    pub(super) fn add_online(&self, worker: &str) {
+        self.online.lock().unwrap().push(worker.to_owned());
+    }
 }
 
 #[async_trait::async_trait]
@@ -32,6 +45,16 @@ impl WorkerLink for EvacLink {
         }
         self.execs.lock().unwrap().push(exec.clone());
         let action = exec.input.get("action").and_then(serde_json::Value::as_str).unwrap_or_default();
+        if action == "commit" {
+            let hangs = exec.input["branch"] == *self.hangs.lock().unwrap();
+            if hangs {
+                self.goes_on.notified().await;
+            }
+            let (branch, says) = *self.fails.lock().unwrap();
+            if exec.input["branch"] == branch {
+                return Ok(andaime_core::ToolOutput::error(says));
+            }
+        }
         let out = match (exec.tool.as_str(), action) {
             ("repo", "commit") => andaime_core::ToolOutput::ok(
                 serde_json::json!({"commit": "c0ffee", "committed": true, "files": []}).to_string(),
@@ -60,7 +83,15 @@ impl crate::run::Models for EvacModels {
     fn routes(&self, role: crate::run::ModelRole) -> Result<andaime_agent::Routes, crate::run::Unavailable> {
         Err(crate::run::Unavailable::NotConfigured(role))
     }
-    fn usage(&self, _role: andaime_core::UsageRole, _provider: &str, _model: &str, _usage: &andaime_core::Usage) {}
+    fn usage(
+        &self,
+        _role: andaime_core::UsageRole,
+        _provider: &str,
+        _model: &str,
+        _key: Option<&str>,
+        _usage: &andaime_core::Usage,
+    ) {
+    }
     fn spend(&self) -> Vec<crate::run::Spend> {
         Vec::new()
     }
@@ -159,10 +190,33 @@ pub(super) async fn evac_world(
     };
     let link = Arc::new(EvacLink {
         online: std::sync::Mutex::new(online.iter().map(|w| (*w).to_owned()).collect()),
-        execs: std::sync::Mutex::new(Vec::new()),
+        ..EvacLink::default()
     });
     let sup = Supervisor::new(ctx, Arc::clone(&link) as Arc<dyn WorkerLink>, Vec::new());
     (dir, sup, link, store)
+}
+
+/// Another builder of the run of `sup`, on a task of its own on `w-1`. Returns the two.
+pub(super) async fn joins(sup: &Supervisor, n: u32) -> (String, String) {
+    let ctx = &sup.inner.ctx;
+    let id = ctx.names.worker_agent(andaime_agent::Role::Builder, n);
+    let agent =
+        andaime_store::NewAgent { id: id.clone(), run_id: ctx.run_id, cluster: "build".into(), role: "builder".into() };
+    assert!(ctx.store.ensure_configured_agent(agent).await.unwrap());
+    let task = andaime_store::NewTask {
+        key: "a".into(),
+        cluster: "build".into(),
+        title: format!("task {n}"),
+        kind: "build".into(),
+        priority: "normal".into(),
+        ..andaime_store::NewTask::default()
+    };
+    let task = ctx.store.add_tasks(ctx.run_id, vec![task]).await.unwrap().unwrap().remove(0);
+    let data = andaime_store::TaskData { branch: format!("task/{task}"), ..Default::default() };
+    assert!(ctx.store.claim_task(&task, &id, data).await.unwrap());
+    ctx.store.set_agent_work(&id, Some(&task), Some("w-1")).await.unwrap();
+    ctx.store.set_agent_activity(&id, AgentState::Idle, "").await.unwrap();
+    (id, task)
 }
 
 /// The supervisor of a second project's run on the same hub and store, with `builder-01` of it on

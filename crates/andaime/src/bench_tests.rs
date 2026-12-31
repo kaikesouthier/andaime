@@ -184,6 +184,21 @@ fn targets_come_from_the_config() {
 }
 
 #[test]
+fn targets_use_the_providers_reasoning_setting() {
+    let text = "[providers.on]\nbase_url = \"https://api.example.com/v1\"\nmodel = \"m\"\nsend_reasoning = true\n\
+                [providers.off]\nbase_url = \"https://api.example.com/v1\"\nmodel = \"m\"\n\
+                [providers.ds]\nbase_url = \"https://api.deepseek.com/v1\"\nmodel = \"m\"\n";
+    let cfg = Config::parse(text).unwrap();
+    let targets = targets(&cfg, &Env::default(), &[], &[]).unwrap();
+    let shown = |id: &str| {
+        format!("{:?}", targets.iter().find(|target| target.provider == id).expect("the target exists").client)
+    };
+    assert!(shown("on").contains("send_reasoning: true"), "{}", shown("on"));
+    assert!(shown("off").contains("send_reasoning: false"), "{}", shown("off"));
+    assert!(shown("ds").contains("send_reasoning: true"), "{}", shown("ds"));
+}
+
+#[test]
 fn durations_and_distributions() {
     assert_eq!(parse_duration("20s"), Ok(Duration::from_secs(20)));
     assert_eq!(parse_duration("1m"), Ok(Duration::from_secs(60)));

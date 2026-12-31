@@ -5,15 +5,16 @@ mod later;
 
 use crate::{Sql, StoreError};
 use early::{V1, V2, V3, V4, V5, V6, V7, V8, V9, V10};
-use later::{V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24};
+use later::{V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25};
 use rusqlite::{Connection, TransactionBehavior};
 
 /// The schema version this build writes: `PRAGMA user_version` after migrating.
-pub const SCHEMA_VERSION: u32 = 24;
+pub const SCHEMA_VERSION: u32 = 25;
 
 /// Entry `i` migrates from version `i` to `i + 1`. Never edit a shipped entry; append one.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] =
-    [V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25,
+];
 
 /// Brings the schema to [`SCHEMA_VERSION`] in one transaction.
 pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StoreError> {

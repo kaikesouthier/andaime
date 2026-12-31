@@ -27,13 +27,15 @@ mod packet;
 pub mod rules;
 mod tool;
 
-use super::done::is_done;
+use super::done::{RUN_DONE, is_done};
 use super::journal::{StoreJournal, encode_packet};
 use super::plan::{CONTROL_CLUSTER, ControllerHost, control_priority, ended_label, held, run_control_session};
 use super::{Caller, ModelRole, RunCtx, RunEvent, Unavailable, run_paused};
 use crate::overview::{RunHealth, STATUS_CARD_TTL_MS, health_now, status_contradicts_health};
 use andaime_agent::{Ended, PathRules, Role, Saved, Spec, Ticket, system_prompt};
-use andaime_store::{AgentState, CardKind, CardRow, Level, Matter, NewAgent, NewEvent, StoreError, now_ms};
+use andaime_store::{
+    AgentState, CardKind, CardRow, Level, Matter, NewAgent, NewEvent, ProjectState, RunRow, Store, StoreError, now_ms,
+};
 use rules::Triage;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -68,6 +70,14 @@ const DETAILS_CHARS: usize = 600;
 
 /// Who wrote a card from the overseer's `ask_owner`.
 pub const FROM_OVERSEER: &str = "overseer";
+
+/// Why a card left the desk with its run: paused by the owner, replaced by a newer run, or its
+/// project archived, paused or no longer running.
+pub const RUN_PAUSED: &str = "the run is paused";
+pub const RUN_REPLACED: &str = "a newer run replaced it";
+pub const PROJECT_ARCHIVED: &str = "the project is archived";
+pub const PROJECT_PAUSED: &str = "the project is paused";
+pub const PROJECT_STOPPED: &str = "the project is not running";
 
 /// The desk's settings.
 #[derive(Clone, Debug)]
@@ -121,6 +131,7 @@ async fn desk_loop(ctx: RunCtx, desk: Desk, mut events: broadcast::Receiver<RunE
     let mut last: Option<Instant> = None;
     // After a (re)start the desk has not looked yet.
     let mut next = Instant::now();
+    let mut paused = false;
     loop {
         tokio::select! {
             biased;
@@ -139,14 +150,25 @@ async fn desk_loop(ctx: RunCtx, desk: Desk, mut events: broadcast::Receiver<RunE
             () = tokio::time::sleep_until(next) => {}
         }
         if is_done(&ctx).await {
+            if let Err(e) = close_cards_after_done(&ctx.store, ctx.run_id).await {
+                tracing::warn!(error = %e, "could not close the desk cards of the done run");
+            }
             tracing::info!("the run is done: the desk stops");
             return;
         }
-        // A paused run calls no model from the desk: nothing is written to the owner's desk.
+        // A paused run calls no model from the desk: its open cards leave the desk and nothing new
+        // is written.
         if run_paused(&ctx).await {
+            if !paused {
+                match ctx.store.close_cards(ctx.run_id, RUN_PAUSED).await {
+                    Ok(_) => paused = true,
+                    Err(e) => tracing::warn!(error = %e, "could not close the desk cards of the paused run"),
+                }
+            }
             next = Instant::now() + every;
             continue;
         }
+        paused = false;
         last = Some(Instant::now());
         next = Instant::now() + every;
         if let Err(e) = pass(&ctx, &mut memory, now_ms()).await {
@@ -158,6 +180,121 @@ async fn desk_loop(ctx: RunCtx, desk: Desk, mut events: broadcast::Receiver<RunE
 /// The workers online now.
 fn online(ctx: &RunCtx) -> HashSet<String> {
     ctx.hub.live_workers().into_iter().map(|w| w.id).collect()
+}
+
+/// Whether every option of `card` still works after its run is done: the owner's look at an
+/// outcome, whose answer may open the next run.
+#[must_use]
+pub fn survives_run_done(card: &CardRow) -> bool {
+    let options = card_options(card);
+    !options.is_empty() && options.iter().all(|o| o.action.works_after_done())
+}
+
+/// Why `card` of `run` is stale now, or `None` while it is still offered. A done run keeps the
+/// owner's look at an outcome; its other cards leave the desk.
+#[must_use]
+pub fn stale_why(card: &CardRow, run: &RunRow) -> Option<&'static str> {
+    if run.ended_at.is_some() {
+        Some(RUN_REPLACED)
+    } else if run.paused {
+        Some(RUN_PAUSED)
+    } else if run.done_at.is_some() && !survives_run_done(card) {
+        Some(RUN_DONE)
+    } else {
+        None
+    }
+}
+
+/// [`stale_why`] with the project's lifecycle state: an archived or paused project offers no card
+/// either.
+#[must_use]
+pub fn stale_card_why(card: &CardRow, run: &RunRow, project: Option<ProjectState>) -> Option<&'static str> {
+    if run.ended_at.is_some() {
+        return Some(RUN_REPLACED);
+    }
+    match project {
+        Some(ProjectState::Archived) => return Some(PROJECT_ARCHIVED),
+        Some(ProjectState::Paused) => return Some(PROJECT_PAUSED),
+        _ => {}
+    }
+    stale_why(card, run)
+}
+
+/// Takes off the desk the open cards of runs that are not active, saying why, and keeps them in
+/// history. A done run keeps its owner's look at an outcome. Returns how many cards were closed.
+///
+/// # Errors
+/// The store failed.
+pub async fn close_stale_cards(store: &Store) -> Result<usize, StoreError> {
+    let cards = store.open_cards_of_inactive_runs().await?;
+    let mut runs: HashMap<i64, Option<RunRow>> = HashMap::new();
+    let mut projects: HashMap<String, Option<ProjectState>> = HashMap::new();
+    let mut closed = 0;
+    for card in cards {
+        if !runs.contains_key(&card.run_id) {
+            runs.insert(card.run_id, store.run_by_id(card.run_id).await?);
+        }
+        let Some(run) = runs.get(&card.run_id).and_then(Option::as_ref) else { continue };
+        if !projects.contains_key(&run.project) {
+            let state = store.project(&run.project).await?.map(|p| p.state);
+            projects.insert(run.project.clone(), state);
+        }
+        let project = projects.get(&run.project).copied().flatten();
+        let Some(why) = stale_card_why(&card, run, project) else { continue };
+        if store.close_card(card.id, why).await? {
+            closed += 1;
+        }
+    }
+    Ok(closed)
+}
+
+/// Takes the open cards of a done run off the desk, keeping the owner's look at an outcome.
+/// Returns how many cards were closed.
+///
+/// # Errors
+/// The store failed.
+pub async fn close_cards_after_done(store: &Store, run_id: i64) -> Result<usize, StoreError> {
+    let cards = store.open_cards_any(run_id).await?;
+    let mut closed = 0;
+    for card in cards.into_iter().filter(|c| !survives_run_done(c)) {
+        if store.close_card(card.id, RUN_DONE).await? {
+            closed += 1;
+        }
+    }
+    Ok(closed)
+}
+
+/// Takes every open card of a run off the desk when the owner pauses it, saying why it left.
+/// A done run keeps its owner's look at an outcome, as after it ended.
+///
+/// # Errors
+/// The store failed.
+pub async fn close_cards_for_pause(store: &Store, run: &RunRow) -> Result<usize, StoreError> {
+    if run.is_done() {
+        return close_cards_after_done(store, run.id).await;
+    }
+    store.close_cards(run.id, RUN_PAUSED).await
+}
+
+/// The cards of `run` that are offered to the owner now: the open cards of an active run, and of
+/// a done run only those that still work after it (the owner's look at an outcome). A paused or
+/// replaced run offers none.
+///
+/// # Errors
+/// The read failed or a row is corrupt.
+pub async fn cards_on_desk(store: &Store, run: &RunRow) -> Result<Vec<CardRow>, StoreError> {
+    if run.ended_at.is_some() || run.paused {
+        return Ok(Vec::new());
+    }
+    if run.done_at.is_some() {
+        if let Some(project) = store.project(&run.project).await?
+            && project.state != ProjectState::Active
+        {
+            return Ok(Vec::new());
+        }
+        return Ok(store.open_cards_any(run.id).await?.into_iter().filter(survives_run_done).collect());
+    }
+    store.open_cards(run.id).await
 }
 
 /// One pass at `now`: the rules in code, then the desk agent if something new needs the owner.

@@ -168,6 +168,15 @@ impl Packages {
         opened.as_ref()
     }
 
+    /// Lets go of the kept package files nobody wanted for longest when the disk needs the room.
+    pub(crate) async fn trim(&self) {
+        if self.dir.is_dir()
+            && let Some(shelf) = self.shelf()
+        {
+            shelf.sweep().await;
+        }
+    }
+
     /// The folder with the settings that send npm and pip to the mirror at `base`, such as
     /// `http://172.17.0.1:7311`; written if it is not there yet. None without a mirror.
     pub(crate) fn settings_for(&self, base: &str) -> Option<PathBuf> {

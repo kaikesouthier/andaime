@@ -6,7 +6,7 @@ use super::{CleanOutcome, ExecCall, GateError, GateExec, GateWorker, crowded, fi
 use crate::hub::{Hub, HubEvent, LiveWorker};
 use crate::run::gate::sealed::closed;
 use crate::run::{RunCtx, RunSettings, repo};
-use crate::sandbox::{SandboxPlan, sandboxes};
+use crate::sandbox::{SandboxPlan, cannot_sandbox, sandboxes};
 use andaime_core::ToolOutput;
 use andaime_proto::Sandbox;
 use async_trait::async_trait;
@@ -60,12 +60,9 @@ impl HubExec {
     }
 
     /// Whether `w` can host the gate now: connected, not draining, with the repo tool, and, when
-    /// it is to run the checks in sandboxes, with sandboxes that work.
+    /// it is to run the checks in sandboxes, with sandboxes that are ready for gate checkouts.
     fn hosts(&self, w: &LiveWorker) -> bool {
-        let caps = &w.capabilities;
-        !w.draining
-            && caps.tools.iter().any(|t| t == "repo")
-            && (self.sandbox.is_none() || !caps.sandbox.gate || caps.sandbox.ready)
+        crate::run::gate::gate_capable(w, self.sandbox.is_some())
     }
 
     /// Whether `worker` can still take the gate's work now.
@@ -73,21 +70,43 @@ impl HubExec {
         self.hub.live_workers().iter().any(|w| w.id == worker && self.hosts(w))
     }
 
-    /// Whether finished tasks can be cleared away from `w` now.
+    /// Whether finished tasks can be cleared away from `w` now. That uses only the worker's `repo`
+    /// tool, so one whose sandboxes are not ready still has its finished checkouts cleared away,
+    /// and a draining or quarantined worker whose disk is full is cleaned so it can come back.
+    /// A short disk does not stop cleanup: `hosts` excludes it, `tidies` allows it.
     fn tidies(&self, w: &LiveWorker) -> bool {
-        self.hosts(w) || (w.draining && w.capabilities.task_cleanup_draining && !self.hub.cached_quarantined(&w.id))
+        let repo = w.capabilities.tools.iter().any(|t| t == "repo");
+        if !repo {
+            return false;
+        }
+        // A worker whose faults are being looked into keeps its folders, except a disk-full one
+        // that has to give back room before it can come back.
+        if self.hub.cached_quarantined(&w.id) {
+            return w.short_of_disk();
+        }
+        !w.draining || w.capabilities.task_cleanup_draining
     }
 
     /// The sandbox a call of `tool` in `cwd` carries. The repo tool works on the checkout from
-    /// outside, so it has none.
+    /// outside, so it has none. A call that needs a checkout's sandbox never falls back to the
+    /// worker itself: there the tools the repository declares are not brought.
     fn sandbox_of(&self, worker: &str, tool: &str, cwd: Option<&str>) -> Result<Option<Sandbox>, GateError> {
         let (Some(plan), Some(dir)) = (&self.sandbox, cwd) else { return Ok(None) };
-        let live = self.hub.live_workers();
-        let capable = || sandboxes(live.iter().find(|w| w.id == worker).map(|w| &w.capabilities));
-        if tool == "repo" || !capable() {
+        if tool == "repo" {
             return Ok(None);
         }
-        plan.gate_sandbox(dir).map_err(|e| GateError::Worker(format!("the checkout {dir} gets no sandbox: {e}")))
+        let sandbox = plan
+            .gate_sandbox(dir)
+            .map_err(|e| GateError::Worker(format!("the checkout {dir} gets no sandbox: {e}")))?;
+        if sandbox.is_some() {
+            let live = self.hub.live_workers();
+            if let Some(w) = live.iter().find(|w| w.id == worker)
+                && !sandboxes(Some(&w.capabilities))
+            {
+                return Err(GateError::Worker(cannot_sandbox(worker, &w.capabilities.sandbox)));
+            }
+        }
+        Ok(sandbox)
     }
 
     /// The sealed sandbox of a call. Where the gate's own calls would run as the worker, this is an error.
@@ -154,6 +173,10 @@ impl GateExec for HubExec {
 
     fn worker_info(&self, worker: &str) -> Option<GateWorker> {
         let w = self.hub.live_workers().into_iter().find(|w| w.id == worker)?;
+        let short_of_disk = w.short_of_disk();
+        let look = self.sandbox.is_some()
+            && sandboxes(Some(&w.capabilities))
+            && w.capabilities.tools.iter().any(|t| t == "look");
         Some(GateWorker {
             leaves: self.hub.leaves(worker),
             id: w.id,
@@ -171,13 +194,11 @@ impl GateExec for HubExec {
             verify_checkout: w.capabilities.verify_checkout,
             gate_cleanup: w.capabilities.gate_cleanup,
             task_cleanup: w.capabilities.task_cleanup,
-            look: self.sandbox.is_some()
-                && w.capabilities.sandbox.ready
-                && w.capabilities.tools.iter().any(|t| t == "look"),
+            look,
             pressure: pressure(w.load.load_avg_1m, w.capabilities.cpus),
             strained: strained(w.load.load_avg_1m, w.capabilities.cpus)
                 || crowded(w.load.memory_used_mb, w.capabilities.memory_mb),
-            short_of_disk: w.load.short_of_disk(),
+            short_of_disk,
         })
     }
 

@@ -10,8 +10,9 @@
 //! Only a sandbox keeps files. A worker without one would keep the tests where the next builder can
 //! read them, and no builder sees a test.
 
+use super::clock::{self, CLOCK, CLOCK_TEXT};
 use super::script::{PUT, pack, word};
-use super::{Proof, ROBOT, ROBOT_TEXT, Recipe};
+use super::{HEARS, HEARS_TEXT, Proof, ROBOT, ROBOT_TEXT, Recipe};
 use andaime_core::ToolOutput;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -57,7 +58,11 @@ impl Carry {
         if self.keeps {
             s.push_str(KEEP);
         }
-        let robot = BTreeMap::from([(ROBOT.to_owned(), ROBOT_TEXT.to_owned())]);
+        let robot = [(ROBOT, ROBOT_TEXT), (HEARS, HEARS_TEXT)].map(|(name, text)| (name.to_owned(), text.to_owned()));
+        let mut robot = BTreeMap::from(robot);
+        if clock::is_moved(proof) {
+            robot.insert(CLOCK.to_owned(), CLOCK_TEXT.to_owned());
+        }
         let shared = robot.iter().chain(&recipe.files).map(|file| (file, self.shared));
         let own = recipe.beside(&proof.files).map(|file| (file, self.own));
         for ((name, text), brings) in shared.chain(own) {
@@ -84,8 +89,10 @@ pub(super) fn same_but_the_robot(before: &Value, now: &Value) -> bool {
     let without = |call: &Value| {
         let mut call = call.clone();
         let command = call.get_mut("command")?.take();
-        let brings = ["laid", "kept", "put"].map(|how| format!("{how} {} ", word(ROBOT)));
-        let theirs = |line: &&str| !brings.iter().any(|b| line.starts_with(b.as_str()));
+        let brings = |line: &str, how: &str| {
+            [ROBOT, HEARS, CLOCK].iter().any(|f| line.starts_with(&format!("{how} {} ", word(f))))
+        };
+        let theirs = |line: &&str| !["laid", "kept", "put"].iter().any(|how| brings(line, how));
         let lines: Vec<String> = command.as_str()?.lines().filter(theirs).map(str::to_owned).collect();
         Some((call, lines))
     };

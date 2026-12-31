@@ -58,7 +58,7 @@ impl Budget {
         prompt_tokens: u64,
         output_tokens: u64,
     ) -> Result<Reservation, OverBudget> {
-        let Some(p) = self.providers.get(provider) else { return Ok(Reservation::none()) };
+        let Some(prices) = self.prices_for(provider, account) else { return Ok(Reservation::none()) };
         let mut books = self.books();
         books.roll(self.clock.now_ms());
         let Some(a) = books.accounts.get_mut(account) else { return Ok(Reservation::none()) };
@@ -66,7 +66,7 @@ impl Budget {
             return Err(OverBudget { budget: a.name.clone() });
         }
         let most = Usage { input_tokens: prompt_tokens, output_tokens, ..Usage::default() };
-        let held = dollars(&p.prices, &most);
+        let held = dollars(&prices, &most);
         a.reserved += held;
         a.in_flight = a.in_flight.saturating_add(1);
         Ok(Reservation { budget: Some(Arc::clone(self)), account: account.to_owned(), dollars: held })

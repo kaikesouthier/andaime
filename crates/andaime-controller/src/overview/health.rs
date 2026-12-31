@@ -110,16 +110,35 @@ pub(super) async fn run_health(
     Ok(assess(&inputs))
 }
 
+/// [`health_now`] from rows a caller already read: only what they do not hold is read.
+///
+/// # Errors
+/// The store read failed.
+pub async fn health_with_rows(
+    ctx: &RunCtx,
+    run: Option<&RunRow>,
+    open_tasks: &[TaskRow],
+    agents: &[AgentRow],
+    now: i64,
+) -> Result<RunHealth, StoreError> {
+    let workers =
+        WorkerCapacity::of(&ctx.hub.live_workers(), &ctx.settings.exclude_workers, ctx.settings.sandbox.is_some());
+    let mut provider = pressure_from_schedulers(&ctx.models.schedulers());
+    provider.merge(&pressure_from_limiters(&ctx.models.limiter_snapshots(), None));
+    provider.apply_telemetry(&ctx.models.limit_telemetry());
+    let rows = RunRows { run_id: ctx.run_id, run, open_tasks, agents };
+    run_health(&ctx.store, rows, GateSetup::of(&ctx.settings), workers, &provider, now).await
+}
+
 /// The live health of a run, with workers and provider pressure read from its context.
 ///
 /// # Errors
 /// The store read failed.
 pub async fn health_now(ctx: &RunCtx, now: i64) -> Result<RunHealth, StoreError> {
-    let workers = WorkerCapacity::of(&ctx.hub.live_workers(), &ctx.settings.exclude_workers);
-    let mut provider = pressure_from_schedulers(&ctx.models.schedulers());
-    provider.merge(&pressure_from_limiters(&ctx.models.limiter_snapshots(), None));
-    provider.apply_telemetry(&ctx.models.limit_telemetry());
-    load_run_health(&ctx.store, ctx.run_id, GateSetup::of(&ctx.settings), workers, &provider, now).await
+    let run = ctx.store.run_by_id(ctx.run_id).await?;
+    let tasks = ctx.store.open_tasks(ctx.run_id).await?;
+    let agents = ctx.store.agents(ctx.run_id).await?;
+    health_with_rows(ctx, run.as_ref(), &tasks, &agents, now).await
 }
 
 /// Whether a status card's words contradict the live run facts. `None` when they do not; `Some`

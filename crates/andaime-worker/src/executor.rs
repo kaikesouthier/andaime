@@ -28,6 +28,7 @@
 //! ([`crate::tools`]). When they are not installed yet it waits for them without the agent's
 //! lock, and its own time starts once they are there.
 
+mod hygiene;
 mod journal;
 mod place;
 mod run;
@@ -101,6 +102,8 @@ pub struct Executor {
     state: Mutex<State>,
     /// Held while the journal is synced.
     syncing: tokio::sync::Mutex<()>,
+    /// Held while a disk hygiene pass runs.
+    hygiene: tokio::sync::Mutex<()>,
     #[cfg(test)]
     syncs: std::sync::atomic::AtomicU32,
     tasks: TaskTracker,
@@ -111,7 +114,14 @@ pub struct Executor {
     live: LiveCalls,
     /// The way to services with a hidden key; without one, calls get no addresses.
     relay: Option<Arc<Relay>>,
+    /// The repo tool, for the background sweep of orphaned git directories and stores.
+    repo: Option<Arc<crate::repo::RepoTool>>,
+    /// Where free disk is read; tests replace it to drive the headroom thresholds.
+    disk_probe: DiskProbe,
 }
+
+/// Reads the free space of a path; [`crate::caps::disk`] on a real worker.
+pub(crate) type DiskProbe = Arc<dyn Fn(&Path) -> crate::caps::Disk + Send + Sync>;
 
 impl Executor {
     /// An executor whose tools run in `workspace` and may not touch `data_dir`.
@@ -151,6 +161,7 @@ impl Executor {
             journal: data_dir.join("execs.jsonl"),
             state: Mutex::new(State::new(KEEP)),
             syncing: tokio::sync::Mutex::default(),
+            hygiene: tokio::sync::Mutex::default(),
             #[cfg(test)]
             syncs: std::sync::atomic::AtomicU32::default(),
             tasks: TaskTracker::new(),
@@ -158,6 +169,8 @@ impl Executor {
             sandboxes,
             live: LiveCalls::default(),
             relay: None,
+            repo: None,
+            disk_probe: Arc::new(crate::caps::disk),
         };
         ex.load_journal()?;
         Ok(ex)
@@ -177,6 +190,23 @@ impl Executor {
         self.sandboxes.egress().relay_with(Arc::clone(&relay));
         self.sandboxes.mirror_with(Arc::clone(&relay));
         self.relay = Some(relay);
+        self
+    }
+
+    /// Gives the executor its repo tool for the background disk sweep (`repo hygiene`).
+    #[must_use]
+    pub(crate) fn with_repo_tool(mut self, repo: Arc<crate::repo::RepoTool>) -> Self {
+        self.repo = Some(repo);
+        self
+    }
+
+    /// Reads free disk from `probe` instead of the machine, for the headroom tests.
+    #[cfg(test)]
+    pub(crate) fn with_disk_probe(
+        mut self,
+        probe: impl Fn(&Path) -> crate::caps::Disk + Send + Sync + 'static,
+    ) -> Self {
+        self.disk_probe = Arc::new(probe);
         self
     }
 

@@ -169,13 +169,13 @@ impl Turn {
         now.saturating_duration_since(self.since)
     }
 
-    /// The rank after `waited`: one level better for every `age`, and the first only after
+    /// The rank after `waited`: one level better for every `age` up to [`Priority::Path`], and the first only after
     /// [`FIRST_AFTER`] of them.
     fn rank_after(&self, waited: Duration, age: Duration) -> u32 {
         let own = self.priority.rank();
         let levels = waited.as_millis().checked_div(age.as_millis()).unwrap_or(0);
         let rank = own.saturating_sub(u32::try_from(levels).unwrap_or(u32::MAX));
-        if waited < age.saturating_mul(FIRST_AFTER) { rank.max(own.min(1)) } else { rank }
+        if waited < age.saturating_mul(FIRST_AFTER) { rank.max(own.min(Priority::Path.rank())) } else { rank }
     }
 
     /// The rank with all of its wait counted.

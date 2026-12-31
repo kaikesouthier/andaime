@@ -1,6 +1,7 @@
 //! A review sees the whole run.
 
 use super::*;
+use crate::overview::health_now;
 use crate::run::overseer::tools::tools;
 use crate::run::overseer::{OVERSEER, OWNER_WROTE, Overseer};
 use crate::run::plan::testkit::Kit;
@@ -391,4 +392,46 @@ async fn the_digest_carries_the_run_health_section_with_gate_rates() {
     assert!(d.contains("last 15m: 0 merges, 0 send-backs, 0 holds, 0 supersedes."), "{d}");
     assert!(d.contains("- Agents: 1 total, 1 idle, 0 stopped"), "{d}");
     assert!(d.contains("- Work: 1 open (0 ready, 0 running, 1 in gate, 0 sent back"), "{d}");
+}
+
+#[tokio::test]
+async fn the_digest_counts_closed_and_other_runs_but_lists_only_this_runs_open_tasks() {
+    let kit = Kit::new().await;
+    let store = &kit.ctx.store;
+    let done = kit.add_task("Already merged").await;
+    let open = kit.add_task("Still open").await;
+    store.set_task_state(&done, TaskState::Merged, None).await.unwrap();
+    // Another run's open task stays out of this run's list and counts.
+    let other = store.current_run("other").await.unwrap().id;
+    let elsewhere = andaime_store::NewTask {
+        title: "Elsewhere".into(),
+        cluster: "core".into(),
+        kind: "build".into(),
+        priority: "normal".into(),
+        ..andaime_store::NewTask::default()
+    };
+    store.add_tasks(other, vec![elsewhere]).await.unwrap().unwrap();
+    // A closed helper of this run stays in the helper totals, not in the listed open tasks.
+    let helper = andaime_store::NewTask {
+        title: "Closed helper".into(),
+        cluster: "core".into(),
+        kind: "research".into(),
+        priority: "normal".into(),
+        data: TaskData { parent: Some(open.clone()), spawn_depth: 1, ..TaskData::default() },
+        ..andaime_store::NewTask::default()
+    };
+    let helper = store.add_tasks(kit.ctx.run_id, vec![helper]).await.unwrap().unwrap().remove(0);
+    store.set_task_state(&helper, TaskState::Merged, None).await.unwrap();
+    let d = digest(&kit.ctx, &VecDeque::new(), &HashSet::new()).await.unwrap();
+    assert!(d.contains("## Tasks: 3\n\nmerged 2, ready 1\n"), "{d}");
+    assert!(d.contains(&format!("- {open} [ready] \"Still open\"")), "{d}");
+    assert!(!d.contains("Already merged"), "{d}");
+    assert!(!d.contains("Closed helper"), "{d}");
+    assert!(!d.contains("Elsewhere"), "{d}");
+    assert!(
+        d.contains(
+            "- Helper tasks: 0 open of 1 (1 depth); parents waiting at finish: 0 (none); paused or held helpers: 0."
+        ),
+        "{d}"
+    );
 }

@@ -101,7 +101,8 @@ impl Prover {
         let tasks = pieces(all);
         let waited = waited_for(row, cases);
         let gone = |t: &&TaskRow| {
-            lost(t, now_ms()) || waited && t.own_piece() && paused_for(t, self.patience.paused, now_ms())
+            let own = t.own_piece() || t.part_of_piece();
+            lost(t, now_ms()) || waited && own && paused_for(t, self.patience.paused, now_ms())
         };
         if let Some(task) = tasks.iter().find(gone) {
             give_up(&self.ctx, task, &why(task)).await?;

@@ -89,6 +89,15 @@ impl Store {
             .await
     }
 
+    /// Removes a worker's fault ledger, so the faults of before a verified repair or an owner
+    /// undrain no longer count toward a new quarantine.
+    ///
+    /// # Errors
+    /// The write failed.
+    pub async fn clear_worker_faults(&self, worker_id: &str) -> Result<(), StoreError> {
+        self.set_worker_meta(worker_id, "faults", None).await
+    }
+
     /// A worker's bounded fault ledger, oldest first.
     ///
     /// # Errors

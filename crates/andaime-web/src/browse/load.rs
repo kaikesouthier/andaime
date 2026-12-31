@@ -15,6 +15,19 @@ const AFTER_LOAD: Duration = Duration::from_secs(3);
 /// How often a `wait_for` selector is looked for.
 const POLL: Duration = Duration::from_millis(250);
 
+/// The parameters of `Fetch.enable`: every request at the request stage (the gate judges them
+/// all), and documents at the response stage too so the main frame's status and headers can be
+/// kept for the block check.
+pub(super) fn fetch_enable() -> Value {
+    json!({
+        "patterns": [
+            {"urlPattern": "*", "requestStage": "Request"},
+            {"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"},
+        ],
+        "handleAuthRequests": true,
+    })
+}
+
 impl<'g, T: Transport> Driver<'g, T> {
     /// Opens the call's tab and turns on what every page needs reported.
     pub(super) async fn open_tab(&mut self) -> Result<(), BrowseError> {
@@ -36,14 +49,11 @@ impl<'g, T: Transport> Driver<'g, T> {
         Ok(())
     }
 
-    /// Has every document the tab asks for go through [`Driver::on_paused`] from now on.
-    pub(super) async fn pause_documents(&mut self) -> Result<(), BrowseError> {
-        let documents = |stage: &str| json!({"urlPattern": "*", "resourceType": "Document", "requestStage": stage});
-        self.page(
-            "Fetch.enable",
-            json!({"patterns": [documents("Request"), documents("Response")], "handleAuthRequests": true}),
-        )
-        .await?;
+    /// Has every request the tab (and its child targets) makes go through [`Driver::on_paused`]
+    /// from now on: every resource type at the request stage, and documents at the response
+    /// stage too so the main frame's status and headers can be kept.
+    pub(super) async fn pause_requests(&mut self) -> Result<(), BrowseError> {
+        self.page("Fetch.enable", fetch_enable()).await?;
         let tree = self.page("Page.getFrameTree", json!({})).await?;
         self.frame = tree.pointer("/frameTree/frame/id").and_then(Value::as_str).unwrap_or_default().to_owned();
         Ok(())

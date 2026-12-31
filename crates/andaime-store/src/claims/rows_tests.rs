@@ -275,7 +275,7 @@ async fn strict_gate_attempt_transitions_deactivate_or_keep_the_claim() {
     let gate = claim_and_finish(&s, run, "T-003", "builder-01").await;
     assert!(gate > 0);
     assert!(is_active(&s, run, "T-003").await);
-    assert!(s.gate_hold_entry(gate, "T-003", "too many failures", &TaskData::default()).await.unwrap());
+    assert!(s.gate_hold_entry(gate, "T-003", "infra", "too many failures", None, &TaskData::default()).await.unwrap());
     assert!(!is_active(&s, run, "T-003").await, "gate_hold_entry releases the claim");
 
     // gate_attempt_legacy_merged deactivates.

@@ -2,6 +2,7 @@
 //! needs the owner.
 
 use super::ProjectRegistry;
+use crate::run::desk::cards_on_desk;
 use crate::run::prove::{self, Standing};
 use andaime_store::{CardKind, ProjectState, StoreError};
 use futures::try_join;
@@ -141,7 +142,7 @@ impl ProjectRegistry {
         let mut work = ProjectWork::default();
         let run = async {
             let Some(run) = store.open_run(id).await? else { return Ok(None) };
-            try_join!(store.agent_counts(run.id), store.open_cards(run.id)).map(Some)
+            try_join!(store.agent_counts(run.id), cards_on_desk(store, &run)).map(Some)
         };
         let (run, outcomes) = try_join!(run, prove::list_of(store, id))?;
         if let Some((agents, cards)) = run {

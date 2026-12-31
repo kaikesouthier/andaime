@@ -117,6 +117,149 @@ async fn desk_answers_attribute_the_actor_guard_spend_and_race_once() {
     rig.stop().await;
 }
 
+/// An active run's card appears and is answered; a card left open when the run finishes is not
+/// offered, and answering it anyway closes it with a clear reason (kept in history).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stale_card_of_a_finished_run_leaves_the_desk_and_its_answer_is_refused_clearly() {
+    use andaime_store::{CardKind, CardState, Matter, NewCard};
+    let rig = Rig::start(true).await;
+    let s = &rig.store;
+    let run_id = rig.ctx.run_id;
+    let card = |title: &str| NewCard {
+        run_id,
+        kind: CardKind::Decision,
+        matter: Matter::Scope,
+        source: "desk".into(),
+        title: title.into(),
+        line: String::new(),
+        options: json!([{"key": "a", "label": "Yes", "consequence": "ok", "recommended": true, "action": {"kind": "answer"}}]),
+        details: String::new(),
+        waiting: String::new(),
+        covers: Vec::new(),
+        asks: Vec::new(),
+    };
+
+    let active = s.add_card(card("Go past M0?")).await.unwrap();
+    let overview = rig.ok("/api/overview").await;
+    assert_eq!(overview["desk"]["decisions"][0]["id"], active, "{overview}");
+    let (status, body) = rig.post(&format!("/api/decisions/D-{active}"), json!({"option": "a"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(s.card(active).await.unwrap().unwrap().state, CardState::Answered);
+
+    let stale = s.add_card(card("Answer the old question?")).await.unwrap();
+    s.finish_run(run_id, None, "tests passed").await.unwrap();
+    assert_eq!(rig.ok("/api/overview").await["desk"]["decisions"], json!([]), "a done run offers no open card");
+
+    let (status, body) = rig.post(&format!("/api/decisions/D-{stale}"), json!({"option": "a"})).await;
+    assert_eq!(status, 409, "{body}");
+    let error = body["error"].as_str().unwrap();
+    assert!(error.contains("closed") && error.contains("run is done"), "{error}");
+    assert_ne!(error, "the run is done", "the answer says the card is closed, not only that the run ended");
+    let row = s.card(stale).await.unwrap().unwrap();
+    assert_eq!((row.state, row.closed_why.as_str()), (CardState::Closed, "the run is done"));
+    assert!(s.recent_cards(run_id, 10).await.unwrap().iter().any(|c| c.id == stale), "history kept");
+    rig.stop().await;
+}
+
+/// Pausing a done run takes its ordinary cards off the desk but keeps the owner's look at an
+/// outcome, which is offered again once the run is resumed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pausing_and_resuming_a_done_run_keeps_the_look_card() {
+    use andaime_store::{CardKind, CardState, Matter, NewCard, RunEnd};
+    let rig = Rig::start(true).await;
+    let s = &rig.store;
+    let run_id = rig.ctx.run_id;
+    let card = |title: &str, options: Value| NewCard {
+        run_id,
+        kind: CardKind::Decision,
+        matter: Matter::Scope,
+        source: "desk".into(),
+        title: title.into(),
+        line: String::new(),
+        options,
+        details: String::new(),
+        waiting: String::new(),
+        covers: Vec::new(),
+        asks: Vec::new(),
+    };
+    let ordinary = s
+        .add_card(card(
+            "Go on?",
+            json!([{"key": "a", "label": "Yes", "consequence": "ok", "recommended": true, "action": {"kind": "answer"}}]),
+        ))
+        .await
+        .unwrap();
+    let look = s
+        .add_card(card(
+            "Have a look",
+            json!([
+                {"key": "a", "label": "Looks good", "consequence": "counts as done", "recommended": true,
+                 "action": {"kind": "look", "id": "L1", "good": true}},
+                {"key": "b", "label": "Change it", "consequence": "becomes work", "recommended": false,
+                 "action": {"kind": "look", "id": "L1", "good": false}}
+            ]),
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(s.finish_run(run_id, None, "tests passed").await.unwrap(), RunEnd::Done(_)));
+
+    let (status, body) = rig.post("/api/run/pause", json!({"paused": true})).await;
+    assert_eq!(status, 200, "{body}");
+    let row = s.card(ordinary).await.unwrap().unwrap();
+    assert_eq!((row.state, row.closed_why.as_str()), (CardState::Closed, "the run is done"));
+    assert_eq!(s.card(look).await.unwrap().unwrap().state, CardState::Open, "a done run's look survives a pause");
+
+    let (status, body) = rig.post("/api/run/pause", json!({"paused": false})).await;
+    assert_eq!(status, 200, "{body}");
+    let run = s.run_by_id(run_id).await.unwrap().unwrap();
+    let on_desk = andaime_controller::run::desk::cards_on_desk(s, &run).await.unwrap();
+    assert_eq!(on_desk.iter().map(|c| c.id).collect::<Vec<_>>(), [look], "the look is offered again");
+    rig.stop().await;
+}
+
+/// The pause is committed before the desk cards are closed: a cleanup failure is logged and
+/// does not fail the request or skip the project state and event.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_cleanup_failure_does_not_undo_a_pause() {
+    use andaime_store::{CardKind, CardState, Matter, NewCard};
+    let rig = Rig::start(true).await;
+    let s = &rig.store;
+    let run_id = rig.ctx.run_id;
+    let card = s
+        .add_card(NewCard {
+            run_id,
+            kind: CardKind::Decision,
+            matter: Matter::Scope,
+            source: "desk".into(),
+            title: "Go on?".into(),
+            line: String::new(),
+            options: json!([{"key": "a", "label": "Yes", "consequence": "ok", "recommended": true, "action": {"kind": "answer"}}]),
+            details: String::new(),
+            waiting: String::new(),
+            covers: Vec::new(),
+            asks: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let conn = rusqlite::Connection::open(rig.db_path()).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fail_desk_card_close BEFORE UPDATE ON desk_cards
+         BEGIN SELECT RAISE(ABORT, 'simulated card cleanup failure'); END;",
+    )
+    .unwrap();
+
+    let (status, body) = rig.post("/api/run/pause", json!({"paused": true})).await;
+    assert_eq!(status, 200, "the pause is kept although its card cleanup failed: {body}");
+    assert_eq!(body["paused"], true);
+    let run = s.run_by_id(run_id).await.unwrap().unwrap();
+    assert!(run.paused, "the run is paused");
+    assert!(s.recent_events(100).await.unwrap().iter().any(|e| e.title == "Run paused by the owner"));
+    assert_eq!(s.card(card).await.unwrap().unwrap().state, CardState::Open, "the card was left for later");
+    drop(conn);
+    rig.stop().await;
+}
+
 /// The owner says what the finished product must do and how it is proven. What cannot be used is
 /// refused with the reason, and the Overview shows the rest.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

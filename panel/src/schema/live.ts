@@ -6,7 +6,7 @@ import { parseAllChanges, parseAllPage } from './all.ts';
 import { ProtocolError, isRecord } from './check.ts';
 import { parseFleetData } from './fleet.ts';
 import { parseNetworkPage } from './network.ts';
-import { parseOverviewResponse } from './overview.ts';
+import { isErrorBody, parseOverviewResponse } from './overview.ts';
 import { parseMe } from './people.ts';
 import { parseImprovePage } from './playbooks.ts';
 import { parseProjectSummaries } from './projects.ts';
@@ -47,17 +47,23 @@ function readLiveMessage(v: Readonly<Record<string, unknown>>, last?: LastOvervi
   if (project !== undefined && typeof project !== 'string') throw new ProtocolError(`${String(type)}: project is not a string`);
   const p = project === undefined ? {} : { project };
   if (type === 'overview') {
-    if (last) {
+    const parsed = parseOverviewResponse(data);
+    // An error body is shown as it came, but it is not an Overview: never let it become
+    // the base later changes merge into.
+    if (last && !isErrorBody(parsed)) {
       last.project = project;
       last.data = isRecord(data) ? data : null;
     }
-    return { type, ...p, data: parseOverviewResponse(data) };
+    return { type, ...p, data: parsed };
   }
   if (type === 'overview_changes') {
     if (!last || last.data === null || last.project !== project) throw new ProtocolError('overview_changes: the Overview they change is missing');
     if (!isRecord(data)) throw new ProtocolError('overview_changes: data is not an object');
-    last.data = { ...last.data, ...data };
-    return { type: 'overview', ...p, data: parseOverviewResponse(last.data) };
+    const merged = { ...last.data, ...data };
+    if (isErrorBody(merged)) throw new ProtocolError('overview_changes: changes turn the Overview into an error');
+    const parsed = parseOverviewResponse(merged);
+    last.data = merged;
+    return { type: 'overview', ...p, data: parsed };
   }
   if (type === 'agents') return { type, ...p, data: parseAgentsPage(data) };
   if (type === 'agent') return { type, ...p, data: parseAgentDetail(data) };

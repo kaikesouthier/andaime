@@ -129,7 +129,7 @@ impl Prover {
         for task in self.ctx.store.open_tasks(self.ctx.run_id).await? {
             let of = |c: &&Case| task.data.outcome.as_ref() == Some(&c.row.id);
             let Some(case) = cases.iter().find(of) else { continue };
-            if case.works() && task.own_piece() && lost(&task, now_ms()) {
+            if case.works() && (task.own_piece() || task.part_of_piece()) && lost(&task, now_ms()) {
                 give_up(&self.ctx, &task, "the outcome works without it").await?;
                 continue;
             }

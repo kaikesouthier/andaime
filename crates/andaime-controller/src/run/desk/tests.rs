@@ -7,6 +7,7 @@ use crate::run::SpendState;
 use crate::run::overseer::ask_owner;
 use crate::run::plan::testkit::{Kit, call_answer, text};
 use andaime_core::UsageRole;
+use andaime_store::NewCard;
 use serde_json::{Value, json};
 
 const MINUTE: i64 = 60_000;
@@ -359,6 +360,131 @@ async fn enroll_worker_for_desk(store: &andaime_store::Store, name: &str) -> Str
         andaime_store::EnrollOutcome::Enrolled { worker_id, .. } => worker_id,
         andaime_store::EnrollOutcome::Refused(p) => panic!("refused: {p:?}"),
     }
+}
+
+fn new_card(run_id: i64, title: &str, options: Value, source: &str) -> NewCard {
+    NewCard {
+        run_id,
+        kind: CardKind::Decision,
+        matter: Matter::Scope,
+        source: source.into(),
+        title: title.into(),
+        line: String::new(),
+        options,
+        details: String::new(),
+        waiting: String::new(),
+        covers: Vec::new(),
+        asks: Vec::new(),
+    }
+}
+
+fn answer_options() -> Value {
+    json!([{"key": "a", "label": "Yes", "consequence": "ok", "recommended": true, "action": {"kind": "answer"}}])
+}
+
+fn look_options() -> Value {
+    json!([
+        {"key": "a", "label": "Looks good", "consequence": "counts as done", "recommended": true,
+         "action": {"kind": "look", "id": "L1", "good": true}},
+        {"key": "b", "label": "Change it", "consequence": "becomes work", "recommended": false,
+         "action": {"kind": "look", "id": "L1", "good": false}}
+    ])
+}
+
+#[tokio::test]
+async fn a_done_run_closes_its_cards_and_keeps_the_look_at_an_outcome() {
+    let kit = Kit::new().await;
+    let run = kit.ctx.run_id;
+    let ordinary = kit.ctx.store.add_card(new_card(run, "Go on?", answer_options(), "desk")).await.unwrap();
+    let look = kit.ctx.store.add_card(new_card(run, "Have a look", look_options(), "rules")).await.unwrap();
+    let finish = crate::run::done::Finish { commit: None, summary: "done".into(), detail: String::new() };
+    assert!(matches!(crate::run::done::declare(&kit.ctx, finish).await.unwrap(), andaime_store::RunEnd::Done(_)));
+
+    assert!(kit.ctx.store.open_cards(run).await.unwrap().is_empty(), "a done run offers no open card");
+    let row = kit.ctx.store.card(ordinary).await.unwrap().unwrap();
+    assert_eq!((row.state, row.closed_why.as_str()), (andaime_store::CardState::Closed, crate::run::done::RUN_DONE));
+    assert!(kit.ctx.store.recent_cards(run, 10).await.unwrap().iter().any(|c| c.id == ordinary), "history kept");
+    assert_eq!(kit.ctx.store.card(look).await.unwrap().unwrap().state, andaime_store::CardState::Open);
+    let done = kit.ctx.store.run_by_id(run).await.unwrap().unwrap();
+    let shown = cards_on_desk(&kit.ctx.store, &done).await.unwrap();
+    assert_eq!(shown.iter().map(|c| c.id).collect::<Vec<_>>(), [look], "only the owner's look is still offered");
+    assert_eq!(close_stale_cards(&kit.ctx.store).await.unwrap(), 0, "housekeeping spares the look");
+}
+
+#[tokio::test]
+async fn closing_cards_for_a_paused_done_run_keeps_the_look_at_an_outcome() {
+    let kit = Kit::new().await;
+    let run = kit.ctx.run_id;
+    let ordinary = kit.ctx.store.add_card(new_card(run, "Go on?", answer_options(), "desk")).await.unwrap();
+    let look = kit.ctx.store.add_card(new_card(run, "Have a look", look_options(), "rules")).await.unwrap();
+    assert!(matches!(
+        kit.ctx.store.finish_run(run, None, "tests passed").await.unwrap(),
+        andaime_store::RunEnd::Done(_)
+    ));
+    let row = kit.ctx.store.run_by_id(run).await.unwrap().unwrap();
+    assert_eq!(close_cards_for_pause(&kit.ctx.store, &row).await.unwrap(), 1);
+    let closed = kit.ctx.store.card(ordinary).await.unwrap().unwrap();
+    assert_eq!(
+        (closed.state, closed.closed_why.as_str()),
+        (andaime_store::CardState::Closed, crate::run::done::RUN_DONE)
+    );
+    assert_eq!(
+        kit.ctx.store.card(look).await.unwrap().unwrap().state,
+        andaime_store::CardState::Open,
+        "a done run keeps the owner's look at an outcome"
+    );
+}
+
+#[tokio::test]
+async fn housekeeping_closes_cards_of_inactive_runs_and_keeps_active_ones() {
+    let kit = Kit::new().await;
+    let store = &kit.ctx.store;
+    let active = store.add_card(new_card(kit.ctx.run_id, "Active", answer_options(), "desk")).await.unwrap();
+    let other = store.current_run("other").await.unwrap().id;
+    let paused = store.add_card(new_card(other, "Paused", answer_options(), "desk")).await.unwrap();
+    store.set_run_paused(other, true).await.unwrap();
+    let done = store.current_run("done").await.unwrap().id;
+    let stale = store.add_card(new_card(done, "Done", answer_options(), "desk")).await.unwrap();
+    let look = store.add_card(new_card(done, "Look", look_options(), "rules")).await.unwrap();
+    store.finish_run(done, None, "done").await.unwrap();
+
+    assert_eq!(close_stale_cards(store).await.unwrap(), 2);
+    assert_eq!(store.card(active).await.unwrap().unwrap().state, andaime_store::CardState::Open);
+    let row = store.card(paused).await.unwrap().unwrap();
+    assert_eq!((row.state, row.closed_why.as_str()), (andaime_store::CardState::Closed, RUN_PAUSED));
+    let row = store.card(stale).await.unwrap().unwrap();
+    assert_eq!((row.state, row.closed_why.as_str()), (andaime_store::CardState::Closed, crate::run::done::RUN_DONE));
+    assert_eq!(store.card(look).await.unwrap().unwrap().state, andaime_store::CardState::Open, "look survives done");
+    assert_eq!(close_stale_cards(store).await.unwrap(), 0);
+}
+
+#[test]
+fn stale_why_names_done_paused_replaced_and_spares_the_look() {
+    let run = |done: bool, paused: bool, ended: bool| RunRow {
+        id: 1,
+        project: "demo".into(),
+        started_at: 0,
+        ended_at: ended.then_some(1),
+        phase: "build".into(),
+        paused,
+        done_at: done.then_some(1),
+        done_commit: None,
+        done_summary: None,
+    };
+    let ordinary = card_with(answer_options());
+    let look = card_with(look_options());
+    let active = run(false, false, false);
+    assert_eq!((stale_why(&ordinary, &active), stale_why(&look, &active)), (None, None));
+    let done = run(true, false, false);
+    assert_eq!(stale_why(&ordinary, &done), Some(crate::run::done::RUN_DONE));
+    assert_eq!(stale_why(&look, &done), None);
+    let paused = run(false, true, false);
+    assert_eq!((stale_why(&ordinary, &paused), stale_why(&look, &paused)), (Some(RUN_PAUSED), Some(RUN_PAUSED)));
+    let replaced = run(false, false, true);
+    assert_eq!(
+        (stale_why(&ordinary, &replaced), stale_why(&look, &replaced)),
+        (Some(RUN_REPLACED), Some(RUN_REPLACED))
+    );
 }
 
 #[tokio::test]

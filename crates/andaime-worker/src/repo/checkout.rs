@@ -112,10 +112,14 @@ impl<'a> Git<'a> {
                 shown: co.shown.clone(),
                 held: None,
             };
-            Box::pin(self.make_git_dir(project, &partial)).await?;
-            tokio::fs::rename(&partial.git, &co.git)
-                .await
-                .map_err(|e| format!("cannot move {} into place: {e}", partial.git.display()))?;
+            if let Err(why) = Box::pin(self.make_git_dir(project, &partial)).await {
+                let _ = remove_entry(&partial.git).await;
+                return Err(why);
+            }
+            if let Err(e) = tokio::fs::rename(&partial.git, &co.git).await {
+                let _ = remove_entry(&partial.git).await;
+                return Err(format!("cannot move {} into place: {e}", partial.git.display()));
+            }
         } else {
             self.fetch(co).await?;
         }

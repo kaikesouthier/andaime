@@ -3,6 +3,7 @@
 use super::overlap::leases_conflict;
 use crate::run::dispatch::priority_of;
 use crate::run::first::urgency;
+use crate::run::gate::failure;
 use andaime_agent::Priority;
 use andaime_store::lease::{Lease, LeasePolicy, hard_conflict};
 use andaime_store::{AttemptCarry, AttemptState, GateAttemptRow, GateRow, TaskRow};
@@ -67,15 +68,16 @@ pub fn select_batch(ready: &[ReadyEntry], max: usize, policy: LeasePolicy) -> Ve
 
 /// The counters a new attempt of an entry inherits from its latest attempt.
 ///
-/// `failures` and `no_verdicts` are streaks ("in a row"), not lifetime totals: an infra failure
-/// count is carried only across consecutive attempts that themselves ended as `infra`, and an
-/// audit no-verdict count is cleared once the latest attempt recorded an audit verdict. Move and
-/// audit totals stay cumulative history (the external-move hold intentionally counts them).
+/// `failures` and `no_verdicts` are streaks ("in a row"), not lifetime totals: a non-task fault
+/// count is carried only across consecutive attempts that themselves ended in a bounded non-task
+/// fault (`failure::bounds_retries`), and an audit no-verdict count is cleared once the latest
+/// attempt recorded an audit verdict. Move and audit totals stay cumulative history (the
+/// external-move hold intentionally counts them).
 #[must_use]
 pub fn carry_for_next(latest: Option<&GateAttemptRow>) -> AttemptCarry {
     let Some(row) = latest else { return AttemptCarry::default() };
     let mut carry = AttemptCarry::from_latest(Some(row));
-    if !(row.state == AttemptState::Superseded && row.cause == "infra") {
+    if !(row.state == AttemptState::Superseded && failure::bounds_retries(&row.cause)) {
         carry.failures = 0;
     }
     let no_verdict_hold = row.state == AttemptState::Held && row.cause == "audit_no_verdict";

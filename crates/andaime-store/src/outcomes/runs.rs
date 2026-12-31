@@ -21,6 +21,8 @@ text_enum! {
         Wrong = "wrong",
         /// The proof itself failed: it says nothing about the product.
         Broken = "broken",
+        /// The product could not be built within its time: it says nothing about the product.
+        TimedOut = "timed_out",
     }
 }
 
@@ -218,7 +220,8 @@ impl Store {
                     c,
                     &format!(
                         "SELECT {RUN_COLS} FROM proof_runs
-                         WHERE project = ?1 AND outcome = ?2 AND task IS NULL AND green >= ?3 AND result != 'broken'
+                         WHERE project = ?1 AND outcome = ?2 AND task IS NULL AND green >= ?3
+                           AND result NOT IN ('broken', 'timed_out')
                          ORDER BY id DESC LIMIT 1"
                     ),
                     params![project, outcome, green],
@@ -242,7 +245,8 @@ impl Store {
                     c,
                     &format!(
                         "SELECT {RUN_COLS} FROM proof_runs
-                         WHERE project = ?1 AND outcome = ?2 AND task IS NULL AND result NOT IN ('not_started', 'broken')
+                         WHERE project = ?1 AND outcome = ?2 AND task IS NULL
+                           AND result NOT IN ('not_started', 'broken', 'timed_out')
                          ORDER BY id DESC LIMIT 1"
                     ),
                     params![project, outcome],

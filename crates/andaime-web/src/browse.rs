@@ -2,10 +2,13 @@
 //! network is idle (or for a selector), run a few simple actions, then take the rendered
 //! document, its title and final URL, and optionally a screenshot.
 //!
-//! - **Every top-level navigation goes through a [`Gate`]** before it leaves the browser (the
-//!   `Fetch` domain pauses document requests of the main frame): the caller checks the URL rules,
-//!   paces the host and counts pages. A refused navigation fails in the browser
-//!   (`BlockedByClient`) and the call says why. Redirects are paused and checked one by one.
+//! - **Every request goes through a [`Gate`]** before it leaves the browser (`Fetch`, every
+//!   resource type): a main-frame document is checked as a page (the caller checks the URL
+//!   rules, paces the host and counts pages), and what a page loads (a sub-frame's document,
+//!   a script, an image, an XHR/fetch) is checked by [`Gate::admit_resource`] (the URL rules
+//!   and address checks). A refused navigation fails in the browser (`BlockedByClient`) and
+//!   the call says why; a refused resource fails just that request. Redirects are paused and
+//!   checked one by one.
 //! - **The browser is a real one, not a disguised one**: nothing here changes its user agent,
 //!   hides DevTools traces, or spoofs a fingerprint. Its launch flags (in the `browse` tool)
 //!   drop Chromium's automation flag and turn off `AutomationControlled`, as Codado does.
@@ -56,11 +59,20 @@ const PICTURE_SIDE: f64 = 1600.0;
 /// The JPEG quality of the picture of a page.
 const PICTURE_QUALITY: u8 = 75;
 
-/// Decides whether the browser may load a page.
+/// Decides whether the browser may load a page, and what a page it shows may request.
 #[async_trait]
 pub trait Gate: Send {
     /// `Ok` to let the browser load `url` in its main frame; `Err` with the reason not to.
     async fn admit(&mut self, url: &Url) -> Result<(), String>;
+
+    /// `Ok` to let a page the browser is showing request `url` (a sub-frame's document, a
+    /// script, an image, an XHR/fetch); `Err` with the reason not to.
+    ///
+    /// The default lets it through: a gate that only judges pages has nothing to say about
+    /// what those pages load.
+    async fn admit_resource(&mut self, _url: &Url) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// One action on the page.
@@ -241,6 +253,9 @@ struct Driver<'g, T> {
     /// Out-of-process iframe sessions attached to this page (a captcha widget's frame, a
     /// sign-in provider's). Only this page's frames.
     children: Vec<String>,
+    /// Every attached child target session (those iframes and the page's workers), whose
+    /// requests are intercepted with the page's.
+    attached: Vec<String>,
     /// Captcha handling for this call.
     captcha: CaptchaOptions,
     /// Set once the browser is set up and the first page is about to load: failures before it
@@ -276,6 +291,7 @@ impl<'g, T: Transport> Driver<'g, T> {
             crashed: false,
             user_agent: String::new(),
             children: Vec::new(),
+            attached: Vec::new(),
             captcha: CaptchaOptions::default(),
             ready: false,
             proxy_auth: None,
@@ -296,12 +312,13 @@ impl<'g, T: Transport> Driver<'g, T> {
         let _ = self.page("Page.addScriptToEvaluateOnNewDocument", json!({"source": INIT_JS})).await;
         let _ = self.page("Emulation.setFocusEmulationEnabled", json!({"enabled": true})).await;
         let _ = self.page("Page.bringToFront", json!({})).await;
-        // Attach the page's out-of-process iframes (a captcha widget's own frame) so the free
-        // click can read and click their checkbox. Never wait at start: these are not tabs.
+        // Attach the page's out-of-process iframes (a captcha widget's own frame) and workers,
+        // paused until `Fetch` is on for them too: their contents can be read, and no request
+        // of theirs slips past the gate. Never wait at start: these are not tabs.
         let _ = self
-            .page("Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}))
+            .page("Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}))
             .await;
-        self.pause_documents().await?;
+        self.pause_requests().await?;
         self.ready = true;
 
         self.navigate(&plan.url, plan.load_timeout).await?;

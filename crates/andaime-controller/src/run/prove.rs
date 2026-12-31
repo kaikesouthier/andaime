@@ -45,7 +45,8 @@
 //! out, but not true) or `STEP 2 stuck <what it looked for>` (it could not be carried out), and
 //! ends there. `NOTE <text>` is for the owner alone, and `WENT <text>` before a step that did not
 //! work says what was asked last and what came back. Beside its files lies `robot.py` ([`robot`]), which reads
-//! pages and fills in forms as a person does, for proofs written in Python.
+//! pages and fills in forms as a person does, for proofs written in Python. What is hard to play for the pretend product
+//! that a proof is tried on is there ready to use ([`ready`]).
 
 mod again;
 pub(crate) mod ahead;
@@ -53,8 +54,10 @@ mod apart;
 mod beside;
 mod brief;
 mod broke;
+mod brought;
 mod cause;
 pub(crate) mod claim;
+mod clock;
 pub(crate) mod critic;
 pub(crate) mod doors;
 mod doubt;
@@ -69,7 +72,9 @@ mod outcome;
 mod outsider;
 mod places;
 pub(super) mod played;
+pub(crate) mod pleasing;
 mod proof;
+mod ready;
 mod recipe;
 mod robot;
 mod round;
@@ -101,7 +106,7 @@ pub(crate) use write::words;
 pub use yours::run_yours;
 
 use super::{RunCtx, RunEvent};
-use andaime_store::{NewTask, OutcomeRow, OutcomeState, ProofRunRow, Store, StoreError};
+use andaime_store::{NewTask, OutcomeRow, OutcomeState, ProofRunRow, Store, StoreError, TaskRow};
 use futures::try_join;
 pub use outcome::{check_words, valid_id};
 pub(crate) use outcome::{needed, unfit};
@@ -109,7 +114,7 @@ pub use proof::{Fault, Pretend, Proof};
 use proof::{MAX_PACKED_BYTES, check_size};
 use recipe::{PRETEND, START_SECS, check_files};
 pub use recipe::{Recipe, Service};
-use robot::{ROBOT, ROBOT_TEXT};
+use robot::{HEARS, HEARS_TEXT, ROBOT, ROBOT_TEXT};
 pub use standing::{Standing, standing};
 pub(crate) use standing::{Tally, asks, is_there};
 
@@ -146,6 +151,18 @@ pub(crate) fn where_to_try<'a>(
 /// The store failed.
 pub(crate) async fn list(ctx: &RunCtx) -> Result<Vec<(OutcomeRow, Option<ProofRunRow>)>, StoreError> {
     list_of(&ctx.store, &ctx.settings.project).await
+}
+
+/// Whether `task` is a piece of an outcome that is worked on now and does not work on main: the product, or its test.
+///
+/// # Errors
+/// The store failed.
+pub(crate) async fn is_missing(ctx: &RunCtx, task: &TaskRow) -> Result<bool, StoreError> {
+    let Some(id) = task.data.outcome.as_ref().filter(|_| !task.data.in_advance) else { return Ok(false) };
+    let of = |(row, last): &(OutcomeRow, Option<ProofRunRow>)| {
+        row.id == *id && row.state == OutcomeState::Active && standing(row, last.as_ref()) != Standing::Works
+    };
+    Ok(list(ctx).await?.iter().any(of))
 }
 
 /// [`list`], for a project that may not run.

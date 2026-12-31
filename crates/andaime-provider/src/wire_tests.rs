@@ -84,9 +84,45 @@ fn tool_choice_is_sent_only_when_forced_and_with_tools() {
     req.tool_choice = ToolChoice::Required;
     assert_eq!(body(&req, false)["tool_choice"], "required");
     req.tool_choice = ToolChoice::Tool { name: "read".into() };
-    assert_eq!(body(&req, false)["tool_choice"], json!({"type": "function", "function": {"name": "read"}}));
+    assert_eq!(
+        body(&req, false)["tool_choice"],
+        "required",
+        "the only tool, named or required, means the same and thinking modes take required"
+    );
     req.tools.clear();
     assert!(body(&req, false).get("tool_choice").is_none(), "nothing to choose without tools");
+}
+
+#[test]
+fn a_named_tool_choice_keeps_its_name_for_another_tool_or_several_tools() {
+    let mut req = tool_loop();
+    req.tool_choice = ToolChoice::Tool { name: "write".into() };
+    assert_eq!(
+        body(&req, false)["tool_choice"],
+        json!({"type": "function", "function": {"name": "write"}}),
+        "a name that is not the offered tool is not swapped for required"
+    );
+    req.tools.push(ToolSpec { name: "write".into(), description: "Write a file.".into(), parameters: Value::Null });
+    req.tool_choice = ToolChoice::Tool { name: "read".into() };
+    assert_eq!(
+        body(&req, false)["tool_choice"],
+        json!({"type": "function", "function": {"name": "read"}}),
+        "with several tools a named choice stays named"
+    );
+    req.tool_choice = ToolChoice::Required;
+    assert_eq!(body(&req, false)["tool_choice"], "required");
+}
+
+#[test]
+fn without_tool_choice_leaves_a_forced_choice_out() {
+    let mut req = tool_loop();
+    req.tool_choice = ToolChoice::Required;
+    let send = |omit: bool| -> Value {
+        let body = ChatBody::new(&req, false).without_tool_choice(omit);
+        serde_json::from_slice(&serde_json::to_vec(&body).unwrap()).unwrap()
+    };
+    assert!(send(true).get("tool_choice").is_none());
+    assert_eq!(send(false)["tool_choice"], "required");
 }
 
 #[test]
@@ -96,13 +132,58 @@ fn reasoning_is_sent_back_only_when_asked() {
     assert_eq!(with["messages"][4]["reasoning_content"], "Done.");
     let without = body(&tool_loop(), false);
     assert!(without["messages"].as_array().unwrap().iter().all(|m| m.get("reasoning_content").is_none()));
-    // Empty reasoning is never sent.
-    let req = request(vec![ChatMessage::Assistant {
-        reasoning: Some(String::new()),
-        text: Some("x".into()),
+
+    // With tools, every assistant turn carries the field; one without stored reasoning gets "".
+    let mut mixed = tool_loop();
+    mixed.messages.push(ChatMessage::Assistant {
+        reasoning: None,
+        text: Some("No stored thought.".into()),
         tool_calls: Vec::new(),
-    }]);
-    assert!(body(&req, true)["messages"][1].get("reasoning_content").is_none());
+    });
+    let with = body(&mixed, true);
+    assert_eq!(with["messages"][5]["reasoning_content"], "", "a missing reasoning is sent empty");
+    let without = body(&mixed, false);
+    assert!(without["messages"].as_array().unwrap().iter().all(|m| m.get("reasoning_content").is_none()));
+
+    // Without tools, the field is left out even when asked for and reasoning is stored.
+    let mut no_tools = tool_loop();
+    no_tools.tools.clear();
+    let unasked = body(&no_tools, true);
+    assert!(unasked["messages"].as_array().unwrap().iter().all(|m| m.get("reasoning_content").is_none()));
+    let no_tools_mixed = body(&mixed_no_tools(&mixed), true);
+    assert!(no_tools_mixed["messages"].as_array().unwrap().iter().all(|m| m.get("reasoning_content").is_none()));
+
+    // Empty stored reasoning with tools is sent as "".
+    let mut empty = tool_loop();
+    empty.messages =
+        vec![ChatMessage::Assistant { reasoning: Some(String::new()), text: Some("x".into()), tool_calls: Vec::new() }];
+    assert_eq!(body(&empty, true)["messages"][1]["reasoning_content"], "");
+}
+
+fn mixed_no_tools(mixed: &ChatRequest) -> ChatRequest {
+    let mut req = mixed.clone();
+    req.tools.clear();
+    req
+}
+
+#[test]
+fn the_replay_flag_matches_the_wire_body() {
+    for send in [false, true] {
+        for with_tools in [false, true] {
+            let mut req = tool_loop();
+            if !with_tools {
+                req.tools.clear();
+            }
+            let body = body(&req, send);
+            let sent =
+                body["messages"].as_array().unwrap().iter().any(|message| message.get("reasoning_content").is_some());
+            assert_eq!(
+                sent,
+                crate::replays_reasoning(send, &req.tools),
+                "send_reasoning = {send}, tools = {with_tools}"
+            );
+        }
+    }
 }
 
 #[test]

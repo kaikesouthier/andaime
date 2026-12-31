@@ -3,6 +3,7 @@
 //! each starts, pauses, stops, finishes and fails by itself. Shared services (store, hub,
 //! repositories, limiter instances, shutdown token) stay controller-owned.
 
+mod changed;
 mod forget;
 mod life;
 mod load;

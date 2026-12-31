@@ -15,7 +15,7 @@ pub(super) use self::due::order;
 use self::due::{due, with_what_broke};
 pub(super) use self::site::Site;
 pub(crate) use self::state::{Memory, Round, ask_now, memory};
-use self::state::{asked_key, key};
+use self::state::{TimedOut, asked_key, key};
 use super::apart;
 use super::doubt::Looking;
 use super::look;
@@ -183,7 +183,8 @@ impl Prover {
             let asked = self.ctx.store.meta(&asked_key(self.ctx.run_id)).await?.is_some();
             let mut landed = self.landed(&cases).await?;
             landed.retain(|id| here.iter().any(|c| c.row.id == *id));
-            let due = asked || due(&here, version, &main, memory.last, !landed.is_empty(), now_ms());
+            let timed_out = memory.timed_out.as_ref().filter(|t| t.commit == main && t.recipe == version).map(|t| t.at);
+            let due = asked || due(&here, version, &main, memory.last, !landed.is_empty(), timed_out, now_ms());
             if due || memory.round.is_some() {
                 with_what_broke(&here, &mut landed);
                 order(&mut here, &landed);
@@ -256,6 +257,7 @@ impl Prover {
                 }
                 let ulid = repo::new_ulid();
                 memory.last = since;
+                memory.timed_out = None;
                 Round {
                     commit: main.to_owned(),
                     worker: least_busy(&self.ctx, self.exec.as_ref())?,
@@ -304,6 +306,13 @@ impl Prover {
             site.checkout(&project, &at.commit).await?;
             site.build(recipe).await?
         };
+        // A build that did not end in time says nothing about any outcome: try it again after a pause.
+        if let Some(seen) = unbuilt.as_ref().filter(|seen| seen.result == ProofResult::TimedOut) {
+            memory.timed_out = Some(TimedOut { commit: at.commit.clone(), recipe: at.recipe, at: now_ms() });
+            tracing::warn!(commit = %short(&at.commit), worker = %at.worker, detail = %seen.detail,
+                "the product was not built in time on main");
+            return Ok(());
+        }
         // One that cannot be tried does not keep the others from it; two in a row are the worker's fault.
         let mut failed = None;
         let mut in_a_row = false;

@@ -38,7 +38,9 @@ impl Supervisor {
     /// Positions every agent without a task on the online worker that can take it, preferring
     /// the least loaded one: slot pressure from assigned agents and active/queued calls over
     /// configured slots (or cores), then fewer agents and calls, then more configured capacity
-    /// (slots/cores/memory). One whose worker is gone or cannot take it moves there, and so
+    /// (slots/cores/memory). A worker short of disk, or under memory or processor pressure (more
+    /// than three quarters of its memory in use, or load above twice its processors), is avoided
+    /// while another can take the agent. One whose worker is gone or cannot take it moves there, and so
     /// does one whose worker is more loaded than another would be with it, so idle agents spread
     /// over workers that come online one after another, and then stay. Agents on a task stay: their checkout is
     /// on their worker, which they wait for. One whose finished work is in the gate or came back
@@ -57,6 +59,13 @@ impl Supervisor {
         let _turn = ctx.hub.placing().await;
         let agents = ctx.store.agents(ctx.run_id).await?;
         let hub = self.hub_workers();
+        // A worker whose disk is nearly full or whose last write found it full takes no new
+        // agents while there is another; with none, everyone waits on the workers they have.
+        let workers: Vec<_> =
+            workers.into_iter().filter(|(w, _)| !hub.get(w).is_some_and(|h| h.short_of_disk)).collect();
+        if workers.is_empty() {
+            return Ok(Vec::new());
+        }
         let others = self.others_agents().await?;
         let mut load = self.loads(&workers, &hub, &others, &agents).await?;
         // Work an agent finished is still in its checkout there, and may come back to it.
@@ -89,8 +98,8 @@ impl Supervisor {
                 self.placed(a).await?;
                 continue;
             }
-            if let Some(old) = a.worker_id.as_deref().filter(|w| load.contains_key(w)) {
-                // It leaves a worker that is online: its sandbox there goes.
+            if let Some(old) = a.worker_id.as_deref().filter(|old| *old != target) {
+                // It leaves a worker of its own: its sandbox there goes, and its load with it.
                 self.inner.link.remove_sandbox(old, &a.id).await;
                 if let Some(n) = load.get_mut(old) {
                     n.agents = n.agents.saturating_sub(1);

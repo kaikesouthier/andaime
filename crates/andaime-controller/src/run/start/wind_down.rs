@@ -1,10 +1,12 @@
 //! A run begins once the workers of its checks are back, and ends within a limit.
 
 use super::{ABORT_GRACE, LOOPS_GRACE, STOP_GRACE};
-use crate::hub::{Hub, HubEvent};
+use crate::hub::HubEvent;
 use crate::run::RunCtx;
+use crate::run::gate::HubExec;
 use crate::run::models::ProviderModels;
 use crate::run::supervisor::Supervisor;
+use crate::run::tidy::run_tidier;
 use andaime_store::{AttemptState, BatchState, StoreError};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -67,7 +69,7 @@ async fn gate_workers(ctx: &RunCtx) -> Result<HashSet<String>, StoreError> {
 
 /// Waits for the project's shutdown or the controller's, then stops the run cleanly.
 pub(super) async fn wind_down(
-    hub: Arc<Hub>,
+    ctx: RunCtx,
     shutdown: CancellationToken,
     stop: CancellationToken,
     supervisor: Supervisor,
@@ -75,11 +77,12 @@ pub(super) async fn wind_down(
     models: Arc<ProviderModels>,
 ) {
     tokio::select! {
+        biased;
         () = shutdown.cancelled() => {}
         // The run is done, and stays only to be shown: the other projects get its reserve.
         () = stop.cancelled() => {
             models.give_up_reserve();
-            shutdown.cancelled().await;
+            tidy_after(ctx.clone(), shutdown).await;
         }
     }
     tracing::info!(project = %supervisor.project(), "the run winds down");
@@ -91,11 +94,22 @@ pub(super) async fn wind_down(
     if tokio::time::timeout(LOOPS_GRACE, loops.wait()).await.is_err() {
         tracing::warn!(left = loops.len(), "some of the run's loops did not stop in time");
     }
-    hub.detach_supervisor(supervisor.run_id());
+    ctx.hub.detach_supervisor(supervisor.run_id());
     // Its context outlives it (the panel): the accounts must not wait for that.
     models.close();
     models.budget().flush().await;
     tracing::info!(project = %supervisor.project(), "the run stopped");
+}
+
+/// Clears the finished tasks of a run that is done away from its workers, until `shutdown` fires.
+///
+/// Seen live: a project of 968 tasks was done, and a tenth of all files that a worker's disk has room for were
+/// theirs. Nobody was left to clear them away.
+async fn tidy_after(mut ctx: RunCtx, shutdown: CancellationToken) {
+    // Its own stop has fired, and would end this at once.
+    ctx.shutdown = shutdown;
+    let exec = Arc::new(HubExec::of_run(&ctx));
+    run_tidier(ctx, exec).await;
 }
 
 #[cfg(test)]

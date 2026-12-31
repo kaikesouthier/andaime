@@ -75,14 +75,12 @@ pub(super) fn goes_over<'a>(
 }
 
 /// Whether `task` waits where nobody at work or idle may take it. A cluster that the owner paused waits for them.
+/// Only an agent of the task's cluster that may take it (not in `not_by`, owner included) counts as somebody there.
 fn nobody_for(task: &TaskRow, agents: &[AgentRow]) -> bool {
     let of = |a: &&AgentRow| a.cluster == task.cluster;
     let there = |a: &AgentRow| !matches!(a.state, AgentState::Paused | AgentState::Stopped);
-    let owns = |a: &AgentRow| task.owner.as_ref() == Some(&a.id);
-    !agents.iter().filter(of).any(|a| a.paused_reason == CLUSTER_PAUSED)
-        && !agents
-            .iter()
-            .any(|a| there(a) && (owns(a) || a.cluster == task.cluster && !task.data.not_by.contains(&a.id)))
+    let may = |a: &AgentRow| a.cluster == task.cluster && !task.data.not_by.contains(&a.id);
+    !agents.iter().filter(of).any(|a| a.paused_reason == CLUSTER_PAUSED) && !agents.iter().any(|a| there(a) && may(a))
 }
 
 #[cfg(test)]

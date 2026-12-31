@@ -38,11 +38,33 @@ impl Hub {
     /// Connects `worker_id` with `capabilities`, as a session would; what the hub sends it
     /// comes out of the receiver.
     pub(crate) fn attach(&self, worker_id: &str, capabilities: Capabilities) -> mpsc::Receiver<ControllerMsg> {
+        self.attach_with_load(worker_id, capabilities, Load::default())
+    }
+
+    /// A load with the disk comfortably full of room vs nearly full, for tests.
+    pub(crate) fn disk(free_mb: u64) -> Load {
+        Load {
+            disk_free_mb: free_mb,
+            disk_total_mb: 200 * 1024,
+            disk_free_files: 5_000_000,
+            disk_total_files: 10_000_000,
+            ..Load::default()
+        }
+    }
+
+    /// The same, with `load` as the worker's last heartbeat reported it.
+    pub(crate) fn attach_with_load(
+        &self,
+        worker_id: &str,
+        capabilities: Capabilities,
+        load: Load,
+    ) -> mpsc::Receiver<ControllerMsg> {
         let (tx, rx) = mpsc::channel(SESSION_QUEUE);
         let now = Instant::now();
         let conn = Conn {
             conn_id: self.next_conn.fetch_add(1, Ordering::Relaxed),
             tx: Some(tx),
+            cancel: CancellationToken::new(),
             name: worker_id.to_owned(),
             address: "127.0.0.1:9".into(),
             connected: now,
@@ -50,9 +72,11 @@ impl Hub {
             silent: false,
             draining: false,
             capabilities,
-            load: Load::default(),
+            load,
         };
-        self.conns().insert(worker_id.to_owned(), conn);
+        if let Some(old) = self.conns().insert(worker_id.to_owned(), conn) {
+            old.cancel.cancel();
+        }
         self.emit(HubEvent::Workers);
         rx
     }
@@ -73,5 +97,13 @@ impl Hub {
     /// The answer of `worker_id` to a call, as its session would hand it on.
     pub(crate) async fn answered(&self, worker_id: &str, exec_id: &str, output: ToolOutput) {
         self.exec_done(worker_id, exec_id.to_owned(), output, 1).await;
+    }
+
+    /// A heartbeat from the connected `worker_id` carrying `load`, as its session would record it.
+    pub(crate) fn beat(&self, worker_id: &str, load: Load) {
+        let conn_id = self.conns().get(worker_id).map(|c| c.conn_id);
+        if let Some(conn_id) = conn_id {
+            let _ = self.touch(worker_id, conn_id, Some(load));
+        }
     }
 }

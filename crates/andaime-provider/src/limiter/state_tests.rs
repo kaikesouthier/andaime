@@ -42,9 +42,9 @@ async fn urgent_requests_start_first_in_their_projects_line_and_none_is_starved(
     };
     let wait_at =
         |rank| crate::with_share(Share::new("a", 1.0), || crate::with_rank(rank, || l.start_wait(Lane::Bulk)));
-    let mut asked = vec![ask("a", 2, "a-builder"), ask("a", 2, "a-builder"), ask("b", 3, "b-improves")];
+    let mut asked = vec![ask("a", 3, "a-builder"), ask("a", 3, "a-builder"), ask("b", 4, "b-improves")];
     assert!(ready(std::future::pending::<()>()).await.is_none());
-    assert!(wait_at(0) < wait_at(2), "{:?} {:?}", wait_at(0), wait_at(2));
+    assert!(wait_at(0) < wait_at(3), "{:?} {:?}", wait_at(0), wait_at(3));
     asked.push(ask("a", 0, "a-audit"));
     for request in asked {
         request.await.unwrap();
@@ -56,7 +56,7 @@ async fn urgent_requests_start_first_in_their_projects_line_and_none_is_starved(
 
     // A line of ever new audits passes one that improves things only for so long.
     let start = Instant::now();
-    let improves = ask("a", 3, "a-improves");
+    let improves = ask("a", 4, "a-improves");
     let audits: Vec<_> = (0..1_500)
         .map(|n| {
             let (l, at) = (Arc::clone(&l), start + Duration::from_millis(900 * n));
@@ -95,7 +95,7 @@ async fn what_matters_more_waits_less_in_a_line_of_minutes() {
             waits
         }))
     };
-    let all: Vec<_> = [1, 3].map(|rank| (0..9).map(|_| agent(rank)).collect::<Vec<_>>()).into();
+    let all: Vec<_> = [2, 4].map(|rank| (0..9).map(|_| agent(rank)).collect::<Vec<_>>()).into();
     let mut middle = Vec::new();
     for agents in all {
         let mut waits = Vec::new();

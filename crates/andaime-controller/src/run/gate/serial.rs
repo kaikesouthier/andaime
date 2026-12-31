@@ -113,7 +113,10 @@ impl Gate {
     async fn attempt_for(&mut self, turn: &Turn) -> Stepped<GateAttemptRow> {
         if let Some(attempt) = self.ctx.store.active_gate_attempt_for(turn.entry.id).await? {
             let Some((cause, reason)) = self.outdated(turn, &attempt).await? else { return Ok(attempt) };
-            self.give_up(&attempt, cause, &reason).await?;
+            let row = self.give_up(&attempt, cause, &reason).await?;
+            if self.hold_if_bounded(&turn.entry, &turn.task, cause, row.as_ref(), &reason).await? {
+                return Err(End::With(Step::Done));
+            }
         }
         self.new_attempt(turn).await
     }

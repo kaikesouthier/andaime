@@ -59,7 +59,11 @@ fn check_run(cfg: &Config, env: &Env) -> Result<()> {
         if p.keys.is_empty()
             && let Some(base_url) = p.base_url(env)
         {
-            OpenAiClient::new(OpenAiConfig::new(id.clone(), base_url)).with_context(|| format!("providers.{id}"))?;
+            OpenAiClient::new(OpenAiConfig {
+                send_reasoning: p.sends_reasoning(&base_url),
+                ..OpenAiConfig::new(id.clone(), base_url)
+            })
+            .with_context(|| format!("providers.{id}"))?;
         }
     }
     Ok(())

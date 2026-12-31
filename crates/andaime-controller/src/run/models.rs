@@ -31,6 +31,7 @@ use super::model_hub::{ControlReserve, ModelHub};
 use super::tie::Tie;
 use super::{ModelRole, Models, RoleModel, Spend, SpendState, Unavailable};
 use crate::config::{Config, Env, ModelRef, RolesSection};
+use crate::overview::in_line;
 use andaime_agent::{BreakerConfig, BreakerSnapshot, ModelRoute, Routes, Scheduler, SchedulerSnapshot};
 use andaime_core::{ChatRequest, Usage, UsageRole};
 use andaime_provider::{
@@ -39,6 +40,7 @@ use andaime_provider::{
 };
 use async_trait::async_trait;
 use futures::StreamExt;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
@@ -63,19 +65,59 @@ pub fn breaker_config() -> BreakerConfig {
 pub enum ModelsError {
     #[error("provider {provider}: {source}")]
     Provider { provider: String, source: ProviderError },
+    #[error(
+        "provider {provider}: its built keys must agree on reasoning pass-back, but `{first}` and `{key}` disagree \
+         (DeepSeek's own API sends reasoning back automatically; other endpoints do not). Use endpoints that \
+         agree, or set send_reasoning = true to send reasoning back to every key"
+    )]
+    MixedReasoning { provider: String, first: String, key: String },
     #[error("the limits of provider account `{account}`: {source}")]
     Limits { account: String, source: LimitsError },
 }
 
+/// One key's health now, as the panel sees it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyState {
+    /// The key takes traffic normally.
+    #[default]
+    Ready,
+    /// The key answered 402 (no money) and is left alone between capped probes.
+    Unpaid,
+    /// The key answered 401/403: refused until the controller restarts or its account is checked.
+    Refused,
+    /// The key is cooling down after a long quota 429 or a model-scoped limit.
+    Cooling,
+}
+
 /// One key of an explicit key pool, as the panel sees it: health and limiter, never a secret.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct KeyStatus {
     pub provider: String,
     pub id: String,
     pub billing_account: String,
     /// Requests currently assigned to this key and not yet finished.
     pub in_use: u32,
+    /// Kept for older panels: the key cannot serve now (not `Ready`).
     pub quarantined: bool,
+    /// Ready, unpaid, refused or cooling.
+    #[serde(default)]
+    pub state: KeyState,
+    /// The scrubbed server message that put the key in its state, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Unix milliseconds when the current episode began (unpaid, refused or cooling).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<u64>,
+    /// Unix milliseconds of the next check (unpaid or cooling), when one is scheduled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at_ms: Option<u64>,
+    /// Milliseconds until the next check (unpaid or cooling), when one is scheduled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_in_ms: Option<u64>,
+    /// 402 refusals in the current unpaid episode; 0 in other states.
+    #[serde(default)]
+    pub attempts: u32,
     pub limiter: LimiterSnapshot,
 }
 
@@ -317,6 +359,14 @@ impl Provider for RunProvider {
         self.inner.pace(model)
     }
 
+    fn sends_reasoning(&self) -> bool {
+        self.inner.sends_reasoning()
+    }
+
+    fn stream_capacity(&self) -> Option<u32> {
+        self.inner.stream_capacity()
+    }
+
     async fn stream(&self, req: ChatRequest, cancel: CancellationToken) -> Result<EventStream, ProviderError> {
         self.stream_with_slot(req, cancel, None).await
     }
@@ -403,8 +453,8 @@ impl Models for ProviderModels {
         })
     }
 
-    fn usage(&self, role: UsageRole, provider: &str, model: &str, usage: &Usage) {
-        with_share(self.share.clone(), || self.budget().record(role, provider, model, usage));
+    fn usage(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage) {
+        with_share(self.share.clone(), || self.budget().record(role, provider, model, key, usage));
     }
 
     fn spend(&self) -> Vec<Spend> {
@@ -437,6 +487,10 @@ impl Models for ProviderModels {
 
     fn limit_telemetry(&self) -> Vec<LimitTelemetry> {
         self.hub.limiters().iter().map(|l| l.telemetry()).collect()
+    }
+
+    fn in_line(&self) -> BTreeMap<String, u64> {
+        in_line(&self.schedulers(), &self.limiters())
     }
 
     fn accounts(&self) -> Vec<Account> {

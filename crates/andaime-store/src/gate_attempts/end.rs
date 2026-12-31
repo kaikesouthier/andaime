@@ -2,7 +2,9 @@
 
 use super::{encode, progress_key, refused_false, refused_none};
 use crate::query::query_one;
-use crate::{GateCheck, MainTest, Sql, Store, StoreError, TaskData, TaskState, TestCounts, now_ms};
+use crate::{
+    FailureClass, FailureInfo, GateCheck, MainTest, Sql, Store, StoreError, TaskData, TaskState, TestCounts, now_ms,
+};
 use rusqlite::params;
 use serde_json::Value;
 
@@ -17,20 +19,7 @@ pub enum AttemptEnd {
 /// infrastructure causes are never charged to the task, so lifecycle recovery can repair them.
 #[must_use]
 pub(crate) fn failure_class_of_cause(cause: &str) -> &'static str {
-    match cause {
-        "env_command_not_found" | "env_missing_module" | "env_toolchain" => "environment",
-        c if c.starts_with("env_") => "environment",
-        "baseline_red_main" => "baseline_red_main",
-        "packet_invalid_noop_done_test" => "packet_invalid",
-        c if c.starts_with("packet_") => "packet_invalid",
-        "infra" | "worker_gone" | "worker_fault" | "worker_lost_checkout" | "worker_conflict" => "worker_infra",
-        "conflict" => "conflict",
-        "conflict_stale_base_sibling" | "conflict_stale_base_external" => "stale_base",
-        c if c.starts_with("main_moved") => "stale_base",
-        "audit" => "audit",
-        "audit_no_verdict" | "audit_unavailable" => "audit_no_verdict",
-        _ => "task_code",
-    }
+    FailureClass::from_gate_cause(cause).as_str()
 }
 
 /// Encodes `data` with the gate's reason, typed cause and failure class in its JSON (what the
@@ -257,24 +246,38 @@ impl Store {
     }
 
     /// Holds an entry with no active attempt left (a move or failure threshold was reached):
-    /// conditionally ends the gate entry `sent_back`, pauses its task with `gate_reason`, and
-    /// drops legacy progress. Returns false when the entry or task had already moved.
+    /// conditionally ends the gate entry `sent_back`, pauses its task with the true `cause`,
+    /// `reason` and `attempt_id` recorded in `paused_at`, `last_failure` and `held_for`, marks it
+    /// escalated (`recovery_escalated`) so automatic paused-task recovery never hands it out
+    /// again, and drops legacy progress. The task's `send_backs` and `conflict_send_backs` are
+    /// never changed. Returns false when the entry or task had already moved.
     ///
     /// # Errors
     /// The data cannot be encoded, or the write failed.
+    #[allow(clippy::too_many_arguments)]
     pub async fn gate_hold_entry(
         &self,
         gate_id: i64,
         task_id: &str,
+        cause: &str,
         reason: &str,
+        attempt_id: Option<i64>,
         data: &TaskData,
     ) -> Result<bool, StoreError> {
-        let data = encode_unmerged_data(data, reason, "hold")?;
-        let (task_id, reason) = (task_id.to_owned(), reason.to_owned());
+        let data = data.clone();
+        let (task_id, cause, reason) = (task_id.to_owned(), cause.to_owned(), reason.to_owned());
         let result = self
             .db
             .write(move |c| {
                 let now = now_ms();
+                let failure =
+                    FailureInfo::now(&cause, &reason, now, attempt_id, Some(FailureClass::from_gate_cause(&cause)));
+                let mut data = data;
+                data.paused_at = Some(now);
+                data.last_failure = Some(failure.clone());
+                data.held_for.push(failure);
+                data.recovery_escalated = true;
+                let data = encode_unmerged_data(&data, &reason, &cause)?;
                 let entry_task: Option<String> = query_one(
                     c,
                     "SELECT task_id FROM gate WHERE id = ?1",

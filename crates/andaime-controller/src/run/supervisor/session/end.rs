@@ -1,6 +1,6 @@
 //! How a session ends: what becomes of its agent, its task and its work.
 
-use crate::run::supervisor::{FINISHED, MOVED_ON, Mode, Supervisor};
+use crate::run::supervisor::{FINISHED, MOVED_ON, Mode, Supervisor, SupervisorError, WORKER_UNAVAILABLE_PREFIX};
 use crate::run::{RunEvent, repo};
 use andaime_agent::Ended;
 use andaime_store::{AgentRow, AgentState, OutOfTurns, StoreError, TaskState};
@@ -13,6 +13,37 @@ const KEEP_TIMEOUT: Duration = Duration::from_secs(30);
 const WORN_OUT: u32 = 3;
 
 impl Supervisor {
+    /// A session that could not start because its worker had no room (a full disk or a
+    /// quarantine): a new task goes back to the queue and the agent stays free, so it is tried
+    /// again once a worker with room exists; a session going on keeps its task and waits paused
+    /// with a resumable hold. Real task errors keep going through [`Self::not_started`].
+    pub(in crate::run::supervisor) async fn worker_unavailable(
+        &self,
+        agent: &str,
+        task: &str,
+        mode: Mode,
+        error: &SupervisorError,
+    ) {
+        let ctx = &self.inner.ctx;
+        match mode {
+            Mode::Fresh => {
+                if let Err(e) = ctx.store.release_agent_task(agent, task).await {
+                    tracing::error!(%agent, %task, error = %e, "could not requeue a task whose worker had no room");
+                }
+                tracing::info!(%agent, %task, error = %error, "the task goes back to the queue: its worker had no room");
+                ctx.emit(RunEvent::Task { id: task.to_owned() });
+                ctx.emit(RunEvent::Agent { id: agent.to_owned() });
+            }
+            Mode::Resume(_) | Mode::SentBack(_) => {
+                let reason: String = format!("{WORKER_UNAVAILABLE_PREFIX}{error}").chars().take(300).collect();
+                if let Err(e) = ctx.store.set_agent_hold(agent, AgentState::Paused, &reason).await {
+                    tracing::error!(%agent, %task, error = %e, "could not hold a session waiting for a worker");
+                }
+                ctx.emit(RunEvent::Agent { id: agent.to_owned() });
+            }
+        }
+    }
+
     /// A session that could not start: a new task goes back to the queue (if it is still the
     /// agent's), and the agent is paused so the same failure does not repeat on every task.
     /// Work that goes on keeps its task: the agent tries again when it is resumed.

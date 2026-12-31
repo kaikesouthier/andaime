@@ -47,4 +47,17 @@ describe('the numbers of all work', () => {
     expect(view.el.getAttribute('aria-hidden')).toBeNull();
     expect(texts(view.el)[0]).toBe('Agents4 / 12at work in 2 projects');
   });
+
+  it('shows every card again as a skeleton while waiting after a page without tokens', () => {
+    const view = createAllNumbers();
+    view.update({ ...page, numbers: null });
+    expect(texts(view.el)).toHaveLength(2);
+    view.update(null);
+    expect(view.el.classList.contains('is-loading')).toBe(true);
+    expect(view.el.getAttribute('aria-hidden')).toBe('true');
+    expect(texts(view.el)).toHaveLength(5);
+    view.update(page);
+    expect(view.el.classList.contains('is-loading')).toBe(false);
+    expect(texts(view.el)).toHaveLength(5);
+  });
 });

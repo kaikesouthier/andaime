@@ -3,6 +3,7 @@
 use super::GateCommitter;
 use super::outcome::{MoveDelta, Superseded};
 use crate::run::gate::end::End;
+use crate::run::gate::failure;
 use andaime_store::{AttemptState, GateAttemptRow, GateRow, GateState, TaskRow, TaskState};
 
 /// An attempt that its entry and its task still wait for.
@@ -86,7 +87,7 @@ impl GateCommitter {
         reason: &str,
         why: &str,
     ) -> End<O> {
-        match self.supersede(attempt, cause, reason, MoveDelta::NONE, 0).await {
+        match self.supersede(attempt, cause, reason, MoveDelta::NONE, u32::from(failure::bounds_retries(cause))).await {
             Ok(_) => superseded(why),
             Err(e) => End::Failed(e),
         }

@@ -64,7 +64,7 @@ fn account_rate_scope_shares_limiters_and_requires_equal_limits() {
             "        account = \"driftwood\"\n        rate_scope = \"account\"\n        streams = 24",
         )
         .replace("billing_account = \"driftwood-b\"\n", "")
-        .replace("        streams = 16\n", "        streams = 16\n        limits = { max_concurrency = 48 }\n");
+        .replace("        streams = 16\n", "        streams = 24\n        limits = { max_concurrency = 48 }\n");
     // Both keys bill one account; k2's limits equal k1's after the edit.
     let c = Config::parse(&account).unwrap();
     let limiters = c.limiter_specs();
@@ -114,7 +114,11 @@ fn key_pool_mistakes_name_their_key() {
         ("[[providers.p.keys]]\nid = \"k1\"\nlimits = { max_concurrency = 0 }", "providers.p.keys[0].limits"),
         ("[[providers.p.keys]]\nid = \"k1\"\nlimits = { reserve_for_control = 64 }", "providers.p.keys[0].limits"),
         (
-            "[[providers.p.keys]]\nid = \"k1\"\nstreams = 1024\n[[providers.p.keys]]\nid = \"k2\"\nstreams = 1024\n[[providers.p.keys]]\nid = \"k3\"\nstreams = 1024\n[[providers.p.keys]]\nid = \"k4\"\nstreams = 1024\n[[providers.p.keys]]\nid = \"k5\"\nstreams = 1",
+            "[[providers.p.keys]]\nid = \"k1\"\napi_key_env = \"P_KEY_1\"\nstreams = 1024\nlimits = { max_concurrency = 1024 }\n\
+             [[providers.p.keys]]\nid = \"k2\"\napi_key_env = \"P_KEY_2\"\nstreams = 1024\nlimits = { max_concurrency = 1024 }\n\
+             [[providers.p.keys]]\nid = \"k3\"\napi_key_env = \"P_KEY_3\"\nstreams = 1024\nlimits = { max_concurrency = 1024 }\n\
+             [[providers.p.keys]]\nid = \"k4\"\napi_key_env = \"P_KEY_4\"\nstreams = 1024\nlimits = { max_concurrency = 1024 }\n\
+             [[providers.p.keys]]\nid = \"k5\"\napi_key_env = \"P_KEY_5\"\nstreams = 1",
             "providers.p.streams",
         ),
     ];
@@ -131,4 +135,248 @@ fn key_pool_mistakes_name_their_key() {
     // Unknown keys are refused.
     let unknown = provider("[[providers.p.keys]]\nid = \"k1\"\nsecret = \"sk-nope\"\n");
     assert!(err(&unknown).contains("secret"), "{}", err(&unknown));
+}
+
+#[test]
+fn reasoning_pass_back_is_opt_in_and_round_trips() {
+    let plain = "[providers.p]\nbase_url = \"https://api.example.com/v1\"\nmodel = \"m\"";
+    let c = Config::parse(plain).unwrap();
+    assert!(!c.providers["p"].send_reasoning, "off unless configured");
+    assert!(!c.providers["p"].sends_reasoning("https://api.example.com/v1"));
+    let on = format!("{plain}\nsend_reasoning = true");
+    let c = Config::parse(&on).unwrap();
+    assert!(c.providers["p"].send_reasoning);
+    assert!(c.providers["p"].sends_reasoning("https://api.example.com/v1"));
+    assert!(Config::parse(&format!("{plain}\nsend_reasoning = false")).is_ok());
+    let e = err(&format!("{plain}\nsend_reasoning = \"yes\""));
+    assert!(e.contains("send_reasoning"), "{e}");
+
+    // DeepSeek's own API has it on without the setting; other hosts serving DeepSeek models do not.
+    let deepseek = "[providers.ds]\nbase_url = \"https://api.deepseek.com/v1\"\nmodel = \"m\"";
+    let c = Config::parse(deepseek).unwrap();
+    assert!(!c.providers["ds"].send_reasoning, "the field's default is false");
+    assert!(c.providers["ds"].sends_reasoning("https://api.deepseek.com/v1"));
+    assert!(c.providers["ds"].sends_reasoning("https://api.deepseek.com"));
+    assert!(!c.providers["ds"].sends_reasoning("https://api.deepseek.com.example/v1"));
+    assert!(!c.providers["ds"].sends_reasoning("not a url"));
+
+    // Serialization omits the default and keeps it when set; reading it back gives the same.
+    let off = toml::to_string(&c.providers["ds"]).unwrap();
+    assert!(!off.contains("send_reasoning"), "{off}");
+    let back: ProviderSection = toml::from_str(&off).unwrap();
+    assert!(!back.send_reasoning);
+    let on = toml::to_string(&Config::parse(&on).unwrap().providers["p"]).unwrap();
+    assert!(on.contains("send_reasoning = true"), "{on}");
+    let back: ProviderSection = toml::from_str(&on).unwrap();
+    assert!(back.send_reasoning);
+}
+
+#[test]
+fn key_pools_must_agree_on_reasoning_pass_back() {
+    let text = |provider_extra: &str, keys: &str| {
+        format!(
+            "[providers.p]\nbase_url = \"https://api.example.com/v1\"\nmodel = \"m\"\napi_key_env = \"P_KEY\"\n\
+             {provider_extra}\n{keys}"
+        )
+    };
+    let key = |id: &str, extra: &str| format!("[[providers.p.keys]]\nid = \"{id}\"\n{extra}\n");
+    let deepseek_key = |id: &str| key(id, "base_url = \"https://api.deepseek.com/v1\"");
+    // Mixed endpoints are refused, naming the key that overrides the endpoint.
+    let mixed = text("", &format!("{}{}", key("k1", ""), deepseek_key("k2")));
+    let e = err(&mixed);
+    assert!(e.starts_with("providers.p.keys[1].base_url"), "{e}");
+    assert!(e.contains("keys[0]") && e.contains("keys[1]") && e.contains("send_reasoning"), "{e}");
+    // Reversed, the overriding key comes first: the error still names it.
+    let reversed = text("", &format!("{}{}", deepseek_key("k1"), key("k2", "")));
+    let e = err(&reversed);
+    assert!(e.starts_with("providers.p.keys[0].base_url"), "{e}");
+    assert!(e.contains("keys[0]") && e.contains("keys[1]"), "{e}");
+    // DeepSeek's own endpoint for the provider and another endpoint for a key is refused too.
+    let deepseek_provider = format!(
+        "[providers.p]\nbase_url = \"https://api.deepseek.com/v1\"\nmodel = \"m\"\napi_key_env = \"P_KEY\"\n{}{}",
+        key("k1", "base_url = \"https://other.example/v1\""),
+        key("k2", "")
+    );
+    let e = err(&deepseek_provider);
+    assert!(e.starts_with("providers.p.keys[0].base_url"), "{e}");
+    // send_reasoning = true makes every key replay, so mixed endpoints are fine.
+    let forced = text("send_reasoning = true", &format!("{}{}", key("k1", ""), deepseek_key("k2")));
+    assert!(Config::parse(&forced).is_ok());
+    // A disabled key is never built: its endpoint does not matter.
+    let disabled = key("k2", "base_url = \"https://api.deepseek.com/v1\"\nenabled = false");
+    assert!(Config::parse(&text("", &format!("{}{}", key("k1", ""), disabled))).is_ok());
+    // Homogeneous pools stay valid: every key on DeepSeek's API (on automatically) or elsewhere (off).
+    let deepseek_k2 = key("k2", "base_url = \"https://api.deepseek.com/v1\"\napi_key_env = \"P_KEY_2\"");
+    assert!(Config::parse(&text("", &format!("{}{}", deepseek_key("k1"), deepseek_k2))).is_ok());
+    let both_other = format!("{}{}", key("k1", ""), key("k2", "base_url = \"https://other.example/v1\""));
+    assert!(Config::parse(&text("", &both_other)).is_ok());
+    // An endpoint left to the environment cannot be checked from the file; the hub checks built keys.
+    let env_key = format!("{}{}", key("k1", ""), key("k2", "base_url_env = \"P_URL\""));
+    assert!(Config::parse(&text("", &env_key)).is_ok());
+}
+
+#[test]
+fn disabled_keys_are_ignored_under_account_scope_and_leave_billing_accounts() {
+    let config = r#"
+            [providers.p]
+            base_url = "https://x/v1"
+            api_key_env = "P_KEY"
+            model = "m"
+            rate_scope = "account"
+            streams = 16
+            [providers.p.limits]
+            max_concurrency = 16
+            [[providers.p.keys]]
+            id = "k1"
+            api_key_env = "P_KEY_1"
+            [[providers.p.keys]]
+            id = "k2"
+            api_key_env = "P_KEY_2"
+            enabled = false
+            streams = 32
+            limits = { max_concurrency = 32, max_rps = 5.0 }
+        "#;
+    let c = Config::parse(config).unwrap();
+    assert_eq!(c.providers["p"].billing_accounts("p"), ["p"]);
+    assert_eq!(c.accounts().keys().map(String::as_str).collect::<Vec<_>>(), ["p"]);
+    assert_eq!(c.limiter_specs().keys().map(String::as_str).collect::<Vec<_>>(), ["p"]);
+    // Enabled keys with different limits are still rejected under account scope.
+    let enabled = config.replace("            enabled = false\n", "");
+    let e = err(&enabled);
+    assert!(e.starts_with("providers.p.keys[1].limits"), "{e}");
+    // Streams may differ: they size each provider's own pool while the account's limiter is shared.
+    let streams = r#"
+            [providers.p]
+            base_url = "https://x/v1"
+            api_key_env = "P_KEY"
+            model = "m"
+            rate_scope = "account"
+            [providers.p.limits]
+            max_concurrency = 64
+            [[providers.p.keys]]
+            id = "k1"
+            api_key_env = "P_KEY_1"
+            streams = 16
+            [[providers.p.keys]]
+            id = "k2"
+            api_key_env = "P_KEY_2"
+            streams = 32
+        "#;
+    assert!(Config::parse(streams).is_ok());
+    // Key scope allows different limits and streams, and a disabled key never conflicts.
+    let key_scope = config.replace("            rate_scope = \"account\"\n", "");
+    assert!(Config::parse(&key_scope).is_ok());
+}
+
+#[test]
+fn account_scope_keys_across_providers_must_agree_on_limits_not_streams() {
+    let provider = |id: &str, streams: u32, max_concurrency: u32| {
+        let env = format!("{}_KEY", id.to_ascii_uppercase());
+        format!(
+            "[providers.{id}]\nbase_url = \"https://x/v1\"\nmodel = \"m\"\nrate_scope = \"account\"\n\
+             [[providers.{id}.keys]]\nid = \"k1\"\napi_key_env = \"{env}\"\nbilling_account = \"shared\"\n\
+             streams = {streams}\nlimits = {{ max_concurrency = {max_concurrency} }}\n"
+        )
+    };
+    let same = Config::parse(&(provider("a", 8, 8) + &provider("b", 8, 8))).unwrap();
+    assert_eq!(same.limiter_specs().keys().map(String::as_str).collect::<Vec<_>>(), ["shared"]);
+    assert_eq!(same.accounts().keys().map(String::as_str).collect::<Vec<_>>(), ["shared"]);
+    // Providers sharing one account limiter may size their own pools differently.
+    let differing = Config::parse(&(provider("a", 8, 8) + &provider("b", 4, 8))).unwrap();
+    assert_eq!(differing.limiter_specs().keys().map(String::as_str).collect::<Vec<_>>(), ["shared"]);
+    let e = err(&(provider("a", 8, 8) + &provider("b", 8, 16)));
+    assert!(e.starts_with("providers.b.keys[0].limits"), "{e}");
+    // An explicit account-scope key beside a legacy provider of the account agrees on limits; streams may differ.
+    let legacy = "[providers.a]\nbase_url = \"https://x/v1\"\nmodel = \"m\"\naccount = \"shared\"\nstreams = 8\n\
+                  [providers.b]\nbase_url = \"https://x/v1\"\nmodel = \"m\"\nrate_scope = \"account\"\n\
+                  [[providers.b.keys]]\nid = \"k1\"\napi_key_env = \"B_KEY\"\nbilling_account = \"shared\"\n\
+                  streams = 4\n";
+    assert!(Config::parse(legacy).is_ok());
+    let bad_limits = legacy
+        .replace("billing_account = \"shared\"\n", "billing_account = \"shared\"\nlimits = { max_concurrency = 16 }\n");
+    let e = err(&bad_limits);
+    assert!(e.starts_with("providers.b.keys[0].limits"), "{e}");
+}
+
+#[test]
+fn streams_may_not_exceed_the_effective_max_concurrency() {
+    let legacy = "[providers.p]\nbase_url = \"https://x/v1\"\nmodel = \"m\"\nstreams = 9\n\
+                  [providers.p.limits]\nmax_concurrency = 8\n";
+    let e = err(legacy);
+    assert!(e.starts_with("providers.p.streams"), "{e}");
+    assert!(e.contains("9") && e.contains("8"), "{e}");
+    let equal = "[providers.p]\nbase_url = \"https://x/v1\"\nmodel = \"m\"\nstreams = 8\n\
+                 [providers.p.limits]\nmax_concurrency = 8\n";
+    assert!(Config::parse(equal).is_ok(), "the boundary is allowed");
+
+    let pool = |keys: &str| {
+        format!(
+            "[providers.p]\nbase_url = \"https://x/v1\"\napi_key_env = \"P_KEY\"\nmodel = \"m\"\n\
+             streams = 64\n[providers.p.limits]\nmax_concurrency = 8\n{keys}"
+        )
+    };
+    // Inherited provider defaults: 64 streams over 8 concurrency is rejected with the key and numbers.
+    let inherited = pool("[[providers.p.keys]]\nid = \"k1\"\napi_key_env = \"P_KEY_1\"\n");
+    let e = err(&inherited);
+    assert!(e.starts_with("providers.p.keys[0].streams"), "{e}");
+    assert!(e.contains("k1") && e.contains("64") && e.contains("8"), "{e}");
+    // A key override of max_concurrency allows the inherited streams; a key streams override at the
+    // concurrency boundary is allowed, and one above it is rejected.
+    let raised =
+        pool("[[providers.p.keys]]\nid = \"k1\"\napi_key_env = \"P_KEY_1\"\nlimits = { max_concurrency = 64 }\n");
+    assert!(Config::parse(&raised).is_ok());
+    let boundary = pool("[[providers.p.keys]]\nid = \"k1\"\napi_key_env = \"P_KEY_1\"\nstreams = 8\n");
+    assert!(Config::parse(&boundary).is_ok());
+    let too_many = pool("[[providers.p.keys]]\nid = \"k1\"\napi_key_env = \"P_KEY_1\"\nstreams = 9\n");
+    let e = err(&too_many);
+    assert!(e.starts_with("providers.p.keys[0].streams"), "{e}");
+    assert!(e.contains("k1") && e.contains("9") && e.contains("8"), "{e}");
+    // A disabled key is not checked.
+    let disabled = pool("[[providers.p.keys]]\nid = \"k1\"\napi_key_env = \"P_KEY_1\"\nenabled = false\n");
+    assert!(Config::parse(&disabled).is_ok());
+}
+
+#[test]
+fn enabled_keys_of_one_provider_may_not_share_a_credential() {
+    let provider = |keys: &str| {
+        format!(
+            "[providers.p]\nbase_url = \"https://api.example.com/v1\"\napi_key_env = \"P_KEY\"\nmodel = \"m\"\n{keys}"
+        )
+    };
+    let key = |id: &str, extra: &str| format!("[[providers.p.keys]]\nid = \"{id}\"\n{extra}\n");
+    // Both inherit the provider's endpoint and key variable.
+    let duplicate = provider(&format!("{}{}", key("k1", ""), key("k2", "")));
+    let e = err(&duplicate);
+    assert!(e.starts_with("providers.p.keys[1].api_key_env"), "{e}");
+    assert!(e.contains("k1") && e.contains("k2") && e.contains("P_KEY"), "{e}");
+    // One inherits and the other spells the same env var explicitly.
+    let explicit = provider(&format!("{}{}", key("k1", ""), key("k2", "api_key_env = \"P_KEY\"")));
+    assert!(err(&explicit).starts_with("providers.p.keys[1].api_key_env"));
+    // Different spellings of one endpoint host are the same credential.
+    let reworded = provider(&format!(
+        "{}{}",
+        key("k1", "base_url = \"https://API.EXAMPLE.com/v1\""),
+        key("k2", "base_url = \"https://api.example.com/v2\"")
+    ));
+    assert!(err(&reworded).starts_with("providers.p.keys[1].api_key_env"));
+    // A different env var or a different endpoint is a different credential.
+    assert!(Config::parse(&provider(&format!("{}{}", key("k1", ""), key("k2", "api_key_env = \"P_KEY_2\"")))).is_ok());
+    assert!(
+        Config::parse(&provider(&format!("{}{}", key("k1", ""), key("k2", "base_url = \"https://other.example/v1\""))))
+            .is_ok()
+    );
+    // A disabled duplicate is ignored.
+    assert!(Config::parse(&provider(&format!("{}{}", key("k1", ""), key("k2", "enabled = false")))).is_ok());
+    // An endpoint that comes only from base_url_env is not guessed at parse time.
+    let env_provider = "[providers.p]\nbase_url_env = \"P_URL\"\napi_key_env = \"P_KEY\"\nmodel = \"m\"\n\
+                        [[providers.p.keys]]\nid = \"k1\"\n[[providers.p.keys]]\nid = \"k2\"\n";
+    assert!(Config::parse(env_provider).is_ok());
+    let env_key = provider(&format!("{}{}", key("k1", ""), key("k2", "base_url_env = \"P_URL\"")));
+    assert!(Config::parse(&env_key).is_ok());
+    // The same credential across two providers is allowed: only one provider's pool is checked.
+    let cross = "[providers.p]\nbase_url = \"https://api.example.com/v1\"\napi_key_env = \"P_KEY\"\nmodel = \"m\"\n\
+                 [[providers.p.keys]]\nid = \"k1\"\n\
+                 [providers.q]\nbase_url = \"https://api.example.com/v1\"\napi_key_env = \"P_KEY\"\nmodel = \"m\"\n\
+                 [[providers.q.keys]]\nid = \"k1\"\n";
+    assert!(Config::parse(cross).is_ok());
 }

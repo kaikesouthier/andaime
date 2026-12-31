@@ -26,16 +26,29 @@ fn works_already(task: &TaskRow, outcome: &str) -> String {
 }
 
 impl Supervisor {
-    /// Tells `agent` that `outcome` works on main when its `task` is for that: it would go on for an hour at what is done.
-    /// Work that waits at the gate or landed is what made it work.
+    /// Tells `agent` that `outcome` works on main when its `task` is for that: it would go on for an hour at what is done,
+    /// and before others. Work that waits at the gate or landed is what made it work.
     pub(super) async fn hear_it_works(&self, agent: &str, task: &str, outcome: &str) {
         let Ok(Some(row)) = self.inner.ctx.store.task(task).await else { return };
         let at_work = matches!(row.state, TaskState::Running | TaskState::SentBack);
-        if at_work
-            && row.data.outcome.as_deref() == Some(outcome)
-            && !self.message(agent, &works_already(&row, outcome))
-        {
+        if !at_work || row.data.outcome.as_deref() != Some(outcome) {
+            return;
+        }
+        if !self.message(agent, &works_already(&row, outcome)) {
             tracing::warn!(%agent, %task, %outcome, "that its outcome works did not fit the session's inbox");
+        }
+        self.as_urgent_as(agent, &row).await;
+    }
+
+    /// Has the session of `agent` go on as urgent as its `task` is now.
+    async fn as_urgent_as(&self, agent: &str, task: &TaskRow) {
+        match self.urgency_of(task).await {
+            Ok((priority, _)) => {
+                if let Some(live) = self.live().get(agent).filter(|live| live.task == task.id) {
+                    live.ctl.urgency.set(priority);
+                }
+            }
+            Err(error) => tracing::warn!(%agent, task = %task.id, %error, "a session goes on as urgent as it was"),
         }
     }
 
@@ -45,15 +58,7 @@ impl Supervisor {
     pub(super) async fn follow_task(&self, agent: &str, task: &str, gone: &CancellationToken) {
         let Ok(Some(row)) = self.inner.ctx.store.task(task).await else { return };
         if row.state != TaskState::Replaced {
-            match self.urgency_of(&row).await {
-                Ok((priority, _)) => {
-                    if let Some(live) = self.live().get(agent).filter(|live| live.task == task) {
-                        live.ctl.urgency.set(priority);
-                    }
-                }
-                Err(error) => tracing::warn!(%agent, %task, %error, "a session goes on as urgent as it was"),
-            }
-            return;
+            return self.as_urgent_as(agent, &row).await;
         }
         tokio::select! {
             () = gone.cancelled() => return,

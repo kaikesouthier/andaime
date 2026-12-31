@@ -16,8 +16,8 @@ async fn one_absurd_usage_report_does_not_break_the_days_usage() {
     let store = Store::open(&dir.path().join("andaime.db")).await.unwrap();
     let absurd = Usage { input_tokens: u64::MAX, ..Usage::default() };
     let normal = Usage { input_tokens: 1_000, output_tokens: 100, ..Usage::default() };
-    store.add_usage("2026-12-18", "driftwood", "qwen", "worker", Some("shop"), &absurd).await.unwrap();
-    let second = store.add_usage("2026-12-18", "driftwood", "qwen", "worker", Some("shop"), &normal).await;
+    store.add_usage("2026-12-18", "driftwood", "qwen", "worker", Some("shop"), None, None, &absurd).await.unwrap();
+    let second = store.add_usage("2026-12-18", "driftwood", "qwen", "worker", Some("shop"), None, None, &normal).await;
     let day = store.usage_on("2026-12-18").await;
     assert!(day.is_ok(), "after one absurd report and one normal one (write: {second:?}), the day reads {day:?}");
     let by_role = store.usage_by_role_on("2026-12-18").await;

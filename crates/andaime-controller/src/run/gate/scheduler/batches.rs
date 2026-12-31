@@ -5,7 +5,9 @@ use super::{BatchDone, GateScheduler, RedBatch, attempts_of, baseline_backoff};
 use crate::git::MAIN;
 use crate::run::gate::batch::{BatchOutcome, run_batch};
 use crate::run::gate::parts::{Before, Rest};
-use crate::run::gate::{GateError, LandOutcome, MoveDelta, MoveKind, chance, groups, guess, left_out};
+use crate::run::gate::{
+    GateError, HOLD_AFTER, LandOutcome, MoveDelta, MoveKind, RETRY_AFTER, chance, failure, groups, guess, left_out,
+};
 use crate::run::prove::kept;
 use crate::run::{RunEvent, repo};
 use andaime_store::{
@@ -91,13 +93,45 @@ impl GateScheduler {
 
     /// Ends a batch before it has a result, and what of it still runs on its worker: nobody waits for
     /// that any more, and a long check would keep the worker's processors for its whole time.
-    async fn give_up_batch(&self, batch: &GateBatchRow, why: &str) -> Result<(), GateError> {
+    /// Returns whether the batch was still active and ended.
+    async fn give_up_batch(&self, batch: &GateBatchRow, why: &str) -> Result<bool, GateError> {
         let worker = batch.worker_id.clone().unwrap_or_default();
         let prefix = format!("{}.", repo::batch_exec_prefix(batch.id));
         if let Err(e) = self.gate.exec.abandon_prefix(&worker, &prefix, why).await {
             tracing::warn!(batch = batch.id, error = %e, "could not stop what still runs of a batch");
         }
-        self.gate.committer.abort_batch(batch, why).await?;
+        self.gate.committer.abort_batch(batch, why).await
+    }
+
+    /// Applies a bounded non-task fault of a batch to each of its active members: the member
+    /// attempt's failure streak grows, and at [`HOLD_AFTER`] the attempt ends with the real
+    /// cause and its entry is held. Below the bound the ready attempt stays ready for the next
+    /// batch. Unbounded causes leave the members as they are.
+    async fn count_batch_fault(
+        &self,
+        entries: &[GateBatchEntryRow],
+        cause: &str,
+        reason: &str,
+    ) -> Result<(), GateError> {
+        if !failure::bounds_retries(cause) {
+            return Ok(());
+        }
+        for entry in entries {
+            let member = (entry.attempt_id, entry.gate_id, entry.task_id.as_str());
+            let Some((attempt, gate_entry, task)) = self.member_rows(member).await? else {
+                continue;
+            };
+            let Some(row) = self.gate.ctx.store.attempt_failures_add(attempt.id, 1).await? else {
+                continue;
+            };
+            if row.failures < HOLD_AFTER {
+                continue;
+            }
+            let Some(row) = self.gate.committer.supersede(&attempt, cause, reason, MoveDelta::NONE, 0).await? else {
+                continue;
+            };
+            self.gate.hold_if_bounded(&gate_entry, &task, cause, Some(&row), reason).await?;
+        }
         Ok(())
     }
 
@@ -113,11 +147,17 @@ impl GateScheduler {
             BatchState::Constructing | BatchState::Checking => {
                 let worker = batch.worker_id.clone().unwrap_or_default();
                 if repo::batch_plan_fingerprint(&self.gate.ctx.settings) != batch.plan_fp {
-                    return self.give_up_batch(&batch, "plan_changed: the batch check plan changed while it ran").await;
+                    self.give_up_batch(&batch, "plan_changed: the batch check plan changed while it ran").await?;
+                    return Ok(());
                 }
                 if worker.is_empty() || !self.gate.keeps(&worker) {
-                    let why = format!("worker_gone: the gate worker {worker} cannot host the gate now");
-                    return self.give_up_batch(&batch, &why).await;
+                    let why = format!("the gate worker {worker} cannot host the gate now");
+                    let entries = self.gate.ctx.store.gate_batch_entries(batch.id).await?;
+                    if self.give_up_batch(&batch, &format!("worker_gone: {why}")).await? {
+                        self.count_batch_fault(&entries, "worker_gone", &why).await?;
+                        self.batch_retry_after = Some(Instant::now() + RETRY_AFTER);
+                    }
+                    return Ok(());
                 }
                 let entries = self.gate.ctx.store.gate_batch_entries(batch.id).await?;
                 if entries.is_empty() {
@@ -233,15 +273,19 @@ impl GateScheduler {
                 self.batch_moved(kind, &new_main).await;
             }
             BatchOutcome::WorkerGone(why) => {
-                self.give_up_batch(&batch, &format!("worker_gone: {why}")).await?;
-                self.batch_retry_after = Some(Instant::now() + crate::run::gate::RETRY_AFTER);
+                if self.give_up_batch(&batch, &format!("worker_gone: {why}")).await? {
+                    self.count_batch_fault(&entries, "worker_gone", &why).await?;
+                }
+                self.batch_retry_after = Some(Instant::now() + RETRY_AFTER);
             }
             BatchOutcome::Infra(e) => {
                 let why = e.to_string();
                 tracing::warn!(batch = batch_id, error = %why, "the gate batch could not run");
-                self.give_up_batch(&batch, &format!("infra: {why}")).await?;
+                if self.give_up_batch(&batch, &format!("infra: {why}")).await? {
+                    self.count_batch_fault(&entries, "infra", &why).await?;
+                }
                 self.batch_avoids.clone_from(&batch.worker_id);
-                self.batch_retry_after = Some(Instant::now() + crate::run::gate::RETRY_AFTER);
+                self.batch_retry_after = Some(Instant::now() + RETRY_AFTER);
             }
             BatchOutcome::Paused | BatchOutcome::Stopped => {}
         }
@@ -341,7 +385,14 @@ impl GateScheduler {
                 .await?;
             return self.apply_unmerged(&entry, &task, &attempt, out).await;
         }
-        committer.abort_batch(batch, &format!("{cause}: {reason}")).await?;
+        let ended = committer.abort_batch(batch, &format!("{cause}: {reason}")).await?;
+        let bounded = failure::bounds_retries(cause);
+        if bounded {
+            if ended {
+                self.count_batch_fault(entries, cause, reason).await?;
+            }
+            self.batch_retry_after = Some(Instant::now() + RETRY_AFTER);
+        }
         let member = step.and_then(|i| entries.get(i));
         match (cause, member) {
             ("task_branch_changed", Some(member)) => {
@@ -376,11 +427,17 @@ impl GateScheduler {
                     red.tries = red.tries.saturating_add(1);
                     red.until = Some(Instant::now() + baseline_backoff(red.tries));
                 }
+                let tries = red.tries;
                 self.red_batch = Some(red);
+                self.gate.tell_main_still_red(subject, "batch", main, tries, reason).await;
             }
             // The next look finds out what moved. Should it find nothing, this keeps the gate from
             // trying the same thing without a pause.
-            _ => self.batch_retry_after = Some(Instant::now() + ROOM_RETRY),
+            _ => {
+                if !bounded {
+                    self.batch_retry_after = Some(Instant::now() + ROOM_RETRY);
+                }
+            }
         }
         Ok(())
     }

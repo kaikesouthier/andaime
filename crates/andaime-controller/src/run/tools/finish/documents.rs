@@ -5,9 +5,9 @@ use super::ending::Ending;
 use super::{Over, finished, refused};
 use crate::run::RunEvent;
 use crate::run::dispatch::landing;
-use crate::run::tools::closing::refusal;
+use crate::run::tools::closing::{outside_lease, refusal};
 use andaime_agent::HostResult;
-use andaime_store::FinishOutcome;
+use andaime_store::{FinishOutcome, StoreError};
 use serde_json::json;
 
 impl Ending<'_> {
@@ -44,7 +44,14 @@ impl Ending<'_> {
             fields.insert(landing::COMMIT.into(), json!(work.sha));
         }
         let (ctx, id) = (self.ctx, &self.task.id);
-        match ctx.store.hold_research(ctx.run_id, id, &self.caller.agent, &result, &work.changed).await? {
+        let policy = ctx.settings.lease_policy;
+        let held =
+            match ctx.store.hold_research(ctx.run_id, id, &self.caller.agent, &result, &work.changed, policy).await {
+                Ok(outcome) => outcome,
+                Err(StoreError::LeaseOutside { files }) => return Ok(outside_lease(&files)),
+                Err(e) => return Err(e.into()),
+            };
+        match held {
             FinishOutcome::Done(_) => {}
             refused => return Ok(refusal(ctx, id, refused).await?),
         }

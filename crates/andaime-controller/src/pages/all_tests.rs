@@ -312,7 +312,11 @@ async fn who_may_see_the_providers_sees_the_tokens_of_all_projects_move() {
     };
     let today = crate::run::budget::utc_day(now_ms());
     for (day, read) in [("2026-01-01", 5000), (today.as_str(), 700)] {
-        rig.state.store.add_usage(day, "p", "m", "worker", Some("bakery"), &usage(read, 300)).await.unwrap();
+        rig.state
+            .store
+            .add_usage(day, "p", "m", "worker", Some("bakery"), None, None, &usage(read, 300))
+            .await
+            .unwrap();
     }
 
     let mut feed = on(&rig);
@@ -322,7 +326,7 @@ async fn who_may_see_the_providers_sees_the_tokens_of_all_projects_move() {
 
     // An answer of a model is no event: the page looks by itself.
     let budget = rig.state.projects.model_hub().budget();
-    budget.record(andaime_core::UsageRole::Worker, "p", "m", &usage(60_000, 6000));
+    budget.record(andaime_core::UsageRole::Worker, "p", "m", None, &usage(60_000, 6000));
     tokio::time::timeout(Duration::from_secs(5), feed.wait()).await.unwrap();
     let changes = next(&mut feed, &rig, &admin).await.unwrap();
     assert_eq!((&changes["type"], &changes["data"]["projects"]), (&json!("all_changes"), &json!([])));

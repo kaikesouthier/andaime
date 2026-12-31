@@ -25,10 +25,25 @@ pub use andaime_proto::DEFAULT_IMAGE;
 
 /// Whether the gate's commands run in sandboxes on the worker that says `caps`. One that is not connected says
 /// nothing and counts as one where they do: just after a restart of the controller none is back yet, and seen live,
-/// tests that began then ran for an hour as the worker itself. Where it turns out to have none, the hub fails the
-/// call, unrun.
+/// tests that began then ran for an hour as the worker itself. Nor is one whose sandboxes are not ready (Docker
+/// missing or failing, the image not built, the worker running as root) or an older worker that does not run gate
+/// checkouts in sandboxes one where they do: its calls never fall back to the worker itself, where the tools a
+/// repository declares are not brought.
 pub(crate) fn sandboxes(caps: Option<&Capabilities>) -> bool {
-    caps.is_none_or(|c| c.sandbox.gate)
+    caps.is_none_or(|c| c.sandbox.gate && c.sandbox.ready)
+}
+
+/// Why a worker that says `caps` cannot run a gate checkout in its sandbox now, for a message.
+pub(crate) fn cannot_sandbox(worker: &str, caps: &SandboxCaps) -> String {
+    let problem = caps.problem.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    match problem {
+        Some(why) => format!("the worker {worker} cannot run a checkout in a sandbox now: {why}"),
+        None if !caps.gate => format!(
+            "the worker {worker} cannot run a checkout in a sandbox now: it is older than gate sandboxes, or has no \
+             Docker"
+        ),
+        None => format!("the worker {worker} cannot run a checkout in a sandbox now"),
+    }
 }
 
 /// The built-in profile with the network unfiltered (Docker's bridge).
@@ -264,6 +279,31 @@ mod tests {
 
     fn caps(ready: bool, egress: bool) -> SandboxCaps {
         SandboxCaps { ready, image: DEFAULT_IMAGE.into(), egress, ..SandboxCaps::default() }
+    }
+
+    #[test]
+    fn a_gate_sandbox_needs_a_worker_that_runs_it_and_is_ready() {
+        let caps = |ready: bool, gate: bool| Capabilities {
+            sandbox: SandboxCaps { ready, gate, ..SandboxCaps::default() },
+            ..Capabilities::default()
+        };
+        assert!(sandboxes(None), "not back yet: the call waits with its sandbox");
+        assert!(sandboxes(Some(&caps(true, true))));
+        for (ready, gate) in [(false, true), (true, false), (false, false)] {
+            assert!(!sandboxes(Some(&caps(ready, gate))), "ready={ready} gate={gate}");
+        }
+        let old = cannot_sandbox("w-1", &SandboxCaps::default());
+        assert!(old.contains("w-1") && old.contains("older than gate sandboxes"), "{old}");
+        let down = SandboxCaps {
+            gate: true,
+            problem: Some("Docker does not answer: daemon down".into()),
+            ..SandboxCaps::default()
+        };
+        assert!(cannot_sandbox("w-2", &down).contains("Docker does not answer"));
+        assert_eq!(
+            cannot_sandbox("w-3", &caps(true, true).sandbox),
+            "the worker w-3 cannot run a checkout in a sandbox now"
+        );
     }
 
     #[test]

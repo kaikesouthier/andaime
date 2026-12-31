@@ -56,6 +56,7 @@ pub mod failure;
 mod fetches;
 mod groups;
 mod guess;
+mod helps;
 pub(in crate::run) mod job;
 mod lately;
 mod left_out;
@@ -80,9 +81,11 @@ pub(crate) use chance::reported;
 pub use commit::{GateCommitter, LandOutcome, MoveDelta, MoveKind, UnmergedCause, UnmergedOutcome, land_if_main_at};
 pub use control::{GateControl, set_paused_locked};
 pub use exec::{CleanOutcome, ExecCall, GateError, GateExec, GateWorker, HubExec, WorkerCapacity};
+pub(crate) use exec::{crowded, strained};
 pub(in crate::run) use fetches::RESERVED;
 pub(crate) use groups::a_round;
 pub(in crate::run) use groups::checked_before;
+pub use helps::Helps;
 pub use metrics::{
     AttemptStats, GateMetrics, GateMetricsSnapshot, Percentiles, PhaseTotals, SendBackCause, SendBackCounts,
     SkipCounts, SlotTable, attempt_stats,
@@ -97,9 +100,11 @@ pub use select::{
 pub use serial::Step;
 
 use super::repo::gist;
-use super::{LiveSessions, ModelRole, RunCtx, RunEvent, Unavailable};
+use super::{LiveSessions, ModelRole, RunCtx, RunEvent, RunSettings, Unavailable};
+use crate::hub::LiveWorker;
 use crate::run::repo;
-use andaime_store::{GateAttemptRow, GateRow, Level, TaskRow};
+use crate::sandbox::sandboxes;
+use andaime_store::{AttemptState, GateAttemptRow, GateRow, Level, TaskRow};
 use sent_back::{held_for, send_back_detail, send_back_holds, unmerged_cause};
 use settle::Settle;
 use std::sync::Arc;
@@ -109,9 +114,13 @@ use waiting::{BranchCheck, Precheck};
 /// After a failure that is not the task's, or main moving twice, the gate tries again after
 /// this long.
 pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(30);
-/// Failures in a row that are not the task's, or rounds lost to main moving, before the entry
-/// is held and the overseer hears of it.
+/// Failures in a row that are not the task's (bounded non-task faults, [`failure::bounds_retries`]),
+/// or rounds lost to main moving, before the entry is held and the overseer hears of it.
 pub const HOLD_AFTER: u32 = 5;
+/// Tries of an entry or a batch on the same red main before the owner is told again that main
+/// itself fails the gate's checks. Baseline red main is never held as a task fault: it keeps
+/// waiting on main for its repair.
+pub const BASELINE_TELL_AFTER: u32 = HOLD_AFTER;
 /// Audits of one entry that may end without a verdict before the entry is held.
 pub const AUDIT_TRIES: u32 = 2;
 
@@ -149,6 +158,30 @@ pub async fn run_gate_with_control(
 /// main it was checked on. A store that cannot be read counts as off, as everywhere in the gate.
 pub(in crate::run) async fn pooled(ctx: &crate::run::RunCtx) -> bool {
     ctx.settings.gate_batch_size > 1 && !ctx.store.gate_parallel_off(ctx.run_id).await.unwrap_or(true)
+}
+
+/// Whether `w` can host the merge gate now: connected (it is live), not draining, with the `repo`
+/// tool, and, when the run has a sandbox plan, sandboxes ready for gate checkouts. This is the one
+/// predicate the gate scheduler and every capacity, flow and health view count workers by.
+pub(crate) fn gate_capable(w: &LiveWorker, sandboxed: bool) -> bool {
+    let caps = &w.capabilities;
+    // A worker whose disk is full takes no gate work: a check writes a checkout of its own.
+    !w.draining && !w.short_of_disk() && caps.tools.iter().any(|t| t == "repo") && (!sandboxed || sandboxes(Some(caps)))
+}
+
+/// The live workers that can host `settings`' merge gate now: gate-capable and not excluded.
+pub(crate) fn eligible_workers<'a>(
+    live: &'a [LiveWorker],
+    settings: &'a RunSettings,
+) -> impl Iterator<Item = &'a LiveWorker> + 'a {
+    let sandboxed = settings.sandbox.is_some();
+    let exclude = &settings.exclude_workers;
+    live.iter().filter(move |w| !exclude.contains(&w.id) && gate_capable(w, sandboxed))
+}
+
+/// How many live workers can host `settings`' merge gate now.
+pub(crate) fn eligible_count(live: &[LiveWorker], settings: &RunSettings) -> u32 {
+    u32::try_from(eligible_workers(live, settings).count()).unwrap_or(u32::MAX)
 }
 
 /// The merge gate of one run: compatibility serial driver ([`Gate::step`]) and the shared state
@@ -232,10 +265,21 @@ impl Gate {
         Ok(self.ctx.store.run_by_id(self.ctx.run_id).await?.is_some_and(|r| r.paused))
     }
 
-    /// The workers that can host the gate now: connected, not draining, with the repo tool,
-    /// minus those the run excludes.
+    /// The workers that can host the gate now: connected, not draining, with the repo tool (and,
+    /// when the run has a sandbox plan, ready gate sandboxes), minus those the run excludes.
     pub(super) fn eligible(&self) -> Vec<String> {
         self.exec.workers().into_iter().filter(|w| !self.ctx.settings.exclude_workers.contains(w)).collect()
+    }
+
+    /// Workers that may be asked to give back old gate checkouts: connected, not excluded by this
+    /// project, with the repo tool and guarded gate cleanup, also while draining or quarantined so
+    /// a disk-full worker can give back room before and during its repair.
+    pub(super) fn cleanup_eligible(&self) -> Vec<String> {
+        let exclude = &self.ctx.settings.exclude_workers;
+        let mut ids: Vec<String> = self.exec.tidied().into_iter().filter(|w| !exclude.contains(w)).collect();
+        ids.sort();
+        ids.dedup();
+        ids
     }
 
     /// Whether what `worker` has of the gate's goes on there: it can host the gate, or only went
@@ -327,7 +371,7 @@ impl Gate {
                  moves main.",
                 task.id
             );
-            self.committer.hold_entry(entry, task, &reason).await?;
+            self.committer.hold_entry(entry, task, move_cause_of(kind), &reason, Some(attempt_id)).await?;
             return Ok(Some(Step::Done));
         }
         if moves > 1 && (kind == MoveKind::External || serial) {
@@ -336,14 +380,16 @@ impl Gate {
         Ok(None)
     }
 
-    /// Holds an entry the gate could not check `failures` times in a row for a fault that is not
-    /// its task's, once that is [`HOLD_AFTER`]: each try costs a worker a whole round, and what
-    /// failed so often needs repair, not one more try. Its send-back budget is not charged.
+    /// Holds an entry that failed `failures` times in a row for a fault that is not its task's,
+    /// once that is [`HOLD_AFTER`]: each try costs a worker a whole round, and what failed so
+    /// often needs repair, not one more try. Its send-back budget is not charged.
     /// Returns whether it did.
-    pub(super) async fn hold_after_infra(
+    pub(super) async fn hold_after_fault(
         &self,
         entry: &GateRow,
         task: &TaskRow,
+        cause: &str,
+        attempt_id: Option<i64>,
         failures: u32,
         why: &str,
     ) -> Result<bool, GateError> {
@@ -355,8 +401,67 @@ impl Gate {
              finished and only has to pass the gate once the cause is repaired. The last time: {why}",
             task.id
         );
-        self.committer.hold_entry(entry, task, &reason).await?;
+        self.committer.hold_entry(entry, task, cause, &reason, attempt_id).await?;
         Ok(true)
+    }
+
+    /// Applies the retry bound to one superseded attempt with `cause`: holds the entry once its
+    /// consecutive non-task failure streak reaches [`HOLD_AFTER`] and returns whether it did.
+    /// Only causes that [`failure::bounds_retries`] counts are bounded; `baseline_red_main`, task
+    /// faults, packet faults and state changes leave the entry as it is. No task's send-back
+    /// budget is ever charged here.
+    pub(super) async fn hold_if_bounded(
+        &self,
+        entry: &GateRow,
+        task: &TaskRow,
+        cause: &str,
+        row: Option<&GateAttemptRow>,
+        why: &str,
+    ) -> Result<bool, GateError> {
+        if !failure::bounds_retries(cause) {
+            return Ok(false);
+        }
+        let failures = row.map_or(1, |r| r.failures);
+        self.hold_after_fault(entry, task, cause, row.map(|r| r.id), failures, why).await
+    }
+
+    /// How many attempts of `entry` ended with `baseline_red_main` on the same `main`: the streak
+    /// whose threshold tells the owner again that main itself needs repair.
+    pub(super) async fn baseline_tries(&self, entry: &GateRow, main: &str) -> Result<u32, GateError> {
+        let attempts = self.ctx.store.gate_attempts(entry.id).await?;
+        let tries = attempts
+            .iter()
+            .filter(|a| {
+                a.state == AttemptState::Superseded
+                    && a.cause == "baseline_red_main"
+                    && a.base_sha.as_deref() == Some(main)
+            })
+            .count();
+        Ok(u32::try_from(tries).unwrap_or(u32::MAX))
+    }
+
+    /// Tells the owner again, once [`BASELINE_TELL_AFTER`] tries on `base` ended in
+    /// `baseline_red_main`, that main itself fails the gate's checks (`scope` keeps entry and
+    /// batch notices apart). Never charges a task or holds its entry: the work keeps waiting on
+    /// main to be repaired.
+    pub(super) async fn tell_main_still_red(&self, subject: &str, scope: &str, base: &str, tries: u32, reason: &str) {
+        if tries < BASELINE_TELL_AFTER {
+            return;
+        }
+        let key = format!("baseline_stuck:{scope}:{base}");
+        if !self.note_fault(&key) {
+            return;
+        }
+        let title = "gate.baseline_red_main_stuck".to_owned();
+        self.event(Level::Warn, subject, title, reason.to_owned()).await;
+        self.escalate(
+            "gate",
+            format!(
+                "{subject}: main at {} still fails the gate's checks by itself after {tries} tries; the work waits \
+                 for main to be repaired. {reason}",
+                repo::short_commit(base)
+            ),
+        );
     }
 
     /// Runs settle while nothing is open, active or running (used by the scheduler and tests).
@@ -365,18 +470,18 @@ impl Gate {
     }
 }
 
+/// The cause stored on an attempt superseded because main moved.
+fn move_cause_of(kind: MoveKind) -> &'static str {
+    match kind {
+        MoveKind::Sibling => "main_moved_sibling",
+        MoveKind::External => "main_moved_external",
+    }
+}
+
 /// The cause and reason recorded on a superseded attempt whose main moved.
 pub(super) fn move_cause(kind: MoveKind, task_id: &str, new_main: &str) -> (&'static str, String) {
-    match kind {
-        MoveKind::Sibling => (
-            "main_moved_sibling",
-            format!("main moved to {} while the gate checked {task_id}", repo::short_commit(new_main)),
-        ),
-        MoveKind::External => (
-            "main_moved_external",
-            format!("main moved to {} while the gate checked {task_id}", repo::short_commit(new_main)),
-        ),
-    }
+    let cause = move_cause_of(kind);
+    (cause, format!("main moved to {} while the gate checked {task_id}", repo::short_commit(new_main)))
 }
 
 #[cfg(test)]

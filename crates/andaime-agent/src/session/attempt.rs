@@ -13,7 +13,7 @@ use crate::reply::{Bad, Reply};
 use crate::scheduler::Stream;
 use crate::slots::{Left, SchedulerSlots};
 use andaime_core::ChatRequest;
-use andaime_provider::{EventStream, ProviderError, SlotSource, estimate_prompt_tokens, estimate_text_tokens};
+use andaime_provider::{EventStream, ProviderError, SlotSource, estimate_prompt_tokens_for, estimate_text_tokens};
 use std::collections::VecDeque;
 use std::pin::pin;
 use std::sync::Arc;
@@ -92,7 +92,7 @@ impl Session {
         let Some(probe) = admitted(route, ctl).await else { return Tried::Stopped };
         let slots = Arc::new(self.slots_or_elsewhere(route, held, planned, probe, ctl));
         let asked = Asked::of(route, &req);
-        let taken_for = estimate_prompt_tokens(&req);
+        let taken_for = estimate_prompt_tokens_for(&req, route.provider.sends_reasoning());
         self.journal.streaming(Streaming::Started);
         let (started, queued) = self.wait_in_line(route, req, &slots, ctl).await;
         let is_stopped = |started: &Result<EventStream, ProviderError>| {
@@ -152,7 +152,7 @@ impl Session {
         if probe { slots } else { slots.unless_open(Arc::clone(&route.breaker)) }
     }
 
-    /// Sends the request, which first waits for its stream. Returns how it started, `None` after an
+    /// Sends the request, which first waits for its stream and its turn at the account. Returns how it started, `None` after an
     /// abort, and whether the agent is still shown as queued.
     ///
     /// In line it is queued, for half an hour when others have the bigger share: whoever looks at it
@@ -171,7 +171,7 @@ impl Session {
         loop {
             tokio::select! {
                 biased;
-                () = slots.given() => {
+                () = slots.gone() => {
                     queued = false;
                     self.journal.activity(Activity::Thinking { model: &route.model }).await;
                 }

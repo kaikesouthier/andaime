@@ -211,6 +211,24 @@ async fn names_that_resolve_to_private_or_own_addresses_are_refused_without_real
         let err = web.admit(&url(raw)).await.unwrap_err().message();
         assert!(err.contains(needle), "{raw}: {err}");
     }
+    // What a page the browser shows requests (a sub-frame's document, a script, an XHR/fetch)
+    // gets the same URL and address rules, without the main frame's pace at the host.
+    for (raw, needle) in [
+        ("http://foo.nip.io/", "resolves to 127.0.0.1"),
+        ("http://worker.test/", "address of this worker"),
+        ("http://127.0.0.1/", "local or private address"),
+        ("http://169.254.169.254/latest/meta-data/", "local or private address"),
+        ("file:///etc/passwd", "only http and https"),
+        ("http://user:pw@example.org/", "user name or password"),
+    ] {
+        let err = web.admit_resource(&url(raw)).await.unwrap_err().message();
+        assert!(err.contains(needle), "{raw}: {err}");
+    }
+    assert!(web.admit_resource(&url("http://public.test/")).await.is_ok());
+    let began = StdInstant::now();
+    assert!(web.admit_resource(&url("http://public.test/a")).await.is_ok());
+    assert!(web.admit_resource(&url("http://public.test/b")).await.is_ok());
+    assert!(began.elapsed() < Duration::from_millis(500), "resources take no turn at the host");
     // The tool path reports the same refusal before asking curl.
     let reg = Registry::with_web(settings.clone());
     let out = fetch(&reg, &ctx, "http://foo.nip.io/").await;

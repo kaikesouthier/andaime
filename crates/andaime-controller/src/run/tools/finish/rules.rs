@@ -6,7 +6,7 @@ use super::told::Reasons;
 use super::{Over, refused, unless};
 use crate::git::full_sha;
 use crate::run::prove::tool::{Tried, at_finish};
-use crate::run::prove::{doors, mend, wave};
+use crate::run::prove::{doors, mend, pleasing, wave};
 use crate::run::tools::closing;
 use crate::run::{RunCtx, reads, results, shape, undone};
 use andaime_store::{LeaseMode, TaskData};
@@ -23,6 +23,7 @@ impl Ending<'_> {
         broken.keep(unless(closing::emptied(ctx, task_id, sha).await?))?;
         broken.keep(unless(closing::heap(ctx, task_id, sha, changed).await?))?;
         broken.keep(unless(doors::asked_once(ctx, &self.task, sha, changed).await?))?;
+        broken.keep(unless(pleasing::asked_once(ctx, &self.task, sha, changed).await?))?;
         broken.keep(unless(undone::asked_once(ctx, task_id, sha).await?))?;
         broken.keep(unless(shape::stopped(ctx, task_id, sha, work.mode != LeaseMode::Serial).await?))?;
         Ok(broken)

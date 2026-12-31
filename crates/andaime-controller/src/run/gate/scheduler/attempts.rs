@@ -133,11 +133,15 @@ impl GateScheduler {
         }
         let worker = attempt.worker_id.clone().unwrap_or_default();
         if let Some((cause, reason)) = self.out_of_date(&attempt, &task, &worker).await? {
-            return self.gate.give_up(&attempt, cause, &reason).await;
+            let row = self.gate.give_up(&attempt, cause, &reason).await?;
+            self.gate.hold_if_bounded(&entry, &task, cause, row.as_ref(), &reason).await?;
+            return Ok(());
         }
         if hosts.full(&worker) {
             let reason = format!("worker {worker} already checks as many gate attempts as it may");
-            return self.gate.give_up(&attempt, "worker_conflict", &reason).await;
+            let row = self.gate.give_up(&attempt, "worker_conflict", &reason).await?;
+            self.gate.hold_if_bounded(&entry, &task, "worker_conflict", row.as_ref(), &reason).await?;
+            return Ok(());
         }
         if self.handles.len() >= hosts.most {
             return Ok(());

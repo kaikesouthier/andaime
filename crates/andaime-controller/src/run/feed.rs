@@ -56,7 +56,7 @@ pub async fn run_feeder(ctx: RunCtx, supervisor: Supervisor, replan: mpsc::Sende
     // Check at once on (re)start: in-memory requests were lost with the previous controller.
     let mut wait = Duration::ZERO;
     let mut feeder = Feeder {
-        limits: FlowLimits::for_settings(&ctx.settings),
+        limits: FlowLimits::for_run(&ctx),
         configured: configured_clusters(&ctx.settings),
         memory: Memory::default(),
         ctx,
@@ -142,13 +142,14 @@ impl Feeder {
         let gate_rows = self.gate_rows().await;
         let busy = self.supervisor.running();
         let working = self.supervisor.working_on();
+        let limits = FlowLimits::for_run(ctx);
         let mut snapshot = FlowSnapshot::snapshot(
             &tasks,
             &agents,
             &working,
             &busy,
             ctx.settings.lease_policy,
-            &self.limits,
+            &limits,
             &gate_rows,
             &self.configured,
             now_ms(),

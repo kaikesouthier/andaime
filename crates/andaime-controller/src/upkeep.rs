@@ -19,6 +19,8 @@ const EXEC_OFFLINE_DEADLINE: Duration = Duration::from_secs(6 * 3600);
 const EXEC_OFFLINE_DEADLINE_AFTER_START: Duration = Duration::from_secs(600);
 /// How often old history is pruned.
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+/// How often the owner's desk is swept for cards of runs that are no longer active.
+const DESK_TIDY_EVERY: Duration = Duration::from_secs(60);
 /// How often the store's statistics are looked at again. They are also taken at each start.
 const OPTIMIZE_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// The most gate cache entries one project keeps between prunes.
@@ -62,6 +64,22 @@ pub(super) struct Keep {
 impl Keep {
     pub(super) fn of(c: &ControllerSection) -> Self {
         Self { history: c.keep_history_days, output: c.keep_output_days, messages: c.keep_messages_days }
+    }
+}
+
+/// Takes the cards of runs that are no longer active off the owner's desk, until `shutdown`.
+pub(super) async fn desk_tidy_loop(store: Store, shutdown: CancellationToken) {
+    let mut tick = tokio::time::interval(DESK_TIDY_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => match crate::run::desk::close_stale_cards(&store).await {
+                Ok(0) => {}
+                Ok(cards) => tracing::info!(%cards, "took stale cards off the owner's desk"),
+                Err(e) => tracing::warn!(error = %e, "could not take stale cards off the owner's desk"),
+            },
+            () = shutdown.cancelled() => return,
+        }
     }
 }
 

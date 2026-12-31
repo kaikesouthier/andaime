@@ -80,6 +80,20 @@ async fn checkout_status_recover_doctor_and_clean_checkout_guard_agent_checkouts
     assert!(!w.tool.git_dir_for(&w.ctx.cwd.join(dir)).exists());
 }
 
+#[tokio::test]
+async fn a_finished_checkout_kept_only_by_a_crash_dump_is_removed() {
+    let w = local::world();
+    let (dir, branch) = ("agents/a/T-1", "task/T-1");
+    w.call(checkout(dir, branch)).await;
+    w.write(&format!("{dir}/.gitignore"), "node_modules/\n");
+    w.call(commit(dir, branch, "ignore")).await;
+    std::fs::write(w.ctx.cwd.join(dir).join("core.1234"), super::super::left_out::tests::elf(4, 1)).unwrap();
+    let done = w.call(json!({"action": "tidy_checkouts", "dirs": [dir], "min_age_secs": 0})).await;
+    assert_eq!(done["removed"], json!([dir]), "{done}");
+    assert!(!w.ctx.cwd.join(dir).exists(), "the dump was removed and then the clean checkout");
+    assert!(done["free_disk_mb"].as_u64().is_some(), "the answer says how much room is left: {done}");
+}
+
 /// 2,090 folders of finished tasks filled a worker's disk: nothing ever gave their room back.
 #[tokio::test]
 async fn finished_checkouts_go_and_unsaved_work_stays_without_what_can_be_made_again() {

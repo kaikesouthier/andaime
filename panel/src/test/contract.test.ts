@@ -77,6 +77,13 @@ describe('contract fixtures', () => {
     expect(fleet.workers.enrolled.map((w) => w.id)).toEqual(['w-01']);
     expect(fleet.workers.live.map((w) => w.id)).toEqual(['w-01']);
     expect(providers.accounts.map((a) => a.id)).toEqual(['deepseek']);
+    expect(providers.providers.map((p) => p.id)).toEqual(['deepseek']);
+    expect(providers.providers[0]?.send_reasoning).toBe(false);
+    expect(providers.providers[0]?.sends_reasoning).toBe(true);
+    expect(providers.providers[0]?.keys?.map((k) => [k.id, k.host, k.enabled, k.ready, k.sends_reasoning, k.limiter !== null])).toEqual([
+      ['k1', 'api.deepseek.com', true, true, true, true],
+      ['k2', 'api.deepseek.com', false, false, true, false],
+    ]);
     expect(network.profiles.map((p) => p.name)).toEqual(['builders', 'direct', 'offline']);
     expect(improve.playbooks.map((p) => p.name)).toEqual(['build-web']);
     expect(playbookText.name).toBe('build-web');

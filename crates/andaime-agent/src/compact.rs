@@ -31,17 +31,27 @@ pub(crate) const TRANSCRIPT_CHARS: usize = 120_000;
 /// Characters of the task the summarizer sees.
 const PACKET_CHARS: usize = 8000;
 
-/// Rough tokens of one message, its pictures included.
+/// Rough tokens of one message, its pictures included. Stored assistant reasoning is not counted,
+/// as it is not on the wire to a provider that does not replay it; see [`message_tokens_for`].
 #[must_use]
 pub fn message_tokens(m: &ChatMessage) -> u64 {
+    message_tokens_for(m, false)
+}
+
+/// Rough tokens of one message as the wire sends it to a route that replays assistant reasoning
+/// (`replays_reasoning`) or does not.
+#[must_use]
+pub(crate) fn message_tokens_for(m: &ChatMessage, replays_reasoning: bool) -> u64 {
     let (bytes, pictures) = match m {
         ChatMessage::User { content } => content.iter().fold((0, 0), |(bytes, pictures), p| match p {
             ContentPart::Text { text } => (bytes + text.len(), pictures),
             ContentPart::Image { .. } | ContentPart::Picture(_) => (bytes, pictures + 1),
         }),
-        ChatMessage::Assistant { text, tool_calls, .. } => {
+        ChatMessage::Assistant { reasoning, text, tool_calls } => {
             let calls = tool_calls.iter().map(|c| c.name.len() + c.arguments.len() + 16).sum::<usize>();
-            (text.as_deref().map_or(0, str::len) + calls, 0)
+            let kept = text.as_deref().is_some_and(|t| !t.is_empty()) || !tool_calls.is_empty();
+            let replayed = if replays_reasoning && kept { reasoning.as_deref().unwrap_or("").len() } else { 0 };
+            (text.as_deref().map_or(0, str::len) + calls + replayed, 0)
         }
         ChatMessage::Tool { content, pictures, .. } => (content.len(), pictures.len()),
     };
@@ -52,16 +62,16 @@ pub fn message_tokens(m: &ChatMessage) -> u64 {
 /// Where to split `live` so that about `keep_tokens` of the newest turns stay: the index of the
 /// first message kept. It always falls on an assistant message, so a kept turn never starts
 /// with orphaned tool results, and the last assistant turn is always kept. `0` means there is
-/// nothing worth dropping.
+/// nothing worth dropping. Reasoning counts in the size when the route `replays_reasoning`.
 #[must_use]
-pub(crate) fn split(live: &[ChatMessage], keep_tokens: u64) -> usize {
+pub(crate) fn split(live: &[ChatMessage], keep_tokens: u64, replays_reasoning: bool) -> usize {
     let Some(last_assistant) = live.iter().rposition(|m| matches!(m, ChatMessage::Assistant { .. })) else {
         return 0;
     };
     let mut kept = 0u64;
     let mut at = live.len();
     for (i, m) in live.iter().enumerate().rev() {
-        kept = kept.saturating_add(message_tokens(m));
+        kept = kept.saturating_add(message_tokens_for(m, replays_reasoning));
         if kept > keep_tokens {
             break;
         }
@@ -272,23 +282,58 @@ mod tests {
     #[test]
     fn the_split_keeps_the_newest_turns_and_lands_on_an_assistant() {
         let live = turns(10, 4000); // about 1000 tokens a turn
-        let at = split(&live, 3500);
+        let at = split(&live, 3500, false);
         assert!(matches!(live[at], ChatMessage::Assistant { .. }));
         assert_eq!(live.len() - at, 6, "three turns fit in 3500 tokens");
     }
 
     #[test]
+    fn replayed_reasoning_counts_in_the_split_and_the_empty_fallback_does_not() {
+        let mut live = turns(10, 4000);
+        for message in &mut live {
+            if let ChatMessage::Assistant { reasoning, .. } = message {
+                *reasoning = Some("r".repeat(4000));
+            }
+        }
+        let plain = split(&live, 3500, false);
+        let replayed = split(&live, 3500, true);
+        assert!(replayed > plain, "reasoning-heavy turns are larger on the wire: {plain} vs {replayed}");
+        assert_eq!(split(&live, 3500, false), plain, "non-replay routes keep the stored turns unchanged");
+        // The empty fallback the wire sends for a turn without reasoning adds no bytes.
+        let mut mixed = live.clone();
+        for message in &mut mixed {
+            if let ChatMessage::Assistant { reasoning, .. } = message {
+                *reasoning = None;
+            }
+        }
+        assert_eq!(split(&mixed, 3500, true), plain, "no stored reasoning: the empty string adds nothing");
+    }
+
+    #[test]
+    fn message_tokens_counts_reasoning_only_when_replayed() {
+        let with = ChatMessage::Assistant {
+            reasoning: Some("r".repeat(4000)),
+            text: Some("answer".into()),
+            tool_calls: Vec::new(),
+        };
+        assert!(message_tokens_for(&with, true) > message_tokens_for(&with, false));
+        assert_eq!(message_tokens(&with), message_tokens_for(&with, false));
+        let without = ChatMessage::Assistant { reasoning: None, text: Some("answer".into()), tool_calls: Vec::new() };
+        assert_eq!(message_tokens_for(&without, true), message_tokens_for(&without, false));
+    }
+
+    #[test]
     fn the_last_turn_is_kept_whatever_its_size() {
         let live = turns(3, 400_000);
-        assert_eq!(split(&live, 100), 4);
-        assert_eq!(split(&[], 100), 0);
-        assert_eq!(split(&[result("x", 10)], 100), 0, "no assistant turn: nothing to split");
+        assert_eq!(split(&live, 100, false), 4);
+        assert_eq!(split(&[], 100, false), 0);
+        assert_eq!(split(&[result("x", 10)], 100, false), 0, "no assistant turn: nothing to split");
     }
 
     #[test]
     fn a_short_conversation_has_nothing_to_drop() {
         let live = turns(2, 10);
-        assert_eq!(split(&live, 10_000), 0);
+        assert_eq!(split(&live, 10_000, false), 0);
     }
 
     #[test]
@@ -339,7 +384,7 @@ mod tests {
         let (packet, previous) = ("tarefa: página ✓ ".repeat(2000), "é".repeat(CHECKPOINT_CHARS));
         let most = transcript_room(85_000, &packet, Some(&previous));
         let req = request("m", &packet, Some(&previous), &turns(100, 7000), most, 2000);
-        let bytes = crate::reach::text_bytes(&req);
+        let bytes = crate::reach::text_bytes(&req, false);
         assert!((80_000..=85_000).contains(&bytes), "{bytes}");
     }
 

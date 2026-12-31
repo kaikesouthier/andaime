@@ -6,6 +6,48 @@ import type { Schema } from './check.ts';
 
 const MODEL_REF = { nullable: { object: { provider: str, model: str } } } as const;
 
+const LIMITER = {
+  nullable: {
+    object: {
+      provider: str,
+      in_use: num,
+      in_use_control: num,
+      max_concurrency: num,
+      reserve_for_control: num,
+      queued_control: num,
+      queued_bulk: num,
+      rps: num,
+      max_rps: num,
+      tpm_available: num,
+      max_tpm: num,
+      paused_ms: num,
+      requests: num,
+      rate_limited: num,
+      tokens_used: num,
+      bound: { nullable: { oneOf: ['concurrency', 'request_rate', 'tokens', 'paused'] } },
+      last_cut: { nullable: { object: { from_rps: num, to_rps: num, secs_ago: num } } },
+    },
+  },
+} as const;
+
+const KEY_VIEW = {
+  object: {
+    id: str,
+    api_key_env: { nullable: str },
+    host: str,
+    rate_scope: { oneOf: ['key', 'account'] },
+    billing_account: str,
+    streams: num,
+    weight: num,
+    enabled: bool,
+    ready: bool,
+    quarantined: bool,
+    in_use: num,
+    limiter: LIMITER,
+    sends_reasoning: bool,
+  },
+} as const;
+
 export const PROVIDERS_PAGE_SCHEMA = {
   object: {
     accounts: {
@@ -14,29 +56,7 @@ export const PROVIDERS_PAGE_SCHEMA = {
           id: str,
           providers: { array: str },
           burst: num,
-          limiter: {
-            nullable: {
-              object: {
-                provider: str,
-                in_use: num,
-                in_use_control: num,
-                max_concurrency: num,
-                reserve_for_control: num,
-                queued_control: num,
-                queued_bulk: num,
-                rps: num,
-                max_rps: num,
-                tpm_available: num,
-                max_tpm: num,
-                paused_ms: num,
-                requests: num,
-                rate_limited: num,
-                tokens_used: num,
-                bound: { nullable: { oneOf: ['concurrency', 'request_rate', 'tokens', 'paused'] } },
-                last_cut: { nullable: { object: { from_rps: num, to_rps: num, secs_ago: num } } },
-              },
-            },
-          },
+          limiter: LIMITER,
           pool: {
             nullable: {
               object: {
@@ -65,6 +85,9 @@ export const PROVIDERS_PAGE_SCHEMA = {
           context_window: num,
           max_tokens: num,
           breaker: { nullable: { object: { provider: str, open: bool, turns: num, bad: num } } },
+          send_reasoning: bool,
+          sends_reasoning: bool,
+          keys: { optional: { array: KEY_VIEW } },
         },
       },
     },

@@ -19,7 +19,8 @@
 //!
 //! A run that is done ([`super::done`]) starts nothing: no agent is placed or resumed and no
 //! loop runs, so nothing calls a provider. The panel still shows it, and its pause and stop
-//! still work. The same holds from the moment a running run is done: its own stop fires.
+//! still work. The same holds from the moment a running run is done: its own stop fires. What its
+//! tasks left on the workers is still cleared away ([`super::tidy`]).
 
 mod begin;
 mod loops;
@@ -226,8 +227,8 @@ impl Wired {
     /// The run, with its `loops` at work. It winds down when `shutdown` fires.
     fn run_until(self, shutdown: CancellationToken, loops: TaskTracker) -> Run {
         let Self { ctx, models, supervisor, gate_control, stop, .. } = self;
-        let (hub, sessions) = (Arc::clone(&ctx.hub), supervisor.clone());
-        let task = tokio::spawn(wind_down(hub, shutdown, stop, sessions, loops, Arc::clone(&models)));
+        let sessions = supervisor.clone();
+        let task = tokio::spawn(wind_down(ctx.clone(), shutdown, stop, sessions, loops, Arc::clone(&models)));
         Run { ctx, models, supervisor, gate_control, task }
     }
 }

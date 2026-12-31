@@ -230,6 +230,83 @@ describe('an Overview of which only the changes come', () => {
     expect(t.errors).toHaveLength(2);
     expect(t.messages).toHaveLength(1);
   });
+
+  it('keeps the last good Overview when a delta cannot be read, so later deltas still arrive', () => {
+    const t = connected();
+    t.last().h.message(whole);
+    t.last().h.message(changes('one', { elapsed_ms: 'soon' }));
+    expect(t.errors).toHaveLength(1);
+    expect(t.messages).toHaveLength(1);
+    const gate = { ...DEMO.gate, waiting: 7 };
+    t.last().h.message(changes('one', { gate }));
+    expect(t.messages).toHaveLength(2);
+    expect(t.messages[1]).toEqual({ type: 'overview', project: 'one', data: { ...DEMO, gate } });
+    // The refused change left no trace: a later valid value of the same field is read anew.
+    const elapsed_ms = DEMO.elapsed_ms + 5000;
+    t.last().h.message(changes('one', { elapsed_ms }));
+    expect(t.messages).toHaveLength(3);
+    expect(t.messages[2]).toEqual({ type: 'overview', project: 'one', data: { ...DEMO, gate, elapsed_ms } });
+    expect(t.errors).toHaveLength(1);
+  });
+
+  it('does not base changes on a whole Overview that could not be read', () => {
+    const t = connected();
+    const bad = JSON.stringify({ type: 'overview', project: 'one', data: { ...DEMO, demo: 'not a boolean' } });
+    t.last().h.message(bad);
+    t.last().h.message(changes('one', {}));
+    expect(t.errors).toHaveLength(2);
+    expect(t.messages).toEqual([]);
+    t.last().h.message(whole);
+    const elapsed_ms = DEMO.elapsed_ms + 2000;
+    t.last().h.message(changes('one', { elapsed_ms }));
+    expect(t.messages).toHaveLength(2);
+    expect(t.messages[1]).toEqual({ type: 'overview', project: 'one', data: { ...DEMO, elapsed_ms } });
+    // A refused whole does not replace a base that was good: later deltas still change it.
+    t.last().h.message(bad);
+    const gate = { ...DEMO.gate, waiting: 4 };
+    t.last().h.message(changes('one', { gate }));
+    expect(t.messages).toHaveLength(3);
+    expect(t.messages[2]).toEqual({ type: 'overview', project: 'one', data: { ...DEMO, elapsed_ms, gate } });
+    expect(t.errors).toHaveLength(3);
+  });
+
+  it('passes an error Overview on without making it the base later changes merge into', () => {
+    const t = connected();
+    t.last().h.message(whole);
+    t.last().h.message(JSON.stringify({ type: 'overview', project: 'one', data: { error: 'locked' } }));
+    expect(t.messages[1]).toEqual({ type: 'overview', project: 'one', data: { error: 'locked' } });
+    const elapsed_ms = DEMO.elapsed_ms + 2000;
+    t.last().h.message(changes('one', { elapsed_ms }));
+    expect(t.messages).toHaveLength(3);
+    expect(t.messages[2]).toEqual({ type: 'overview', project: 'one', data: { ...DEMO, elapsed_ms } });
+    expect(t.errors).toEqual([]);
+  });
+
+  it('does not let an error Overview stand in for a missing base', () => {
+    const t = connected();
+    t.last().h.message(JSON.stringify({ type: 'overview', project: 'one', data: { error: 'locked' } }));
+    t.last().h.message(changes('one', {}));
+    expect(t.errors).toHaveLength(1);
+    expect(t.messages).toHaveLength(1);
+    t.last().h.message(whole);
+    const elapsed_ms = DEMO.elapsed_ms + 3000;
+    t.last().h.message(changes('one', { elapsed_ms }));
+    expect(t.messages).toHaveLength(3);
+    expect(t.messages[2]).toEqual({ type: 'overview', project: 'one', data: { ...DEMO, elapsed_ms } });
+    expect(t.errors).toHaveLength(1);
+  });
+
+  it('keeps the last good Overview when changes would turn it into an error body', () => {
+    const t = connected();
+    t.last().h.message(whole);
+    t.last().h.message(changes('one', { error: 'locked' }));
+    expect(t.errors).toHaveLength(1);
+    expect(t.messages).toHaveLength(1);
+    const elapsed_ms = DEMO.elapsed_ms + 4000;
+    t.last().h.message(changes('one', { elapsed_ms }));
+    expect(t.messages).toHaveLength(2);
+    expect(t.messages[1]).toEqual({ type: 'overview', project: 'one', data: { ...DEMO, elapsed_ms } });
+  });
 });
 
 describe('the browser’s socket', () => {

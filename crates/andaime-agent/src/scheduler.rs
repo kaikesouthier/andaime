@@ -38,6 +38,10 @@ use tokio::time::Instant;
 pub enum Priority {
     /// The overseer and the masters: the agents that keep the machine running.
     Control,
+    /// Urgent work for a goal of the project that does not work. The machine finds that out itself: nobody can ask
+    /// for it.
+    #[serde(skip_deserializing)]
+    Goal,
     /// A task others depend on.
     Path,
     /// Everything else.
@@ -47,22 +51,24 @@ pub enum Priority {
 }
 
 impl Priority {
-    /// The rank, 0 (control) to 3 (improve).
+    /// The rank, 0 (control) to 4 (improve).
     #[must_use]
     pub fn rank(self) -> u32 {
         match self {
             Self::Control => 0,
-            Self::Path => 1,
-            Self::Normal => 2,
-            Self::Improve => 3,
+            Self::Goal => 1,
+            Self::Path => 2,
+            Self::Normal => 3,
+            Self::Improve => 4,
         }
     }
 
     fn from_rank(rank: u32) -> Self {
         match rank {
             0 => Self::Control,
-            1 => Self::Path,
-            2 => Self::Normal,
+            1 => Self::Goal,
+            2 => Self::Path,
+            3 => Self::Normal,
             _ => Self::Improve,
         }
     }

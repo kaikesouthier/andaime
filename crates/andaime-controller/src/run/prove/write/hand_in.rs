@@ -81,13 +81,39 @@ pub(crate) async fn hand_in(
         return look::hand_in(link, ctx, (caller, exec_id), task, blocked).await;
     }
     if let Some(reason) = blocked {
-        return end_without(ctx, caller, task, reason).await;
+        return match would_be_lost(ctx, task).await? {
+            Some(why) => Ok(HandIn::Refused(why)),
+            None => end_without(ctx, caller, task, reason).await,
+        };
     }
     match hand_in_draft(link, ctx, (caller, exec_id), task).await {
         Ok(done) => Ok(done),
         Err(Stop::Tell(why)) => Ok(HandIn::Refused(why)),
         Err(Stop::Store(error)) => Err(error),
     }
+}
+
+/// What a writer is told once who wants to give a good test back.
+///
+/// Seen live: of 130 tasks that brought no test in four days, 74 had one that noticed every wrong product. Often its
+/// reader had said that the product does not have something yet, and the writer took that for the end of it.
+async fn would_be_lost(ctx: &RunCtx, task: &TaskRow) -> Result<Option<String>, StoreError> {
+    let before = tried(ctx, &task.id).await?;
+    if before.digest.is_empty() || before.changed == Some(false) || before.warned {
+        return Ok(None);
+    }
+    let asked = match before.asked.last() {
+        Some(asked) => format!("Its reader asked for this last:\n- {asked}\n\n"),
+        None => String::new(),
+    };
+    remember(ctx, &task.id, &Tried { warned: true, ..before }).await?;
+    Ok(Some(format!(
+        "the test you made is good: it noticed every wrong product. Given back it does not count, and the outcome goes on \
+         without it.\n\n{asked}That the product does not have something yet is no fault of a test: \
+         builders work until it passes. Where its reader is mistaken, leave the test as it is, call `finish` as done, \
+         and say why in `done`: whoever reads it next gets your words. Only if the outcome cannot be tested as it is \
+         worded, or the test that was there before is the right one, call `finish` with `blocked` once more."
+    )))
 }
 
 async fn hand_in_draft(
@@ -193,7 +219,8 @@ async fn approved(
         )
     });
     Err(Stop::Tell(format!(
-        "another agent read the test and sends it back:\n{list}\n{seen}\nMend that, call `{TRY_TEST}`, then finish again."
+        "another agent read the test and sends it back:\n{list}\n{seen}\nMend that, call `{TRY_TEST}`, then finish again. \
+         Where a reason is mistaken, leave the test as it is there and say why in `done`: whoever reads it next gets that."
     )))
 }
 

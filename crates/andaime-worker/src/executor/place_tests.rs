@@ -69,6 +69,22 @@ async fn sandboxed_file_tools_stay_in_the_agents_folder() {
     }
 }
 
+/// A long call marks its container used when it ends, not when it began: the idle hour counts
+/// from then.
+#[tokio::test]
+async fn a_call_ending_marks_its_sandbox_used_again() {
+    use crate::sandbox::AGENT_IDLE;
+    let dir = tempfile::tempdir().unwrap();
+    let ex = agents(dir.path());
+    let sb = ex.sandboxes();
+    let old = tokio::time::Instant::now() - AGENT_IDLE * 2;
+    sb.set_used_at("a", old);
+    let out = run_new(&ex, sandboxed("s_used", "read", json!({"path": "T-1/notes.txt"}), None)).await;
+    assert!(!out.is_error, "{}", out.content);
+    let at = sb.used_at("a").expect("the call's end recorded");
+    assert!(at > old && at.elapsed() < AGENT_IDLE, "the idle hour counts from the call's end");
+}
+
 #[tokio::test]
 async fn a_bad_sandbox_runs_nothing() {
     let dir = tempfile::tempdir().unwrap();

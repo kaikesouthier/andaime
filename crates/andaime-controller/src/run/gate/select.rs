@@ -100,7 +100,7 @@ fn bump_priority(priority: Priority) -> Priority {
     match priority {
         Priority::Improve => Priority::Normal,
         Priority::Normal => Priority::Path,
-        Priority::Path | Priority::Control => Priority::Control,
+        Priority::Path | Priority::Goal | Priority::Control => Priority::Control,
     }
 }
 

@@ -160,3 +160,22 @@ async fn every_request_logs_one_line_with_its_waits_and_its_tokens() {
         ]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_line_tells_what_came_and_how_long_it_was_silent_at_the_end() {
+    let lines = Lines::default();
+    let _logging = tracing::subscriber::set_default(lines.clone());
+    let _second = tracing::Dispatch::new(Lines::default());
+    let came = [
+        StreamEvent::ReasoningDelta { text: "hmm".into() },
+        StreamEvent::ToolCallStart { index: 0, id: "c1".into(), name: "write".into() },
+        StreamEvent::ToolCallArgsDelta { index: 0, delta: r#"{"a"#.into() },
+    ];
+    let dies = async {
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        Err(ProviderError::Incomplete)
+    };
+    let events = futures::stream::iter(came.map(Ok)).chain(futures::stream::once(dies)).boxed();
+    let _: Vec<_> = crate::RequestTrace::new("p", "m").follow(events).collect().await;
+    assert_eq!(lines.take(&["thought_bytes", "written_bytes", "silent_ms"]), [["3", "3", "100000"]]);
+}

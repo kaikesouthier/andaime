@@ -42,6 +42,7 @@ impl<'a> Git<'a> {
         if current.trim() != branch {
             return Err(format!("the checkout is on `{}`, not `{branch}`", current.trim()));
         }
+        let open = self.conflicts(&co).await?;
         let left_out = self.leave_out(&co).await?;
         self.ok(&co, &left_out.add().iter().map(String::as_str).collect::<Vec<_>>()).await?;
         // Conflict markers only: whitespace errors are not reported unless the files' own
@@ -56,6 +57,7 @@ impl<'a> Git<'a> {
         let markers: Vec<&str> =
             check.stdout.lines().filter(|l| l.contains("conflict marker")).map(str::trim).collect();
         if !markers.is_empty() {
+            self.reopen(&co, &open).await?;
             return Err(format!("conflict markers are still in the files:\n{}", markers.join("\n")));
         }
         let staged = !self.run(&co, &["diff", "--cached", "--quiet"], "").await?.ok;
@@ -122,16 +124,41 @@ impl<'a> Git<'a> {
                 "clean": info.clean, "conflicts": [],
             }));
         }
-        match self.merge_with(&co, &["--no-edit", "--no-verify", &theirs]).await? {
-            Merged::Done => {
-                let (info, _) = self.work_info(&co).await?;
-                Ok(json!({
-                    "merged": true, "head": info.head, "tree": info.tree, "clean": info.clean, "conflicts": [],
-                }))
+        // Git begins no merge while another one is open. Seen live: agents at the conflicts of one were told after each
+        // restart that bringing in their own branch had failed, which had nothing new.
+        if co.git.join("MERGE_HEAD").exists() {
+            let conflicts = self.conflicts(&co).await?;
+            if !conflicts.is_empty() {
+                return Ok(json!({"merged": false, "conflicts": conflicts}));
             }
+            if self.is_ancestor(&co, &theirs, "HEAD").await? {
+                return self.brought_in(&co).await;
+            }
+        }
+        match self.merge_with(&co, &["--no-edit", "--no-verify", &theirs]).await? {
+            Merged::Done => self.brought_in(&co).await,
             Merged::Conflicts(conflicts) => Ok(json!({"merged": false, "conflicts": conflicts})),
             Merged::Failed(why) => Err(format!("git merge failed: {why}")),
         }
+    }
+
+    /// The answer of a `sync` after which the checkout has all of the other branch.
+    async fn brought_in(&self, co: &Checkout) -> Result<Value, String> {
+        let (info, _) = self.work_info(co).await?;
+        Ok(json!({"merged": true, "head": info.head, "tree": info.tree, "clean": info.clean, "conflicts": []}))
+    }
+
+    /// Has Git count the conflicts in `files` as open again, which adding them had settled. The files stay as they are.
+    ///
+    /// Seen live: an agent's work was to be saved while it was at a conflict. That was refused for the markers, and from
+    /// then on every merge failed over one that was open and had no conflicts.
+    async fn reopen(&self, co: &Checkout, files: &[String]) -> Result<(), String> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let args: Vec<&str> =
+            ["update-index", "--unresolve"].into_iter().chain(files.iter().map(String::as_str)).collect();
+        self.ok(co, &args).await.map(drop)
     }
 
     pub(super) async fn conflicts(&self, co: &Checkout) -> Result<Vec<String>, String> {

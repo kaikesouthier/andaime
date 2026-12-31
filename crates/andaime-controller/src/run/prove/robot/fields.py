@@ -87,3 +87,15 @@ class Form:
 
     def button(self, words):
         return next((b for b in self.buttons if re.search(words, b[0], re.I)), None)
+
+    def speaks_of(self, what):
+        """Whether it is about the thing `what`, such as an id: that stands in one of its fields, its address or its words."""
+        whole = re.compile(r"(?<![\w-])" + re.escape(what) + r"(?![\w-])", re.I)
+        said = [unquote(self.action), self.around, *(f.value for f in self.fields)]
+        said += [part for button in self.buttons for part in button if part]
+        return any(whole.search(text) for text in said)
+
+    def sends(self):
+        """Where it goes and what goes along unseen, without what is only for the browser: that tells like forms apart."""
+        unseen = [(f.name, f.value) for f in self.fields if f.type == "hidden" and not SECRET.search(f.name)]
+        return [("the address", self.action), *((n, v) for n, v in unseen if not re.search("csrf|nonce", n, re.I))]

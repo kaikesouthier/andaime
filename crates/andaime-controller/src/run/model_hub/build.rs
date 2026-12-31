@@ -26,7 +26,8 @@ impl ModelHub {
     /// billing account for explicit pools); a missing one gets a new one.
     ///
     /// # Errors
-    /// An account's limits are invalid.
+    /// An account's limits are invalid, or a provider's built keys disagree on reasoning
+    /// pass-back.
     pub fn new(
         config: &Config,
         env: &Env,
@@ -51,7 +52,7 @@ impl ModelHub {
                     continue;
                 }
                 let api_key = key.and_then(|(_, value)| value).map(Secret::new);
-                match OpenAiClient::new(OpenAiConfig { api_key, ..OpenAiConfig::new(id.clone(), base_url) }) {
+                match OpenAiClient::new(openai_config(id, base_url, api_key, p)) {
                     Ok(client) => {
                         clients.insert((id.clone(), "default".to_owned()), sending(client));
                     }
@@ -81,10 +82,7 @@ impl ModelHub {
                     continue;
                 };
                 let api_key = Some(Secret::new(value));
-                let client = match OpenAiClient::new(OpenAiConfig {
-                    api_key,
-                    ..OpenAiConfig::new(id.clone(), base_url)
-                }) {
+                let client = match OpenAiClient::new(openai_config(id, base_url, api_key, p)) {
                     Ok(client) => client,
                     Err(error) => {
                         tracing::warn!(provider = %id, key = %key.id, error = %error, "the provider key could not be built: skipped");
@@ -115,7 +113,8 @@ impl ModelHub {
     /// `config` without a client are left out. For tests and for clients other than the OpenAI one.
     ///
     /// # Errors
-    /// An account's limits are invalid.
+    /// An account's limits are invalid, or a provider's built keys disagree on reasoning
+    /// pass-back.
     pub fn with_clients(
         config: &Config,
         clients: BTreeMap<String, Arc<dyn Provider>>,
@@ -145,7 +144,8 @@ impl ModelHub {
     /// id)`. Legacy providers use the synthesized key id `"default"`.
     ///
     /// # Errors
-    /// An account's or key's limits are invalid.
+    /// An account's or key's limits are invalid, or a provider's built keys disagree on
+    /// reasoning pass-back.
     pub fn with_pool_clients(
         config: &Config,
         clients: &BTreeMap<(String, String), Arc<dyn Provider>>,
@@ -176,6 +176,13 @@ impl ModelHub {
         }
         Ok(Arc::new(hub))
     }
+}
+
+/// The OpenAI client configuration for one provider (or key): `api_key` and the endpoint are
+/// resolved from its environment, `send_reasoning` from the provider and its endpoint.
+fn openai_config(id: &str, base_url: String, api_key: Option<Secret>, p: &ProviderSection) -> OpenAiConfig {
+    let send_reasoning = p.sends_reasoning(&base_url);
+    OpenAiConfig { api_key, send_reasoning, ..OpenAiConfig::new(id, base_url) }
 }
 
 /// A key of a pool, with its client and the limiter it goes through.
@@ -252,7 +259,7 @@ impl<'a> Parts<'a> {
         }
         let (scheduler, streams) = pool_streams(id, p.rate_scope, &keys);
         let budget = Arc::clone(&self.budget);
-        let pool = Arc::new(PooledProvider::new(id.to_owned(), p.lane, keys, budget, p.max_tokens, MAX_ATTEMPTS));
+        let pool = Arc::new(PooledProvider::new(id.to_owned(), p.lane, keys, budget, p.max_tokens, MAX_ATTEMPTS)?);
         self.schedule_pool(&scheduler, streams);
         self.add(id, p, Arc::clone(&pool) as Arc<dyn Provider>, scheduler);
         self.key_pools.insert(id.to_owned(), pool);
@@ -275,6 +282,8 @@ impl<'a> Parts<'a> {
     }
 
     /// The client of a provider without keys behind its purse, its limiter and, if it has one, its budget.
+    /// The purse is the outer layer so a known-unpaid or refused account is refused before a
+    /// limiter token or scheduler stream is spent.
     fn within_limits(
         &mut self,
         id: &str,
@@ -282,20 +291,19 @@ impl<'a> Parts<'a> {
         client: Arc<dyn Provider>,
         limiter: Arc<Limiter>,
     ) -> Arc<dyn Provider> {
-        let purse = Purse::new(id, None, &self.budget);
+        let account = p.account_id(id);
+        let purse = Purse::new(id, None, account, &self.budget);
         self.purses.push(Arc::clone(&purse));
-        let client = Arc::new(Paying { inner: client, purse });
-        let limited = LimitedProvider::new(client, limiter, p.lane, MAX_ATTEMPTS)
-            .with_usage_sink(Arc::clone(&self.budget) as Arc<dyn UsageSink>);
-        if self.budget.is_budgeted(id) {
-            Arc::new(BudgetedProvider {
-                inner: Arc::new(limited),
-                budget: Arc::clone(&self.budget),
-                max_tokens: p.max_tokens,
-            })
+        let limited: Arc<dyn Provider> = Arc::new(
+            LimitedProvider::new(client, limiter, p.lane, MAX_ATTEMPTS)
+                .with_usage_sink(Arc::clone(&self.budget) as Arc<dyn UsageSink>),
+        );
+        let inner: Arc<dyn Provider> = if self.budget.is_budgeted(id) {
+            Arc::new(BudgetedProvider { inner: limited, budget: Arc::clone(&self.budget), max_tokens: p.max_tokens })
         } else {
-            Arc::new(limited)
-        }
+            limited
+        };
+        Arc::new(Paying { inner, purse })
     }
 
     /// The enabled keys of a provider that have a client.

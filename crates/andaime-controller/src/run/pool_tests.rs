@@ -1,6 +1,84 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[tokio::test]
+async fn scaling_holds_the_hub_placement_lock_from_room_snapshot_to_apply() {
+    use super::PoolBalancer;
+    use crate::run::host::{LinkError, WorkerLink};
+    use crate::run::scale::PoolSettings;
+    use crate::run::supervisor::Supervisor;
+    use crate::run::testkit::Kit;
+    use andaime_core::ToolOutput;
+    use andaime_proto::Sandbox;
+    use andaime_store::NewExec;
+    use futures::stream::BoxStream;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use tokio_util::sync::CancellationToken;
+
+    struct TwoWorkers;
+    #[async_trait::async_trait]
+    impl WorkerLink for TwoWorkers {
+        fn online(&self) -> Vec<String> {
+            vec!["w-1".into(), "w-2".into()]
+        }
+        async fn run(
+            &self,
+            _exec: NewExec,
+            _sandbox: Option<Sandbox>,
+            _cancel: &CancellationToken,
+        ) -> Result<ToolOutput, LinkError> {
+            Err(LinkError::Cancelled)
+        }
+        fn changes(&self) -> BoxStream<'static, ()> {
+            Box::pin(futures::stream::pending())
+        }
+    }
+
+    let kit = Kit::new().await;
+    let mut settings = (*kit.ctx.settings).clone();
+    settings.clusters.retain(|c| c.id == "core");
+    settings.clusters[0].agents = 1;
+    settings.pool =
+        PoolSettings { autoscale: true, max_extra: 2, max_extra_per_cluster: 2, step: 1, ..PoolSettings::default() };
+    let mut ctx = kit.ctx.clone();
+    ctx.settings = Arc::new(settings);
+    let link: Arc<dyn WorkerLink> = Arc::new(TwoWorkers);
+    let supervisor = Supervisor::new(ctx.clone(), link, Vec::new());
+    supervisor.ensure_agents().await.unwrap();
+    supervisor.place().await.unwrap();
+    // `builder-01` takes w-1; w-2 is the run's one free worker slot.
+    assert_eq!(ctx.store.agent("builder-01").await.unwrap().unwrap().worker_id.as_deref(), Some("w-1"));
+    kit.add_task("Build A").await;
+    kit.add_task("Build B").await;
+
+    let balancer = PoolBalancer::new(ctx.clone(), supervisor.clone(), Duration::from_secs(30)).with_rebalance(false);
+    // Another run holding the placement lock must keep this run from even taking the
+    // worker-room snapshot and creating the extra until it lets go.
+    let held = ctx.hub.placing().await;
+    let pass = {
+        let balancer = balancer.clone();
+        tokio::spawn(async move { balancer.pass_at(Instant::now()).await })
+    };
+    for _ in 0..50 {
+        assert!(
+            ctx.store.agents(ctx.run_id).await.unwrap().len() <= 1,
+            "an extra was created while another run held the placement lock"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    drop(held);
+    let outcome = tokio::time::timeout(Duration::from_secs(5), pass).await.expect("no deadlock").unwrap().unwrap();
+    let scale = outcome.scale.expect("the scale is due");
+    assert_eq!(scale.created.len(), 1, "{scale:?}");
+    let agents = ctx.store.agents(ctx.run_id).await.unwrap();
+    assert_eq!(agents.len(), 2);
+    let extra = agents.iter().find(|a| a.id != "builder-01").unwrap();
+    assert_eq!(extra.worker_id.as_deref(), Some("w-2"), "the extra takes the free worker slot");
+    ctx.shutdown.cancel();
+    supervisor.stop_all().await;
+}
+
 fn demand(cluster: &str, configured: u32, movable: u32, runnable: u32) -> ClusterDemand {
     ClusterDemand {
         cluster: cluster.into(),

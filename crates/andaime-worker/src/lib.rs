@@ -8,10 +8,11 @@
 //!
 //! An agent's calls, and the merge gate's checks, may run in their own Docker sandbox
 //! ([`sandbox`]). The containers are removed when the worker drains, one at a time on
-//! `RemoveSandbox`, and all of them (with whatever still runs in them) when the worker starts and
-//! when it stops. The worker builds the image they run by itself, and brings every sandbox the
-//! tools its repository declares. When what its sandboxes can do changes, it tells the controller
-//! ([`WorkerMsg::Capabilities`]).
+//! `RemoveSandbox`, after a while without a call (a gate checkout's after 10 minutes, an agent's
+//! after an hour, the agent's folder staying), and all of them (with whatever still runs in them)
+//! when the worker starts and when it stops. The worker builds the image they run by itself, and
+//! brings every sandbox the tools its repository declares. When what its sandboxes can do
+//! changes, it tells the controller ([`WorkerMsg::Capabilities`]).
 //!
 //! Commands of a project that has services with a hidden key reach them through the worker's relay
 //! ([`services`]).
@@ -23,6 +24,8 @@ mod calls;
 pub mod caps;
 mod channel;
 mod config;
+pub(crate) mod disk;
+mod disk_care;
 mod docker;
 mod docker_api;
 #[cfg(test)]
@@ -186,10 +189,13 @@ pub async fn run_with(cfg: WorkerConfig, updates: UpdateSetup, shutdown: Cancell
 
 /// The relay to the services with a hidden key, and what runs the calls that may use them.
 fn executor_of(cfg: &WorkerConfig) -> Result<(Arc<Relay>, Arc<Executor>), WorkerError> {
-    let repo = repo::RepoTool::new(&cfg.data_dir, &cfg.workspace, &cfg.controller)
-        .map_err(|e| WorkerError::Config(format!("cannot prepare the repo tool in {}: {e}", cfg.data_dir.display())))?;
+    let repo = Arc::new(repo::RepoTool::new(&cfg.data_dir, &cfg.workspace, &cfg.controller).map_err(|e| {
+        WorkerError::Config(format!("cannot prepare the repo tool in {}: {e}", cfg.data_dir.display()))
+    })?);
     let relay = Relay::new(&cfg.controller, cfg.services_port, &cfg.data_dir);
-    let executor = Executor::with_tools(&cfg.data_dir, &cfg.workspace, vec![Arc::new(repo)])?
+    let extra: Vec<Arc<dyn andaime_tools::Tool>> = vec![Arc::clone(&repo) as Arc<dyn andaime_tools::Tool>];
+    let executor = Executor::with_tools(&cfg.data_dir, &cfg.workspace, extra)?
+        .with_repo_tool(repo)
         .with_sandboxes(SandboxSettings::new(&cfg.name))
         .with_relay(Arc::clone(&relay));
     Ok((relay, Arc::new(executor)))
@@ -230,6 +236,11 @@ async fn serve(
         async move { stop.run_until_cancelled(keep_sandboxes(shared.executor.sandboxes(), &shared.sandboxes)).await }
             .in_current_span()
     });
+    let housekeeper = tokio::spawn({
+        let (executor, stop) = (Arc::clone(&shared.executor), shutdown.clone());
+        async move { stop.run_until_cancelled(disk_care::keep_disk(executor, disk_care::HYGIENE_EVERY)).await }
+            .in_current_span()
+    });
     // The session a renewal ended stays open until the next one is welcomed, so the
     // controller sees one connection replace the other rather than the worker going away.
     let mut handover = None;
@@ -239,6 +250,7 @@ async fn serve(
     shared.relay.close().await;
     restorer.abort();
     keeper.abort();
+    housekeeper.abort();
     reset_sandboxes(&shared.executor, false).await;
     tracing::info!("worker stopped");
 }
