@@ -235,7 +235,7 @@ impl Need<'_> {
     }
 
     /// What to say when no route can take the request, for the reasons in `unfit`.
-    fn unmet(&self, unfit: &[Unfit]) -> ProviderError {
+    fn unmet(unfit: &[Unfit]) -> ProviderError {
         if unfit.iter().all(|why| matches!(why, Unfit::Blind)) {
             return ProviderError::Capability(
                 "no route for this role accepts images (set accepts_images = true on a provider)".into(),
@@ -273,5 +273,5 @@ fn eligible(candidates: Vec<ModelRoute>, need: &Need<'_>) -> Result<Vec<PlannedR
             Err(why) => unfit.push(why),
         }
     }
-    if eligible.is_empty() { Err(need.unmet(&unfit)) } else { Ok(eligible) }
+    if eligible.is_empty() { Err(Need::unmet(&unfit)) } else { Ok(eligible) }
 }

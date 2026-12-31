@@ -755,7 +755,7 @@ async fn a_402_inside_a_stream_marks_the_key_unpaid() {
     let route = m.routes(ModelRole::Worker).unwrap().main;
     let stream = route.provider.stream(simple_req(), CancellationToken::new()).await.unwrap();
     let events: Vec<_> = stream.collect().await;
-    assert!(events.iter().any(|e| e.is_err()), "the post-output error reached the caller");
+    assert!(events.iter().any(Result::is_err), "the post-output error reached the caller");
     assert_eq!(k2.calls(), 0, "a post-output failure is not retried on another key");
     let s1 = &m.key_statuses()[0];
     assert_eq!((s1.state, s1.attempts), (KeyState::Unpaid, 1));

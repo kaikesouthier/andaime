@@ -26,8 +26,8 @@ fn a_version_24_store_gains_usage_by_key_with_its_day_backfilled() {
     assert_eq!(
         rows,
         [
-            ("2026-12-18".into(), "deepseek".into(), "".into(), "".into(), "deepseek-flash".into(), 3),
-            ("2026-12-18".into(), "driftwood".into(), "".into(), "".into(), "qwen".into(), 40),
+            ("2026-12-18".into(), "deepseek".into(), String::new(), String::new(), "deepseek-flash".into(), 3),
+            ("2026-12-18".into(), "driftwood".into(), String::new(), String::new(), "qwen".into(), 40),
         ],
         "the legacy day is kept under an empty key and account, to be read through the provider's account"
     );

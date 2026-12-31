@@ -125,14 +125,14 @@ async fn short_of_disk_workers_take_no_new_agent_until_their_disk_has_room() {
     add_agent(&store, run_id, "builder-02").await;
     add_agent(&store, run_id, "builder-03").await;
     let hub = Arc::clone(&sup.inner.ctx.hub);
-    let _w1 = hub.attach_with_load("w-1", caps(), short.clone());
-    let _w2 = hub.attach_with_load("w-2", caps(), healthy.clone());
+    let _w1 = hub.attach_with_load("w-1", caps(), short);
+    let _w2 = hub.attach_with_load("w-2", caps(), healthy);
     sup.place().await.unwrap();
     assert_eq!(store.agent("builder-02").await.unwrap().unwrap().worker_id.as_deref(), Some("w-2"));
     assert_eq!(store.agent("builder-03").await.unwrap().unwrap().worker_id.as_deref(), Some("w-2"));
 
     // Now every worker is short of disk: an unplaced agent waits instead of being placed on one.
-    let _w2 = hub.attach_with_load("w-2", caps(), short.clone());
+    let _w2 = hub.attach_with_load("w-2", caps(), short);
     add_agent(&store, run_id, "builder-04").await;
     sup.place().await.unwrap();
     assert_eq!(store.agent("builder-04").await.unwrap().unwrap().worker_id, None, "it waits for room on a disk");

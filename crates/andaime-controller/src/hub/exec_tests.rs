@@ -108,6 +108,14 @@ async fn an_agents_exec_goes_out_with_its_sandbox_every_time_and_the_owners_with
 
 #[tokio::test]
 async fn tidying_and_guarded_cleanup_reach_a_quarantined_worker_while_other_work_waits() {
+    fn received(rx: &mut mpsc::Receiver<ControllerMsg>) -> Option<String> {
+        while let Ok(msg) = rx.try_recv() {
+            if let ControllerMsg::Exec { input, .. } = msg {
+                return Some(input["action"].as_str().unwrap_or_default().to_owned());
+            }
+        }
+        None
+    }
     let dir = tempfile::tempdir().unwrap();
     let (hub, id) = hub_with_worker(dir.path()).await;
     let mut rx = hub.attach(
@@ -123,14 +131,6 @@ async fn tidying_and_guarded_cleanup_reach_a_quarantined_worker_while_other_work
     hub.record_worker_fault(&id, "git_unreadable", true, "gate", "broken reflog").await;
     hub.record_worker_fault(&id, "checkout_corrupt", true, "builder-01", "no usable git directory").await;
     assert!(hub.worker_quarantined(&id).await, "two hard faults quarantine it");
-    fn received(rx: &mut mpsc::Receiver<ControllerMsg>) -> Option<String> {
-        while let Ok(msg) = rx.try_recv() {
-            if let ControllerMsg::Exec { input, .. } = msg {
-                return Some(input["action"].as_str().unwrap_or_default().to_owned());
-            }
-        }
-        None
-    }
     let tidy = NewExec {
         id: Some("tidy.1".into()),
         worker_id: id.clone(),

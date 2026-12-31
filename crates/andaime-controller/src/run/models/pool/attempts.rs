@@ -121,7 +121,7 @@ impl PooledProvider {
         }
         if let Some(status @ 401..=403) = error.status() {
             if status != 402 {
-                self.quarantine(slot, error);
+                Self::quarantine(slot, error);
             }
             return self.with_another_key(tries);
         }

@@ -13,9 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+type BookedRow = (UsageRole, String, String, Option<String>, Usage);
+
 /// Books what the limiter hands it.
 #[derive(Default)]
-struct Booked(Mutex<Vec<(UsageRole, String, String, Option<String>, Usage)>>);
+struct Booked(Mutex<Vec<BookedRow>>);
 
 impl UsageSink for Booked {
     fn book(&self, role: UsageRole, provider: &str, model: &str, key: Option<&str>, usage: &Usage) {

@@ -231,13 +231,14 @@ pub async fn close_stale_cards(store: &Store) -> Result<usize, StoreError> {
     let mut projects: HashMap<String, Option<ProjectState>> = HashMap::new();
     let mut closed = 0;
     for card in cards {
-        if !runs.contains_key(&card.run_id) {
-            runs.insert(card.run_id, store.run_by_id(card.run_id).await?);
+        if let std::collections::hash_map::Entry::Vacant(slot) = runs.entry(card.run_id) {
+            let run = store.run_by_id(card.run_id).await?;
+            slot.insert(run);
         }
         let Some(run) = runs.get(&card.run_id).and_then(Option::as_ref) else { continue };
-        if !projects.contains_key(&run.project) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = projects.entry(run.project.clone()) {
             let state = store.project(&run.project).await?.map(|p| p.state);
-            projects.insert(run.project.clone(), state);
+            slot.insert(state);
         }
         let project = projects.get(&run.project).copied().flatten();
         let Some(why) = stale_card_why(&card, run, project) else { continue };

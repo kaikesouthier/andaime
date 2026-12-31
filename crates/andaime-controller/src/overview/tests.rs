@@ -277,12 +277,7 @@ async fn machine_wide_health_issues_are_left_out_of_a_project_members_own_lists(
             oldest_wait_ms: 6 * MINUTE_MS,
             ..GateStats::default()
         },
-        workers: WorkerCapacity {
-            eligible: 2,
-            slots_free: 8,
-            short_of_disk: vec!["big-worker: 2 GB free".into()],
-            ..WorkerCapacity::default()
-        },
+        workers: WorkerCapacity { eligible: 2, slots_free: 8, short_of_disk: vec!["big-worker: 2 GB free".into()] },
         agents: AgentStats { stale_working: 1, ..AgentStats::default() },
         provider: ProviderPressure {
             quota_limited_window: 1,

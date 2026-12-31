@@ -168,6 +168,7 @@ impl Store {
     ///
     /// # Errors
     /// The write failed.
+    #[allow(clippy::too_many_arguments)] // one row's columns, in table order
     pub async fn add_usage(
         &self,
         day: &str,

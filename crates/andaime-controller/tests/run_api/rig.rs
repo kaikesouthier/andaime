@@ -97,7 +97,7 @@ pub(super) struct Rig {
     pub(super) events: broadcast::Sender<RunEvent>,
     shutdown: CancellationToken,
     server: tokio::task::JoinHandle<()>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Rig {
@@ -178,18 +178,7 @@ impl Rig {
         let server =
             tokio::spawn(serve::serve(listener, None, panel::router(state), ServeLimits::default(), shutdown.clone()));
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
-        Self {
-            http,
-            base: format!("http://127.0.0.1:{port}"),
-            port,
-            token,
-            store,
-            ctx,
-            events,
-            shutdown,
-            server,
-            _dir: dir,
-        }
+        Self { http, base: format!("http://127.0.0.1:{port}"), port, token, store, ctx, events, shutdown, server, dir }
     }
 
     pub(super) async fn stop(self) {
@@ -199,7 +188,7 @@ impl Rig {
 
     /// The SQLite database the rig's store lives in, for a test that needs its own connection.
     pub(super) fn db_path(&self) -> std::path::PathBuf {
-        self._dir.path().join("andaime.db")
+        self.dir.path().join("andaime.db")
     }
 
     pub(super) async fn get(&self, path: &str) -> (u16, Value) {

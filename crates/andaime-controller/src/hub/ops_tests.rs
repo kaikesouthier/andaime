@@ -282,7 +282,7 @@ async fn repeated_full_disk_reports_are_one_episode_and_hold_the_worker_out_of_n
     let dir = tempfile::tempdir().unwrap();
     let (hub, id) = hub_with_worker(dir.path()).await;
     let _rx = hub.attach_with_load(&id, caps(true, true), Hub::disk(120 * 1024));
-    assert!(!hub.live_workers().iter().any(|w| w.short_of_disk()));
+    assert!(!hub.live_workers().iter().any(super::LiveWorker::short_of_disk));
     // Many queued calls on one full worker fail with fs_full: one episode, not two faults.
     for n in 0..4 {
         hub.record_worker_fault(&id, "fs_full", true, &format!("builder-{n:02}"), "No space left on device").await;
@@ -291,11 +291,14 @@ async fn repeated_full_disk_reports_are_one_episode_and_hold_the_worker_out_of_n
     assert_eq!(hub.worker_faults(&id).await.unwrap().len(), 4, "all kept for diagnosis");
     assert!(hub.worker_operations(&id).await.unwrap().is_empty(), "no drain or repair is queued");
     let live = hub.live_workers();
-    assert!(live.iter().find(|w| w.id == id).is_some_and(|w| w.short_of_disk()), "it takes no new work at once");
+    assert!(
+        live.iter().find(|w| w.id == id).is_some_and(super::LiveWorker::short_of_disk),
+        "it takes no new work at once"
+    );
     // The next heartbeat reporting room clears the early hold.
     hub.beat(&id, Hub::disk(120 * 1024));
     assert!(
-        !hub.live_workers().iter().find(|w| w.id == id).is_some_and(|w| w.short_of_disk()),
+        !hub.live_workers().iter().find(|w| w.id == id).is_some_and(super::LiveWorker::short_of_disk),
         "a healthy heartbeat lets the worker take work again"
     );
     hub.store.close().await;

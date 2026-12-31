@@ -460,7 +460,7 @@ impl Purse {
     }
 
     /// Milliseconds from now to retry, and the wall-clock time that is, for the panel.
-    pub(super) fn retry_times(&self, retry_in: Option<Duration>) -> (Option<u64>, Option<u64>) {
+    pub(super) fn retry_times(retry_in: Option<Duration>) -> (Option<u64>, Option<u64>) {
         let Some(wait) = retry_in else { return (None, None) };
         let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
         (Some(wall_now_ms().saturating_add(ms)), Some(ms))

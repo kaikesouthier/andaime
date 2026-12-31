@@ -199,7 +199,7 @@ fn a_folder_named_in_brackets_is_that_folder() {
     // A hyphen with a one-character piece is still a route name, not a character class.
     for name in ["[id-1]", "[x-id]", "[slug-2]", "[user-id-2]", "[x-1]", "[a-b-1]"] {
         let start = format!("app/{name}/route.ts");
-        let inner = &name[1..name.len() - 1];
+        let inner = name.strip_prefix('[').and_then(|inner| inner.strip_suffix(']')).unwrap_or(name);
         assert!(matches!(Scope::of(&start), Scope::Path { exact: true, .. }), "{name}");
         assert!(Scope::of(&start).allows_path(&start), "{name}");
         assert!(Scope::of(&format!("app/{name}/**")).allows_path(&start), "{name}");

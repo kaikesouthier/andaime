@@ -594,14 +594,18 @@ async fn a_full_worker_takes_no_gate_work_until_its_disk_has_room_again() {
     let gate = HubExec::new(Arc::clone(&hub));
     assert!(gate.workers().is_empty(), "a worker with a full disk is not gate-capable");
     assert!(gate.worker_info(&worker).is_some_and(|w| w.short_of_disk));
-    hub.beat(&worker, room.clone());
-    assert_eq!(gate.workers(), [worker.clone()], "room on its disk makes it eligible again");
+    hub.beat(&worker, room);
+    let eligible = gate.workers();
+    assert_eq!(eligible.len(), 1, "room on its disk makes it eligible again");
+    assert_eq!(eligible.first().map(String::as_str), Some(worker.as_str()));
     assert!(gate.worker_info(&worker).is_some_and(|w| !w.short_of_disk));
     // A failed write says the disk is full at once, before the next heartbeat.
     hub.record_worker_fault(&worker, "fs_full", true, "gate", "No space left on device").await;
     assert!(gate.workers().is_empty(), "a full-disk failure holds it out at once");
     hub.beat(&worker, room);
-    assert_eq!(gate.workers(), [worker.clone()], "the heartbeat clears the hold");
+    let eligible = gate.workers();
+    assert_eq!(eligible.len(), 1, "the heartbeat clears the hold");
+    assert_eq!(eligible.first().map(String::as_str), Some(worker.as_str()));
     hub.store().close().await;
 }
 

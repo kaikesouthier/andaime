@@ -1,4 +1,5 @@
 use super::{Account, KeyStatus, of, told};
+use crate::run::models::KeyState;
 use andaime_provider::{LimitTelemetry, Limiter, Limits};
 
 fn account(name: &str, at_work: u32, places: u32, pools: &[&str]) -> Account {
@@ -6,6 +7,7 @@ fn account(name: &str, at_work: u32, places: u32, pools: &[&str]) -> Account {
     Account { name: name.into(), at_work, waiting, places, pools: pools.iter().map(|p| (*p).to_owned()).collect() }
 }
 
+#[allow(clippy::too_many_arguments)] // a test row with one parameter per column
 fn key(
     provider: &str,
     id: &str,
@@ -24,7 +26,7 @@ fn key(
         billing_account: billing_account.into(),
         in_use,
         quarantined: false,
-        state: Default::default(),
+        state: KeyState::default(),
         reason: None,
         since_ms: None,
         retry_at_ms: None,
@@ -89,7 +91,7 @@ fn a_shared_limiter_is_counted_once() {
         billing_account: "shared".into(),
         in_use: 5,
         quarantined: false,
-        state: Default::default(),
+        state: KeyState::default(),
         reason: None,
         since_ms: None,
         retry_at_ms: None,

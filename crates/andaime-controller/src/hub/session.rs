@@ -433,12 +433,11 @@ where
             return true;
         }
     };
-    match tokio::time::timeout(SEND_TIMEOUT, sink.send(Message::Text(text.into()))).await {
-        Ok(result) => result.is_ok(),
-        Err(_) => {
-            tracing::warn!("the peer stopped reading; dropping its connection");
-            false
-        }
+    if let Ok(result) = tokio::time::timeout(SEND_TIMEOUT, sink.send(Message::Text(text.into()))).await {
+        result.is_ok()
+    } else {
+        tracing::warn!("the peer stopped reading; dropping its connection");
+        false
     }
 }
 

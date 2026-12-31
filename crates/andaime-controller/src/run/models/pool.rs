@@ -139,7 +139,7 @@ impl PooledProvider {
             .iter()
             .map(|slot| {
                 let health = slot.purse.status();
-                let (retry_at_ms, retry_in_ms) = slot.purse.retry_times(health.retry_in);
+                let (retry_at_ms, retry_in_ms) = Purse::retry_times(health.retry_in);
                 KeyStatus {
                     provider: self.id.clone(),
                     id: slot.id.clone(),
@@ -259,7 +259,7 @@ impl PooledProvider {
             .any(|(i, s)| i != skip && self.slot_eligible(s) && s.limiter.snapshot().paused_ms == 0)
     }
 
-    fn quarantine(&self, slot: &KeySlot, error: &ProviderError) {
+    fn quarantine(slot: &KeySlot, error: &ProviderError) {
         if let Some(status @ (401 | 403)) = error.status() {
             slot.purse.refused_key(status, error);
         }

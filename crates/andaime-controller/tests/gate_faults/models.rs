@@ -66,7 +66,7 @@ impl Models for TestModels {
     fn routes(&self, role: ModelRole) -> Result<Routes, Unavailable> {
         assert!(matches!(role, ModelRole::Master | ModelRole::Audit), "{role:?}");
         let call = self.route_calls.fetch_add(1, Ordering::SeqCst).saturating_add(1);
-        if self.fail_every_second.load(Ordering::SeqCst) && call % 2 == 0 {
+        if self.fail_every_second.load(Ordering::SeqCst) && call.is_multiple_of(2) {
             return Err(Unavailable::OverBudget { provider: "control".into() });
         }
         if !take_one(&self.left) {
