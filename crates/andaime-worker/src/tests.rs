@@ -1,8 +1,8 @@
 use super::*;
 use crate::sandbox::Sandboxes;
-#[cfg(target_os = "linux")]
-use crate::sandbox_care::SANDBOXES_EVERY;
 use crate::sandbox_care::{DOUBT_EVERY, DOUBTS, look_at_sandboxes};
+#[cfg(target_os = "linux")]
+use crate::sandbox_care::{SANDBOXES_EVERY, look_after_sandboxes};
 
 fn addr(s: &str) -> Result<(String, u16), WorkerError> {
     Address::parse(s).map(|a| (a.host, a.port))
@@ -112,35 +112,43 @@ async fn a_worker_without_the_image_builds_it_and_says_how_far_it_is() {
     let settings = SandboxSettings { docker, ..SandboxSettings::new("w") };
     let sandboxes = Sandboxes::new(settings, dir.path(), &dir.path().join("data"));
     let known = watch::Sender::new(SandboxCaps::default());
-    let mut heard = known.subscribe();
-    let watched = async {
-        let mut said = Vec::new();
-        loop {
-            let caps = heard.borrow_and_update().clone();
-            let ready = caps.ready;
-            said.push(caps);
-            if ready {
-                return said;
-            }
-            heard.changed().await.unwrap();
-            // The wait after a failed build is a minute: skip it. No `docker` runs now, whose
-            // time would be up at once.
-            if heard.borrow().problem.as_deref().is_some_and(|p| p.contains("could not be built")) {
-                tokio::time::pause();
-                tokio::time::advance(SANDBOXES_EVERY * 2).await;
-                tokio::time::resume();
-            }
-        }
-    };
-    let said = tokio::select! {
-        said = watched => said,
-        () = keep_sandboxes(&sandboxes, &known) => unreachable!(),
-    };
-    let says = |text: &str| {
-        said.iter().any(|c| c.gate && c.preparing && !c.ready && c.problem.as_deref().is_some_and(|p| p.contains(text)))
-    };
-    assert!(says("building the sandbox image") && says("could not be built") && says("no route to deb"), "{said:?}");
-    let last = said.last().unwrap();
+    let says = |problem: &Option<String>, text: &str| problem.as_deref().is_some_and(|p| p.contains(text));
+
+    let about = sandboxes.probe().await;
+    assert!(about.gate && about.preparing && !about.ready && says(&about.problem, "about to be built"), "{about:?}");
+
+    // The first look starts building; the build fails.
+    assert!(look_after_sandboxes(&sandboxes, &known).await, "a build was tried");
+    let building = known.borrow().clone();
+    assert!(
+        building.gate && building.preparing && !building.ready && says(&building.problem, "building the sandbox image"),
+        "{building:?}"
+    );
+
+    // The next look says why it failed and when the next try is.
+    assert!(!look_after_sandboxes(&sandboxes, &known).await, "a failed build waits a minute");
+    let failed = known.borrow().clone();
+    assert!(
+        failed.gate
+            && failed.preparing
+            && !failed.ready
+            && says(&failed.problem, "could not be built")
+            && says(&failed.problem, "no route to deb"),
+        "{failed:?}"
+    );
+
+    // No `docker` runs now, so its time may be skipped: past the wait, the next try works.
+    tokio::time::pause();
+    tokio::time::advance(SANDBOXES_EVERY * 2).await;
+    tokio::time::resume();
+    assert!(look_after_sandboxes(&sandboxes, &known).await, "the build is tried again");
+    let again = known.borrow().clone();
+    assert!(
+        again.gate && again.preparing && !again.ready && says(&again.problem, "building the sandbox image"),
+        "{again:?}"
+    );
+    assert!(!look_after_sandboxes(&sandboxes, &known).await, "the built image needs no more tries");
+    let last = known.borrow().clone();
     assert!(last.ready && last.gate && last.egress && !last.preparing && last.problem.is_none(), "{last:?}");
     let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
     let named = |c: &&str| c.starts_with("tag ") && c.ends_with(andaime_proto::DEFAULT_IMAGE);

@@ -24,22 +24,33 @@ pub(crate) async fn keep_disk(executor: Arc<Executor>, every: Duration) {
 mod tests {
     use super::*;
     use crate::caps::Disk;
+    use crate::sandbox::SandboxSettings;
 
     #[tokio::test(start_paused = true)]
     async fn a_short_disk_is_cleaned_on_the_first_tick() {
         let dir = tempfile::tempdir().unwrap();
-        let ex =
-            Arc::new(Executor::new(&dir.path().join("data"), &dir.path().join("ws")).unwrap().with_disk_probe(|_| {
-                Disk { free_mb: 500, total_mb: 150_000, free_files: 5_000_000, total_files: 10_000_000 }
-            }));
+        // No Docker: the pass goes straight to the worker's own caches, as on a machine without it.
+        let settings = SandboxSettings { docker: dir.path().join("no-docker"), ..SandboxSettings::new("worker") };
+        let ex = Arc::new(
+            Executor::new(&dir.path().join("data"), &dir.path().join("ws"))
+                .unwrap()
+                .with_sandboxes(settings)
+                .with_disk_probe(|_| Disk {
+                    free_mb: 500,
+                    total_mb: 150_000,
+                    free_files: 5_000_000,
+                    total_files: 10_000_000,
+                }),
+        );
         let old = dir.path().join("data/.npm/old");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::write(&old, vec![b'x'; 64]).unwrap();
+        // Two days old: a normal pass keeps it (under the cache limit and seven days), an aggressive one sweeps it.
         std::fs::File::options()
             .write(true)
             .open(&old)
             .unwrap()
-            .set_modified(std::time::SystemTime::now() - Duration::from_secs(10 * 24 * 3600))
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 3600))
             .unwrap();
         let running = tokio::spawn(keep_disk(Arc::clone(&ex), Duration::from_secs(3600)));
         for _ in 0..100 {

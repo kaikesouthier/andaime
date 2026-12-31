@@ -46,6 +46,17 @@ pub(crate) async fn look_at_sandboxes(sandboxes: &Sandboxes, before: &SandboxCap
 /// missing, removes the containers of gate checkouts nobody uses and of agents idle for
 /// [`AGENT_IDLE`], and says in `known` what the sandboxes can do now.
 pub(crate) async fn keep_sandboxes(sandboxes: &Sandboxes, known: &watch::Sender<SandboxCaps>) {
+    loop {
+        // A build gives an answer to tell at once; there is nothing to wait for.
+        if !look_after_sandboxes(sandboxes, known).await {
+            tokio::time::sleep(SANDBOXES_EVERY).await;
+        }
+    }
+}
+
+/// One look after the sandboxes: probes them, says in `known` what they can do, builds the image
+/// when it is missing, and removes containers nobody uses. Returns whether a build was tried.
+pub(crate) async fn look_after_sandboxes(sandboxes: &Sandboxes, known: &watch::Sender<SandboxCaps>) -> bool {
     let tell = |caps: &SandboxCaps| {
         known.send_if_modified(|known| {
             let changed = known != caps;
@@ -55,24 +66,22 @@ pub(crate) async fn keep_sandboxes(sandboxes: &Sandboxes, known: &watch::Sender<
             changed
         });
     };
-    loop {
-        let before = known.borrow().clone();
-        let caps = look_at_sandboxes(sandboxes, &before).await;
-        tell(&caps);
-        if sandboxes.build_missing_image(&caps, async || tell(&sandboxes.probe().await)).await {
-            continue;
-        }
-        let removed = sandboxes.sweep_gate_containers(GATE_IDLE).await;
-        if removed > 0 {
-            tracing::info!(removed, "removed the sandboxes of gate checkouts nobody uses");
-        }
-        // Where Docker does not answer there is nothing to list, and no container to remove.
-        if !caps.docker.is_empty() {
-            let removed = sandboxes.sweep_idle_agents(AGENT_IDLE).await;
-            if removed > 0 {
-                tracing::info!(removed, "removed the sandboxes of idle agents");
-            }
-        }
-        tokio::time::sleep(SANDBOXES_EVERY).await;
+    let before = known.borrow().clone();
+    let caps = look_at_sandboxes(sandboxes, &before).await;
+    tell(&caps);
+    if sandboxes.build_missing_image(&caps, async || tell(&sandboxes.probe().await)).await {
+        return true;
     }
+    let removed = sandboxes.sweep_gate_containers(GATE_IDLE).await;
+    if removed > 0 {
+        tracing::info!(removed, "removed the sandboxes of gate checkouts nobody uses");
+    }
+    // Where Docker does not answer there is nothing to list, and no container to remove.
+    if !caps.docker.is_empty() {
+        let removed = sandboxes.sweep_idle_agents(AGENT_IDLE).await;
+        if removed > 0 {
+            tracing::info!(removed, "removed the sandboxes of idle agents");
+        }
+    }
+    false
 }
