@@ -3,7 +3,7 @@
 //   node docs/art/src/render.mjs                    everything
 //   node docs/art/src/render.mjs hero gate          only these
 //
-// wordmark, hero, social, journey, machines, gate, screenshots, demo. The marks (mark.svg,
+// wordmark, hero, social, journey, machines, gate, looks, screenshots, demo. The marks (mark.svg,
 // mark-small.svg) and the icons are drawn by hand and stay as they are.
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -49,6 +49,7 @@ const jobs = {
   journey: drawing('journey'),
   machines: drawing('machines'),
   gate: drawing('gate'),
+  looks: drawing('looks'),
   async screenshots(browser) {
     const out = join(art, 'screenshots');
     await shots(browser, out);

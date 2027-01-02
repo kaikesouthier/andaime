@@ -61,6 +61,8 @@
 //!   files, a stat, and the patch cut to `max_bytes`.
 //! - `clean_gate {dir, min_age_secs}`: guarded removal of one gate, baseline or preflight
 //!   checkout and its git directory (the controller's cleanup).
+//! - `gate_checkouts {min_age_secs}`: names the old checkouts under the gate roots, for the controller to compare
+//!   with what it still needs.
 //! - `sweep_gates {min_age_secs}`: operator action (through `andaime exec <worker> repo ...` or
 //!   `POST /api/workers/<id>/exec`) that applies the same guarded cleanup to every old checkout
 //!   under the gate roots, skipping any directory a running call uses.
@@ -69,6 +71,7 @@
 //! files that git cannot merge are merged by key ([`json`]): only what does not fit then is a conflict.
 
 mod checkout;
+mod checkouts;
 mod doctor;
 mod fault;
 mod found;
@@ -265,6 +268,12 @@ enum Action {
         #[serde(default = "default_gate_clean_age")]
         min_age_secs: u32,
     },
+    /// Names the checkouts under the gate roots that did not change for `min_age_secs` and that no running
+    /// call uses, whoever made them. The controller knows which of them anything still needs.
+    GateCheckouts {
+        #[serde(default = "default_gate_sweep_age")]
+        min_age_secs: u32,
+    },
     /// Report the state of one checkout (without creating it): whether the tree and git directory
     /// exist, whether the tree is held in `.andaime-held`, its head, branch and cleanliness.
     CheckoutStatus {
@@ -356,6 +365,7 @@ impl Tool for RepoTool {
         };
         let result: Result<Value, String> = match action {
             Action::CleanGate { dir, min_age_secs } => self.clean_gate(&dir, min_age_secs, ctx).await,
+            Action::GateCheckouts { min_age_secs } => self.old_gate_checkouts(min_age_secs, ctx).await,
             Action::SweepGates { min_age_secs } => Ok(self.sweep_gates(min_age_secs, ctx).await),
             Action::Forget { project, agents } => self.forget(project.as_deref(), agents.as_deref(), ctx).await,
             Action::RecoverCheckout { dir } => self.recover_checkout(&dir, ctx).await,
@@ -392,6 +402,7 @@ impl Tool for RepoTool {
                     | Action::RepairWorkspace
                     | Action::CleanGate { .. }
                     | Action::Forget { .. }
+                    | Action::GateCheckouts { .. }
                     | Action::SweepGates { .. } => Err("the action does not need a repository".into()),
                 },
                 Err(e) => Err(e),

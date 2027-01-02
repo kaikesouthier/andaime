@@ -1,7 +1,7 @@
 //! Which task goes to which agent, from what the run looks like now.
 
 use super::OWNER_WAIT_MS;
-use crate::run::first::{urgency, urgent};
+use crate::run::first::urgency;
 use crate::run::flow::{FlowLimits, gate_bound};
 use crate::run::lease::Occupancy;
 use andaime_agent::Priority;
@@ -106,7 +106,7 @@ pub struct Pick {
 /// The tasks to hand out now, in order. `online` are the workers that take work; `busy` the
 /// agents that run a session, and `working` the tasks those sessions are on: whatever its row
 /// says, a task a session still works on is not handed out again, and holds its lease, until
-/// that session has ended. What is [`urgent`] goes first. Under the optimistic policy, a task that
+/// that session has ended. What is [urgent](crate::run::first::urgent) goes first. Under the optimistic policy, a task that
 /// overlaps an active writer goes after equal-priority tasks that do not.
 #[must_use]
 pub fn assign(
@@ -122,8 +122,8 @@ pub fn assign(
 
 /// [`assign`] with explicit flow limits: no new Ready build task is started once the gate WIP
 /// (`Running + Gate + SentBack` build tasks) reaches the limit. Sent-back work already counts in
-/// the WIP and research tasks are exempt; both may still be dispatched, and so may what is urgent, for
-/// it does not wait behind that work.
+/// the WIP and research tasks are exempt; both may still be dispatched. What is urgent does not wait behind
+/// that work, and what a goal waits for has some room of its own ([`FlowLimits::wip_limit_for`]).
 #[must_use]
 pub fn assign_with_limits(
     tasks: &[TaskRow],
@@ -151,7 +151,6 @@ pub fn assign_with_limits(
     let overlap_now = |t: &TaskRow| policy == LeasePolicy::Optimistic && !occ.merge_risks(t).is_empty();
     // Cached: what a task overlaps takes a look at every other open task.
     queue.sort_by_cached_key(|t| (Reverse(urgency(t)), priority_of(&t.priority), overlap_now(t), t.seq));
-    let limit = limits.wip_limit();
     let mut gate_wip = initial_gate_wip(tasks);
     let now = andaime_store::now_ms();
     let elsewhere = at_work(tasks);
@@ -164,7 +163,7 @@ pub fn assign_with_limits(
             continue;
         }
         let adds_wip = task.state == TaskState::Ready && gate_bound(task);
-        if adds_wip && gate_wip >= limit && !urgent(task) {
+        if adds_wip && gate_wip >= limits.wip_limit_for(task) {
             continue;
         }
         let Some(at) = position_for(&idle, task, now, &elsewhere) else { continue };

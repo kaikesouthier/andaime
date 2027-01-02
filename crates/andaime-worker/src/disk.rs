@@ -7,13 +7,10 @@
 //! cache and dangling images, the tool and package stores, and the worker's own npm and pip caches.
 
 use crate::caps::Disk;
+use andaime_proto::Load;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// Free space a heavy call needs before it starts, in MiB.
-pub(crate) const HEADROOM_MB: u64 = 10 * 1024;
-/// Free files a heavy call needs before it starts.
-pub(crate) const HEADROOM_FILES: u64 = 1_500_000;
 /// Free space below which any writing call is refused, in MiB.
 pub(crate) const CRITICAL_MB: u64 = 1024;
 /// Free files below which any writing call is refused.
@@ -51,12 +48,15 @@ pub(crate) fn pressure(disk: Disk) -> Pressure {
     if critical {
         return Pressure::Critical;
     }
-    let low_space =
-        disk.free_mb < HEADROOM_MB || (disk.free_mb < 20 * 1024 && disk.free_mb.saturating_mul(10) < disk.total_mb);
-    let low_files = files_measured
-        && ((disk.free_files < HEADROOM_FILES && disk.free_files.saturating_mul(8) < disk.total_files)
-            || disk.free_files < 500_000);
-    if low_space || low_files { Pressure::Low } else { Pressure::Ok }
+    // By the controller's rule, or it would go on sending what is refused here.
+    let load = Load {
+        disk_free_mb: disk.free_mb,
+        disk_total_mb: disk.total_mb,
+        disk_free_files: disk.free_files,
+        disk_total_files: disk.total_files,
+        ..Load::default()
+    };
+    if load.short_of_disk() { Pressure::Low } else { Pressure::Ok }
 }
 
 /// Whether `need` may start with `disk` as it is.

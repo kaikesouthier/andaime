@@ -3,6 +3,7 @@
 <p><img src="docs/art/hero.png" alt="Andaime: many AI agents build one product together, on machines of your own" width="100%"></p>
 
 <p>
+  <a href="https://github.com/kaikesouthier/andaime/releases/latest"><img src="https://img.shields.io/github/v/release/kaikesouthier/andaime?label=release&color=1F9D6B" alt="The newest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1F9D6B" alt="MIT license"></a>
   <a href="docs/QUICKSTART.md"><img src="https://img.shields.io/badge/runs%20on-Linux-1F9D6B" alt="Runs on Linux"></a>
   <a href="https://github.com/kaikesouthier/andaime/actions/workflows/ci.yml"><img src="https://github.com/kaikesouthier/andaime/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -19,7 +20,7 @@ It runs on Linux machines of your own, with model providers of your choice. *And
 scaffolding.
 
 > [!NOTE]
-> Andaime is young (0.3). It runs models that cost money, it makes mistakes, and what it builds needs a
+> Andaime is young. It runs models that cost money, it makes mistakes, and what it builds needs a
 > person's eye before anybody relies on it.
 
 <p>
@@ -165,19 +166,15 @@ lands the others. [How it works](docs/HOW_IT_WORKS.md#the-merge-gate) tells the 
 
 Tests show that the goals work. These agents take the finished product and look for the rest:
 
-| Agent | What it asks |
-|---|---|
-| **Red team** | Can I get at what is not mine? |
-| **Breaker** | What happens on a bad day: stopped in the middle of a write, the same thing sent twice, a program it needs switched off? |
-| **Inspector** | Does what the product says it did really happen? |
-| **Newcomer** | Does somebody who has never seen it get through? |
-| **Speed tester** | Is it still quick with a hundred times the data? |
-| **Fact checker** | Is it true what the product says about itself? |
-| **Copy editor** | Does every text read right, in every language? |
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/art/looks-light.png">
+  <img src="docs/art/looks-dark.png" alt="Seven agents around the finished product. Red team: can I get at what is not mine? Breaker: what if it stops in the middle of a write? Inspector: does what it says it did really happen? Newcomer: I have never seen this, do I get through? Speed tester: still quick with a hundred times the data? Fact checker: is it true what it says about itself? Copy editor: does every text read right, in every language? What was tried must happen twice in a fresh copy. Then it becomes a task, and afterwards the same thing is tried again" width="100%">
+</picture>
+</p>
 
-The first five use a copy of their own that has no network, so they never touch a live site. What they find counts only
-after the machine has seen it happen twice in a fresh copy. Then it becomes a task, and once that is done the machine tries
-the same thing again. [How it works](docs/HOW_IT_WORKS.md#looking-at-pages) tells more.
+Red team, breaker, inspector, newcomer and speed tester each use a copy of their own that has no network, so they never touch
+a live site. [How it works](docs/HOW_IT_WORKS.md#looking-at-pages) tells more.
 
 ## One controller, any number of machines
 
@@ -190,6 +187,21 @@ the same thing again. [How it works](docs/HOW_IT_WORKS.md#looking-at-pages) tell
 
 The controller holds the projects, the keys and the panel. The workers run commands. For a first project one
 machine can be both.
+
+## It goes on when something breaks
+
+A project can take days, and in days something always breaks.
+
+| What happens | What Andaime does |
+|---|---|
+| **A machine goes away** | Its agents go on with the others, from what they pushed last. |
+| **The controller stops** | It reads in its database what was going on, and continues. No command runs twice. |
+| **A model provider refuses or fails** | Requests wait as long as the provider said. If it keeps failing, the next model in your list takes over. |
+| **A disk fills up** | That worker gets no new work, clears away what nobody needs, and goes on. |
+| **The money for today is spent** | No more requests until tomorrow, at the limit you set. |
+
+[When a machine dies](docs/HOW_IT_WORKS.md#when-a-machine-dies) and [models that fail](docs/HOW_IT_WORKS.md#models-that-fail)
+say how.
 
 ## Several projects at once
 

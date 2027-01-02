@@ -18,7 +18,7 @@ interface WorkerEls {
   readonly name: SVGTextElement;
 }
 
-export type BandItem = BandGeom & { readonly on: boolean; readonly wide: boolean };
+export type BandItem = BandGeom & { readonly on: boolean };
 export type WorkerItem = WorkerGeom & { readonly busy: boolean; readonly load: WorkerLoad | null };
 export type HubItem = Hub & { readonly at: HubNode; readonly wide: boolean };
 
@@ -90,13 +90,10 @@ export function labelList(root: SVGGElement): KeyedList<BandItem, SVGGElement> {
       place(e[0], b.name);
       place(e[1], b.count);
       setAttr(g, 'class', b.on ? 'blab sel' : 'blab');
-      // Above the agents, links pass where the words stand: these get a ground of their own.
-      setAttr(e[2], 'display', b.wide ? 'none' : null);
-      if (!b.wide) {
-        const [n, c] = [b.name.box, b.count.box];
-        const x = Math.min(n.x, c.x) - 4;
-        setAttrs(e[2], { x, y: Math.min(n.y, c.y) - 2, width: Math.max(n.x + n.w, c.x + c.w) + 4 - x, height: Math.max(n.h, c.h) + 4 });
-      }
+      // Links pass where the words stand: these get a ground of their own.
+      const [n, c] = [b.name.box, b.count.box];
+      const [x, y] = [Math.min(n.x, c.x) - 4, Math.min(n.y, c.y) - 2];
+      setAttrs(e[2], { x, y, width: Math.max(n.x + n.w, c.x + c.w) + 4 - x, height: Math.max(n.y + n.h, c.y + c.h) + 2 - y });
     },
   });
 }

@@ -96,6 +96,7 @@ pub fn detect(
         checkout_commit: repo_actions,
         verify_checkout: repo_actions,
         gate_cleanup: repo_actions,
+        gate_listing: repo_actions,
         task_cleanup: repo_actions,
         task_cleanup_draining: repo_actions,
         forgets_projects: repo_actions,
@@ -239,7 +240,7 @@ mod tests {
         );
         assert_eq!(boot.boot_id.len(), 32);
         assert_eq!(boot.shell_env_digest.len(), 16);
-        assert!(c.checkout_commit && c.verify_checkout && c.gate_cleanup && c.services);
+        assert!(c.checkout_commit && c.verify_checkout && c.gate_cleanup && c.gate_listing && c.services);
         let both = load_at(2, EgressTotals::default(), dir.path(), dir.path());
         assert_eq!((both.running, both.disk_free_mb), (2, load(2, EgressTotals::default(), dir.path()).disk_free_mb));
         let load = load(2, EgressTotals::default(), dir.path());

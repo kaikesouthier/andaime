@@ -18,8 +18,6 @@
 .mesh-svg text{fill:var(--text);paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round}
 .mesh-svg .m-ctxt,.mesh-svg .m-wtxt{fill:var(--muted)}
 .mesh-svg .m-cap{fill:var(--faint);font-variant-numeric:normal}
-/* The links to the workers run behind the names of the teams. */
-.mesh-svg:not(.narrow) .blab text{stroke-width:7px}
 .m-btxt,.m-otxt{font-weight:600}
 .mesh-svg .m-otxt.in{fill:light-dark(#fff,#04140d);stroke:none;font-weight:700}
 .band rect{fill:var(--soft)}
@@ -88,7 +86,9 @@
 .all-mesh [data-back]{opacity:.22}
 .all-mesh .m-wtxt{stroke-width:5px}
 .no-wk .wk{cursor:default}
-.m-ground{fill:var(--soft)}
+.m-ground{fill:var(--surface)}
+.narrow .m-ground{fill:var(--soft)}
+.narrow .blab.sel .m-ground{fill:var(--sel)}
 /* A worker fills up with the commands that run on it; one that is offline is only an outline. */
 .wk .wk-fill{fill:var(--n-w);stroke:none;opacity:.28;transition:y .5s ease,height .5s ease}
 .mesh-svg .wk-n{fill:var(--muted);stroke:none;font-weight:600}

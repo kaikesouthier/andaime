@@ -3,6 +3,7 @@
 
 mod create;
 mod looks;
+mod packed;
 mod progress;
 mod session;
 
@@ -12,7 +13,7 @@ pub use progress::Abandoned;
 pub use session::SessionCall;
 
 use crate::query::{query_all, query_one, query_value};
-use crate::{ExecState, Store, StoreError, json_column};
+use crate::{ExecState, Store, StoreError};
 use andaime_core::ToolOutput;
 use andaime_proto::Sandbox;
 use serde::{Deserialize, Serialize};
@@ -57,23 +58,12 @@ impl ExecRow {
 const EXEC_COLS: &str = "id, worker_id, tool, input, cwd, timeout_secs, state, requested_by, created_at, sent_at, \
                          done_at, duration_ms, output, sandbox";
 
-/// A nullable JSON column, decoded.
-fn optional_json<T: serde::de::DeserializeOwned>(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<Option<T>> {
-    let text: Option<String> = r.get(i)?;
-    text.map(|text| {
-        serde_json::from_str(&text)
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e)))
-    })
-    .transpose()
-}
-
 fn exec_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ExecRow> {
-    let output = optional_json(r, 12)?;
     Ok(ExecRow {
         id: r.get(0)?,
         worker_id: r.get(1)?,
         tool: r.get(2)?,
-        input: json_column(r, 3)?,
+        input: packed::json(r, 3)?.unwrap_or_default(),
         cwd: r.get(4)?,
         timeout_secs: r.get(5)?,
         state: r.get(6)?,
@@ -82,9 +72,9 @@ fn exec_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ExecRow> {
         sent_at: r.get(9)?,
         done_at: r.get(10)?,
         duration_ms: r.get::<_, Option<i64>>(11)?.map(|d| u64::try_from(d).unwrap_or(0)),
-        output,
+        output: packed::json(r, 12)?,
         // A sandbox that cannot be read fails the read: the exec must never go out without it.
-        sandbox: optional_json(r, 13)?,
+        sandbox: packed::json(r, 13)?,
     })
 }
 
@@ -233,3 +223,7 @@ impl Store {
 #[cfg(test)]
 #[path = "execs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "packed_tests.rs"]
+mod packed_tests;

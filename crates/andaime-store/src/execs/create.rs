@@ -1,6 +1,6 @@
 //! New execs: each id names one call, once and for all.
 
-use super::{EXEC_COLS, ExecRow, exec_from_row};
+use super::{EXEC_COLS, ExecRow, exec_from_row, packed};
 use crate::query::{query_one, query_value};
 use crate::{ExecState, Sql, Store, StoreError, now_ms};
 use andaime_proto::Sandbox;
@@ -97,6 +97,7 @@ impl Store {
             sandbox,
         };
         let input = serde_json::to_string(&row.input).map_err(|_| StoreError::Encode("the exec's input"))?;
+        let packed = if row.tool == "shell" { packed::pack(&input) } else { None };
         let sandbox = row
             .sandbox
             .as_ref()
@@ -124,7 +125,7 @@ impl Store {
                     .execute(
                         "INSERT INTO execs (id, worker_id, tool, input, cwd, timeout_secs, state, requested_by, created_at,
                                             sandbox, run_id, sent_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT (id) DO NOTHING",
+                         VALUES (?1, ?2, ?3, coalesce(?13, ?4), ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT (id) DO NOTHING",
                         params![
                             row.id,
                             row.worker_id,
@@ -137,7 +138,8 @@ impl Store {
                             row.created_at,
                             sandbox,
                             run,
-                            row.sent_at
+                            row.sent_at,
+                            packed
                         ],
                     )
                     .ctx("insert an exec")?;

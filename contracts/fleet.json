@@ -60,6 +60,7 @@
           "disk_free_mb": 120000,
           "forgets_projects": true,
           "gate_cleanup": true,
+          "gate_listing": true,
           "hostname": "worker-01",
           "isolation": "container",
           "labels": [
@@ -131,6 +132,7 @@
           "disk_free_mb": 120000,
           "forgets_projects": true,
           "gate_cleanup": true,
+          "gate_listing": true,
           "hostname": "worker-01",
           "isolation": "container",
           "labels": [

@@ -73,6 +73,7 @@ impl Hub {
             draining: false,
             capabilities,
             load,
+            short_since: load.short_of_disk().then_some(now),
         };
         if let Some(old) = self.conns().insert(worker_id.to_owned(), conn) {
             old.cancel.cancel();

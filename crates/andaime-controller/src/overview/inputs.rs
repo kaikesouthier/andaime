@@ -110,12 +110,16 @@ pub struct WorkStats {
     pub waiting: u32,
 }
 
+/// How long a worker's disk has to be short of room before the owner hears of it. Large checks make it so for a
+/// minute or two and give the room back; old checkouts are cleared away within this time.
+const STAYS_SHORT_SECS: u64 = 20 * 60;
+
 /// Workers able to host the merge gate right now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkerCapacity {
     pub eligible: u32,
     pub slots_free: u64,
-    /// Those whose disk is nearly full, with what is free on it.
+    /// Those whose disk stays nearly full, with what is free on it.
     pub short_of_disk: Vec<String>,
 }
 
@@ -127,7 +131,7 @@ impl WorkerCapacity {
     pub fn of(live: &[LiveWorker], exclude: &[String], sandboxed: bool) -> Self {
         let at_work =
             || live.iter().filter(|w| !exclude.contains(&w.id) && crate::run::gate::gate_capable(w, sandboxed));
-        let short = live.iter().filter(|w| w.short_of_disk());
+        let short = live.iter().filter(|w| w.short_of_disk() && w.short_secs >= STAYS_SHORT_SECS);
         Self {
             eligible: u32::try_from(at_work().count()).unwrap_or(u32::MAX),
             slots_free: at_work().map(|w| u64::from(w.capabilities.slots.saturating_sub(w.load.running))).sum(),
@@ -147,7 +151,7 @@ impl WorkerCapacity {
 
 #[cfg(test)]
 mod tests {
-    use super::WorkerCapacity;
+    use super::{STAYS_SHORT_SECS, WorkerCapacity};
     use crate::hub::LiveWorker;
     use andaime_proto::{Capabilities, Load, SandboxCaps};
 
@@ -176,6 +180,7 @@ mod tests {
             },
             load: Load { running, ..Load::default() },
             disk_low: false,
+            short_secs: 0,
         }
     }
 
@@ -200,8 +205,11 @@ mod tests {
         let healthy = worker("w-01", false, &["repo"], true, true, 4, 1);
         let mut full = worker("w-02", false, &["repo"], true, true, 4, 0);
         full.load = Load { disk_free_mb: 1024, disk_total_mb: 200 * 1024, ..Load::default() };
-        let capacity = WorkerCapacity::of(&[healthy, full], &[], false);
+        let capacity = WorkerCapacity::of(&[healthy, full.clone()], &[], false);
         assert_eq!((capacity.eligible, capacity.slots_free), (1, 3), "the full worker takes no gate work");
+        assert_eq!(capacity.short_of_disk, [""; 0], "it may have room again in a minute");
+        full.short_secs = STAYS_SHORT_SECS;
+        let capacity = WorkerCapacity::of(&[full], &[], false);
         assert_eq!(capacity.short_of_disk, ["w-02: 1 GB free"]);
     }
 }

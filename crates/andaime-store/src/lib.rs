@@ -18,6 +18,7 @@ mod execs;
 mod forget;
 mod gate_cache;
 mod gating;
+mod in_use;
 mod invitations;
 pub mod lease;
 mod members;

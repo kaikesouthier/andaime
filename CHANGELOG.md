@@ -3,6 +3,23 @@
 What changed for people who use Andaime, the newest first. Versions follow [Semantic Versioning](https://semver.org).
 While the first number is 0, a new version may change settings; it says so here.
 
+## 0.5.0
+
+2 January 2027. **Going back to 0.4.0 needs the copy of the store made before the update:** 0.4.0 cannot read the packed
+calls. **Update the workers too:** only a new worker names its old checkouts. No setting changes.
+
+- A worker's disk no longer fills up with checkouts nobody needs. The controller asks each worker for its old ones every
+  half hour, or every five minutes when it is short of room, and removes those no open work needs, also of paused and
+  deleted projects. A change that waits to land gives its checkouts back. This needs the new worker.
+- Worker and controller call a disk short by the same rule: under 20 GB and under a tenth free, or under 10 GB and under
+  a fifth. The owner hears of it once it has stayed so for 20 minutes.
+- Long commands and outputs are kept packed in the store, which grows about a third as fast. Calls from before stay as
+  they are.
+- Work that a goal waits for begins although many small improvements wait to land: it may pass `gate_wip_limit` by a
+  quarter. Before, they could fill the limit and keep it waiting for days.
+- On a project's Overview, the lines to the workers no longer run through the names of the teams, and the agents of a small
+  team stand as far apart as on the page of all projects.
+
 ## 0.4.0
 
 31 December 2026. The store moves to **schema V25** (the controller migrates it when it starts; keep a copy of the

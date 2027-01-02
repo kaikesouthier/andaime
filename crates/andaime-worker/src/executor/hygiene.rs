@@ -12,10 +12,13 @@ use crate::caps::Disk;
 use crate::disk::{self, CacheSwept, Need, Pressure};
 use andaime_core::ToolOutput;
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a call waits for cleanup before it is refused.
 const CLEAN_BEFORE_CALL: Duration = Duration::from_secs(45);
+/// A pass with all there is helps no call again this soon after the last one. Seen live: a full disk was cleaned
+/// ten times a minute, and each time there was nothing left to clean.
+const CLEAN_AGAIN: Duration = Duration::from_secs(60);
 
 /// What one disk hygiene pass did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,7 +57,7 @@ impl Executor {
     /// One hygiene pass: orphaned git directories and stores, Docker containers/images/cache,
     /// tool and package stores, the worker's own caches, and (while short) the exec journal.
     pub(crate) async fn hygiene(&self, aggressive: bool) -> Hygiene {
-        let _turn = self.hygiene.lock().await;
+        let mut last = self.hygiene.lock().await;
         let mut report = Hygiene::default();
         if let Some(repo) = &self.repo {
             report.swept = repo.hygiene(&self.live, aggressive).await;
@@ -74,6 +77,7 @@ impl Executor {
                 Ok(false) => {}
                 Err(e) => tracing::warn!(error = %e, "could not compact the exec journal while the disk is short"),
             }
+            *last = Some(Instant::now());
         }
         if report.did_something() {
             tracing::info!(
@@ -91,6 +95,14 @@ impl Executor {
         report
     }
 
+    /// A pass with all there is, unless one has just ended.
+    async fn clean_for_room(&self) {
+        let last = *self.hygiene.lock().await;
+        if last.is_none_or(|ended| ended.elapsed() >= CLEAN_AGAIN) {
+            self.hygiene(true).await;
+        }
+    }
+
     /// What a call may write: reads and cleanup always run, small writes need the floor, and a
     /// checkout, sandbox or command needs the headroom.
     pub(super) fn need_of(&self, call: &Call) -> Need {
@@ -100,7 +112,7 @@ impl Executor {
                 "checkout" | "checkout_commit" | "merge" | "sync" | "sync_readonly" => Need::Heavy,
                 "commit" => Need::Write,
                 "doctor" | "task_checkouts" | "checkout_status" | "verify_checkout" | "diff" | "recover_checkout"
-                | "clean_checkout" | "tidy_checkouts" | "clean_gate" | "sweep_gates" | "forget"
+                | "clean_checkout" | "tidy_checkouts" | "clean_gate" | "gate_checkouts" | "sweep_gates" | "forget"
                 | "repair_workspace" => Need::Read,
                 _ => Need::Write,
             };
@@ -134,7 +146,7 @@ impl Executor {
             free_files = disk.free_files,
             "the worker's disk is short; cleaning before a call"
         );
-        if tokio::time::timeout(CLEAN_BEFORE_CALL, self.hygiene(true)).await.is_err() {
+        if tokio::time::timeout(CLEAN_BEFORE_CALL, self.clean_for_room()).await.is_err() {
             tracing::warn!("cleaning the disk before a call took too long");
         }
         let disk = self.disk_now();

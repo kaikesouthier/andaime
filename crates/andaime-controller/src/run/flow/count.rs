@@ -15,7 +15,7 @@ pub(super) struct Count<'a> {
     clusters: BTreeMap<String, ClusterFlow>,
     /// Build tasks in `Running + Gate + SentBack`.
     pub(super) gate_wip: u32,
-    gate_wip_limit: u32,
+    limits: FlowLimits,
     open_tasks: u32,
     open_gate_bound: u32,
     open_research: u32,
@@ -50,7 +50,7 @@ impl<'a> Count<'a> {
             tasks,
             clusters: clusters.collect(),
             gate_wip: u32::try_from(gate_wip).unwrap_or(u32::MAX),
-            gate_wip_limit: limits.wip_limit(),
+            limits: *limits,
             open_tasks: 0,
             open_gate_bound: 0,
             open_research: 0,
@@ -106,8 +106,7 @@ impl<'a> Count<'a> {
     pub(super) fn ready(&mut self, occ: &Occupancy<'_>, working: &HashSet<String>) {
         let mut ready: Vec<&TaskRow> = self.tasks.iter().filter(|t| t.state == TaskState::Ready).collect();
         ready.sort_by_key(|t| (priority_rank(&t.priority), t.seq));
-        let mut gate = GateRoom { wip: self.gate_wip, limit: self.gate_wip_limit, full_now: false };
-        gate.full_now = gate.is_full();
+        let mut gate = GateRoom { now: self.gate_wip, wip: self.gate_wip, limits: self.limits };
         for t in ready {
             let Some(c) = self.clusters.get_mut(&t.cluster) else { continue };
             add_one(&mut c.ready);
@@ -167,7 +166,7 @@ impl<'a> Count<'a> {
             c.pending_agent_work = c.ready.saturating_add(c.sent_back).saturating_add(c.waiting_soon);
             c.wip_headroom = headroom(c.wip_limit, c.wip);
         }
-        let gate_wip = gate.wip;
+        let (gate_wip, gate_wip_limit) = (gate.wip, self.limits.wip_limit());
         FlowSnapshot {
             clusters: self.clusters,
             gate,
@@ -175,8 +174,8 @@ impl<'a> Count<'a> {
             open_gate_bound: self.open_gate_bound,
             open_research: self.open_research,
             gate_wip,
-            gate_wip_limit: self.gate_wip_limit,
-            gate_wip_headroom: headroom(self.gate_wip_limit, gate_wip),
+            gate_wip_limit,
+            gate_wip_headroom: headroom(gate_wip_limit, gate_wip),
             idle: self.idle,
         }
     }
@@ -245,22 +244,19 @@ fn name_holders(named: &mut Vec<FlowHolder>, blockers: &[BlockerRef<'_>]) {
 
 /// How much more build work the gate has room for, as ready tasks are handed out one by one.
 struct GateRoom {
-    wip: u32,
-    limit: u32,
-    /// When the gate WIP is already full, no ready build task is dispatchable now; otherwise
-    /// ready tasks stay runnable for demand purposes while `deferred_gate` records the ones a
+    /// The WIP before anything is handed out. A ready build task that finds it full is not dispatchable now;
+    /// otherwise ready tasks stay runnable for demand purposes while `deferred_gate` records the ones a
     /// dispatch pass would defer past the WIP headroom.
-    full_now: bool,
+    now: u32,
+    wip: u32,
+    limits: FlowLimits,
 }
 
 impl GateRoom {
-    fn is_full(&self) -> bool {
-        self.wip >= self.limit
-    }
-
     /// Counts a ready task that nothing blocks.
     fn hand_out(&mut self, c: &mut ClusterFlow, t: &TaskRow) {
-        if gate_bound(t) && self.full_now {
+        let limit = self.limits.wip_limit_for(t);
+        if gate_bound(t) && self.now >= limit {
             add_one(&mut c.deferred_gate);
             return;
         }
@@ -271,7 +267,7 @@ impl GateRoom {
         if !gate_bound(t) {
             return;
         }
-        if self.is_full() {
+        if self.wip >= limit {
             add_one(&mut c.deferred_gate);
         } else {
             add_one(&mut self.wip);

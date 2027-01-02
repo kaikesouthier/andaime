@@ -187,6 +187,7 @@ impl Parts {
             tokio::spawn(prune_loop(self.store.clone(), self.pictures.clone(), keep, stop.clone())),
             tokio::spawn(pages::sample_loop(pages, self.limiters.clone(), stop.clone())),
             tokio::spawn(hub::doctor_loop(Arc::clone(hub), stop.clone())),
+            tokio::spawn(hub::leftovers_loop(Arc::clone(hub), stop.clone())),
             tokio::spawn(hub::gone_loop(Arc::clone(hub), stop.clone())),
             tokio::spawn(budget.balance_loop(stop.clone())),
             tokio::spawn({

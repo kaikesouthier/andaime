@@ -1,4 +1,4 @@
-/* The three drawings (journey, machines, gate) share this: the panel's colors, cards that stand on
+/* The drawings (journey, machines, gate, looks) share this: the panel's colors, cards that stand on
    planks between poles, couplers with arrows on them, and small figures at work. */
 :root {
   --bg: linear-gradient(170deg, #0a1a13, #071009 70%);

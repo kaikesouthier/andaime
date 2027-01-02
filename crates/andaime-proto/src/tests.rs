@@ -180,7 +180,8 @@ fn a_disk_is_nearly_full_when_little_is_left_as_such_and_for_its_size() {
         load.short_of_disk()
     };
     assert!(short(5, 148) && short(9, 148) && short(0, 20));
-    assert!(!short(10, 148) && !short(100, 2_000), "enough, however large the disk");
+    assert!(short(14, 148) && !short(15, 148), "a large disk has more calls that need room at once");
+    assert!(!short(20, 2_000) && !short(100, 2_000), "enough, however large the disk");
     assert!(!short(8, 40), "a small disk with a fifth free");
 }
 

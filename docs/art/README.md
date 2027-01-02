@@ -12,6 +12,7 @@ photos, and nobody else's logos.
 | `journey-*.png` | How a project comes to be, from the brief to the decisions that are yours. |
 | `machines-*.png` | The controller, the workers, the model providers and you: who speaks to whom. |
 | `gate-*.png` | How several finished changes land at once, and what happens to the one at fault. |
+| `looks-*.png` | The seven agents that look for what no test asks, and what comes of a find. |
 | `icons/*.svg` | Ten line icons, 28 px, in a green that reads on white and on dark. |
 | `screenshots/*.png` | The panel, dark (`name.png`) and light (`name-light.png`). |
 | `demo.webp` | The panel for a quarter of a minute: a question is answered, work lands, a goal starts to work. |
@@ -41,7 +42,7 @@ slower meanwhile, so that every picture of it is sharp.
 |---|---|
 | `render.mjs` | Makes all of it, or what you name |
 | `hero.html`, `night.js` | The banner: a scene lit lamp by lamp |
-| `journey.html`, `machines.html`, `gate.html` | The drawings; `drawing.css` and `drawing.js` hold what they share |
+| `journey.html`, `machines.html`, `gate.html`, `looks.html` | The drawings; `drawing.css` and `drawing.js` hold what they share |
 | `wordmark.mjs` | The name as outlines, read out of the font |
 | `stage.mjs` | Plays the controller for the real panel, with the made-up project |
 | `sample/` | The made-up project: its goals, agents and questions, and its own pages |

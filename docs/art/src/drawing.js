@@ -1,4 +1,4 @@
-// What the three drawings share: `?theme=light|dark`, small figures (as in the hero), icons, and a
+// What the drawings share: `?theme=light|dark`, small figures (as in the hero), icons, and a
 // way to put things on the canvas by their coordinates.
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') ?? 'dark';
 

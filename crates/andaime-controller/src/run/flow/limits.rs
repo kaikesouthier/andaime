@@ -1,9 +1,11 @@
 //! How much may be under way at once: in the gate, in a cluster and in the plan.
 
 use crate::config::{MAX_GATE_PARALLELISM, MAX_GATE_PER_WORKER};
+use crate::run::dispatch::priority_of;
+use crate::run::first::urgent;
 use crate::run::{RunCtx, RunSettings};
-use andaime_agent::Role;
-use andaime_store::RecoveryLimits;
+use andaime_agent::{Priority, Role};
+use andaime_store::{RecoveryLimits, TaskRow};
 
 /// The most attempts one batch may hold (`gate_batch_size` is validated 1..=8).
 const MAX_GATE_BATCH_SIZE: u32 = 8;
@@ -213,6 +215,22 @@ impl FlowLimits {
         } else {
             let gate = self.queue_limit().saturating_add(self.gate_parallelism.clamp(1, MAX_GATE_PARALLELISM));
             gate.saturating_add(self.builders)
+        }
+    }
+
+    /// How many build tasks may be under way when `task` begins. What is urgent waits for none of them, and work that
+    /// a goal waits for has a quarter of the limit more, which nothing else may use. Seen live: sixty small
+    /// improvements that could not land yet filled the limit, and two pages that a goal waited for had not begun after
+    /// two days.
+    #[must_use]
+    pub fn wip_limit_for(&self, task: &TaskRow) -> u32 {
+        let limit = self.wip_limit();
+        if urgent(task) {
+            u32::MAX
+        } else if priority_of(&task.priority) <= Priority::Path {
+            limit.saturating_add(limit / 4)
+        } else {
+            limit
         }
     }
 

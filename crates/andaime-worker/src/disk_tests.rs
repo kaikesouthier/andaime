@@ -24,6 +24,7 @@ fn pressure_follows_bytes_and_files_and_unknown_disks_are_ok() {
         Pressure::Low,
         "few files left"
     );
+    assert_eq!(pressure(disk(9_000, 40_000)), Pressure::Ok, "a small disk with a fifth free");
 }
 
 #[test]

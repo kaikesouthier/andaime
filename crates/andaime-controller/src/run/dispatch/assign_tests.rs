@@ -476,6 +476,26 @@ fn gate_wip_limit_defers_ready_build_tasks_but_not_research_or_sent_back() {
 }
 
 #[test]
+fn what_a_goal_waits_for_begins_although_small_work_fills_the_gate() {
+    let mut tasks: Vec<TaskRow> =
+        (1..=8).map(|i| task(&format!("T-{i:03}"), i, "improve", TaskState::Gate, &[&format!("g{i}/**")])).collect();
+    let ready = |id: &str, seq: i64, priority: &str| task(id, seq, priority, TaskState::Ready, &[&format!("{id}/**")]);
+    tasks.extend([ready("T-101", 101, "improve"), ready("T-102", 102, "normal")]);
+    tasks.extend([ready("T-103", 103, "path"), ready("T-104", 104, "path"), ready("T-105", 105, "path")]);
+    let agents: Vec<AgentRow> = (1..=6).map(|i| agent(&format!("builder-{i:02}"), "w-1")).collect();
+    let (online, none) = (set(&["w-1"]), set(&[]));
+    let limits = FlowLimits { gate_wip_limit: 8, ..FlowLimits::default() };
+    let picks = assign_with_limits(&tasks, &agents, &online, &none, &none, LeasePolicy::Legacy, &limits);
+    let given: Vec<&str> = picks.iter().map(|p| p.task.as_str()).collect();
+    assert_eq!(given, ["T-103", "T-104"], "a quarter of eight, and nothing else: {picks:?}");
+    let summary = analyze_blockers_with_limits(&tasks, &agents, &online, &none, &none, LeasePolicy::Legacy, &limits);
+    assert_eq!((summary.runnable, summary.gate_wip), (2, 3), "{}", summary.compact());
+    let of = |id: &str| summary.tasks.iter().find(|b| b.task == id).map(|b| &b.blocker);
+    assert!(matches!(of("T-105"), Some(Blocker::GateWip { wip: 10, limit: 10 })), "{}", summary.compact());
+    assert!(matches!(of("T-101"), Some(Blocker::GateWip { limit: 8, .. })), "{}", summary.compact());
+}
+
+#[test]
 fn repair_pending_tasks_are_held_out_of_dispatch_and_reported() {
     let ready = task("T-001", 1, "normal", TaskState::Ready, &["a/**"]);
     let mut pending = task("T-002", 2, "normal", TaskState::Ready, &["b/**"]);

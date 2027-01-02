@@ -1,6 +1,7 @@
 //! The checkouts of the merge gate, and all that a deleted project had: removed under guard.
 
 use super::RepoTool;
+use super::checkouts::gate_checkouts;
 use super::git_dir::git_dir_for_sync;
 use super::remove::{collect_dirs_sync, remove_entry_sync, remove_gate_checkout};
 use super::shape::{
@@ -134,55 +135,23 @@ impl RepoTool {
     /// [`clean_gate`](Self::clean_gate) to every old checkout, skipping directories a running
     /// call uses. Returns counts and a bounded list of errors.
     pub(super) async fn sweep_gates(&self, min_age_secs: u32, ctx: &ToolCtx) -> Value {
-        let workspace = plain(&self.workspace);
-        let roots: [(&str, usize); 7] = [
-            ("gate-attempts", 2),
-            ("gate-batches", 2),
-            ("gate-main", 2),
-            ("gate-audit", 2),
-            ("gate-test", 2),
-            ("gate-baselines", 2),
-            ("preflight", 3),
-        ];
         let (mut cleaned, mut skipped, mut failed) = (0u32, 0u32, 0u32);
         let mut errors: Vec<String> = Vec::new();
-        for (root_name, depth) in roots {
-            let root = workspace.join(root_name);
-            let Ok(entries) = std::fs::read_dir(&root) else { continue };
-            let mut stack: Vec<(PathBuf, usize)> = entries.filter_map(Result::ok).map(|e| (e.path(), 1usize)).collect();
-            while let Some((path, level)) = stack.pop() {
-                let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-                if meta.file_type().is_symlink() || !meta.is_dir() {
-                    continue;
+        for (dir, _) in gate_checkouts(&plain(&self.workspace)) {
+            if ctx.live_overlaps(&dir) {
+                skipped = skipped.saturating_add(1);
+                continue;
+            }
+            match self.clean_gate(&dir, min_age_secs, ctx).await {
+                Ok(v) if v.get("cleaned").and_then(Value::as_bool) == Some(true) => {
+                    cleaned = cleaned.saturating_add(1);
                 }
-                if level < depth {
-                    if let Ok(children) = std::fs::read_dir(&path) {
-                        for child in children.filter_map(Result::ok) {
-                            stack.push((child.path(), level + 1));
-                        }
-                    }
-                    continue;
-                }
-                let Ok(rel) = path.strip_prefix(&workspace) else { continue };
-                if gate_clean_shape(rel).is_err() {
-                    continue;
-                }
-                let dir = rel.to_string_lossy().replace('\\', "/");
-                if ctx.live_overlaps(&dir) {
-                    skipped = skipped.saturating_add(1);
-                    continue;
-                }
-                match self.clean_gate(&dir, min_age_secs, ctx).await {
-                    Ok(v) if v.get("cleaned").and_then(Value::as_bool) == Some(true) => {
-                        cleaned = cleaned.saturating_add(1);
-                    }
-                    Ok(v) if v.get("young").is_some() => skipped = skipped.saturating_add(1),
-                    Ok(_) => {}
-                    Err(e) => {
-                        failed = failed.saturating_add(1);
-                        if errors.len() < 20 {
-                            errors.push(format!("{dir}: {e}"));
-                        }
+                Ok(v) if v.get("young").is_some() => skipped = skipped.saturating_add(1),
+                Ok(_) => {}
+                Err(e) => {
+                    failed = failed.saturating_add(1);
+                    if errors.len() < 20 {
+                        errors.push(format!("{dir}: {e}"));
                     }
                 }
             }
@@ -197,7 +166,8 @@ impl RepoTool {
     /// directory from an attempt the controller still has active (a long check can outlive any
     /// age bound), and deleting an active attempt's checkout would break its next round. The
     /// controller owns the state-driven cleanup (`clean_gate` after a grace; it drains terminal
-    /// rows across runs and once more when a run settles), and an operator can run the guarded
+    /// rows across runs and once more when a run settles, and it compares what `gate_checkouts`
+    /// names with what it still needs), and an operator can run the guarded
     /// [`sweep_gates`](Self::sweep_gates) repo action (through `andaime exec <worker> repo
     /// '{"action":"sweep_gates","min_age_secs":...}'` or `POST /api/workers/<id>/exec`) or a
     /// single `clean_gate`.
@@ -205,53 +175,19 @@ impl RepoTool {
     pub fn sweep_gate_dirs(&self, max_age: std::time::Duration) -> usize {
         let workspace = plain(&self.workspace);
         let git_dirs_root = plain(&self.git_dirs);
-        let roots: [(&str, usize); 7] = [
-            ("gate-attempts", 2),
-            ("gate-batches", 2),
-            ("gate-main", 2),
-            ("gate-audit", 2),
-            ("gate-test", 2),
-            ("gate-baselines", 2),
-            ("preflight", 3),
-        ];
-        let now = std::time::SystemTime::now();
         let mut removed = 0;
-        for (root_name, depth) in roots {
-            let root = workspace.join(root_name);
-            let Ok(entries) = std::fs::read_dir(&root) else { continue };
-            let mut stack: Vec<(PathBuf, usize)> = entries.filter_map(Result::ok).map(|e| (e.path(), 1usize)).collect();
-            while let Some((path, level)) = stack.pop() {
-                let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-                if meta.file_type().is_symlink() || !meta.is_dir() {
-                    continue;
+        for (dir, _) in gate_checkouts(&workspace).into_iter().filter(|(_, age)| *age >= max_age) {
+            let path = workspace.join(dir);
+            let mut dirs = Vec::new();
+            collect_dirs_sync(&path, &mut dirs);
+            for d in &dirs {
+                let git = git_dir_for_sync(&workspace, &git_dirs_root, d);
+                if git.starts_with(&git_dirs_root) && !git.starts_with(git_dirs_root.join("agents")) {
+                    let _ = remove_entry_sync(&git);
                 }
-                if level < depth {
-                    if let Ok(children) = std::fs::read_dir(&path) {
-                        for child in children.filter_map(Result::ok) {
-                            stack.push((child.path(), level + 1));
-                        }
-                    }
-                    continue;
-                }
-                let Ok(rel) = path.strip_prefix(&workspace) else { continue };
-                if gate_clean_shape(rel).is_err() {
-                    continue;
-                }
-                let old = meta.modified().ok().and_then(|m| now.duration_since(m).ok()).is_some_and(|a| a >= max_age);
-                if !old {
-                    continue;
-                }
-                let mut dirs = Vec::new();
-                collect_dirs_sync(&path, &mut dirs);
-                for d in &dirs {
-                    let git = git_dir_for_sync(&workspace, &git_dirs_root, d);
-                    if git.starts_with(&git_dirs_root) && !git.starts_with(git_dirs_root.join("agents")) {
-                        let _ = remove_entry_sync(&git);
-                    }
-                }
-                if remove_entry_sync(&path).is_ok() {
-                    removed += 1;
-                }
+            }
+            if remove_entry_sync(&path).is_ok() {
+                removed += 1;
             }
         }
         removed

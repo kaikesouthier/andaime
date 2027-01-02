@@ -3,7 +3,7 @@
 import { r1 } from '../format.ts';
 import { DENSE_ABOVE, MAX_FILL, MIN_WIDTH, PAD, WIDE_FROM } from './drawing.ts';
 import type { BandGeom, Drawing, HubNode, Label } from './drawing.ts';
-import { clamp, grid, gridSlots, workerColumn } from './grid.ts';
+import { APART, clamp, grid, gridSlots, workerColumn } from './grid.ts';
 import type { Grid } from './grid.ts';
 import { NARROW_FONTS, WIDE_FONTS, fitText, label, textWidth } from './labels.ts';
 
@@ -22,8 +22,6 @@ export interface ProjectSpec {
 const BAND_GAP = 8;
 /** How much closer the rows of a project that rests stand. */
 const CLOSER = 0.6;
-/** So many times the least distance the agents of a row stand apart at most, to use the width. */
-const APART = 2.2;
 /** So much height a named worker takes, wide and narrow. */
 const WORKER_SLOT = 60;
 const WORKER_SLOT_NARROW = 48;

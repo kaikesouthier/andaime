@@ -14,7 +14,7 @@
 import { plural, r1 } from './format.ts';
 import { DENSE_ABOVE, FEW, MAX_FILL, MIN_WIDTH, PAD, WIDE_FROM } from './mesh/drawing.ts';
 import type { BandGeom, CoreNode, Drawing, Label, WorkerGeom } from './mesh/drawing.ts';
-import { clamp, grid, gridSlots, workerColumn } from './mesh/grid.ts';
+import { APART, clamp, grid, gridSlots, workerColumn } from './mesh/grid.ts';
 import { NARROW_FONTS, WIDE_FONTS, fitText, label, textWidth } from './mesh/labels.ts';
 
 export { CROWD_ABOVE, DENSE_ABOVE, FEW, MAX_FILL, MIN_WIDTH, WIDE_FROM } from './mesh/drawing.ts';
@@ -124,7 +124,9 @@ export function layoutMesh(widthIn: number, specs: readonly BandSpec[], workerNa
     const h = heights[i] ?? 0;
     const g = grid(n, regionW, s);
     const midY = y + labelTop + (h - labelTop) / 2;
-    const slots = gridSlots(g, n, x0 + regionW / 2, midY, s);
+    // A small team stands further apart, so that the links to it and from it do not run into one.
+    const sx = clamp((regionW - s - 6) / Math.max(1, g.cols - 1), s, s * APART);
+    const slots = gridSlots(g, n, x0 + regionW / 2, midY, s, sx);
     let name: Label;
     let count: Label;
     if (wide) {

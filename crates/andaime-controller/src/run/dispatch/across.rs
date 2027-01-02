@@ -2,7 +2,7 @@
 
 use super::assign::priority_of;
 use crate::run::api::CLUSTER_PAUSED;
-use crate::run::first::{urgency, urgent};
+use crate::run::first::urgency;
 use crate::run::flow::{FlowLimits, gate_bound};
 use crate::run::lease::Occupancy;
 use crate::run::plan::CONTROL_CLUSTER;
@@ -33,12 +33,13 @@ pub(super) fn goes_over<'a>(
     policy: LeasePolicy,
     limits: &FlowLimits,
 ) -> Option<(&'a AgentRow, &'a str)> {
-    let full = super::initial_gate_wip(tasks) >= limits.wip_limit();
+    let wip = super::initial_gate_wip(tasks);
+    let full = |t: &TaskRow| t.state == TaskState::Ready && gate_bound(t) && wip >= limits.wip_limit_for(t);
     let waits = |t: &&TaskRow| {
         matches!(t.state, TaskState::Ready | TaskState::SentBack)
             && !now.working.contains(&t.id)
             && !t.data.repair_pending
-            && !(full && t.state == TaskState::Ready && gate_bound(t) && !urgent(t))
+            && !full(t)
     };
     let mut alone: Vec<&TaskRow> = tasks.iter().filter(waits).filter(|t| nobody_for(t, agents)).collect();
     if alone.is_empty() {

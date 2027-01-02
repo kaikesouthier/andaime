@@ -48,6 +48,22 @@ async fn orphan_git_dirs_go_but_live_held_and_claimed_checkouts_stay() {
 }
 
 #[tokio::test]
+async fn the_empty_folders_of_old_preflights_go() {
+    let w = local::world();
+    for dir in ["preflight/demo/T-1", "preflight/demo/T-2/abc-1", "preflight/demo/T-3", "preflight/other/T-1"] {
+        std::fs::create_dir_all(w.ctx.cwd.join(dir)).unwrap();
+    }
+    assert_eq!(sweep(&w, Duration::from_secs(60)).empty_dirs, 0, "a new one may be about to get its checkout");
+    w.ctx.live.begin("c1", vec!["preflight/demo/T-3/new".into()]);
+    assert_eq!(sweep(&w, Duration::ZERO).empty_dirs, 2);
+    w.ctx.live.end("c1");
+    let left = |dir: &str| w.ctx.cwd.join(dir).is_dir();
+    assert!(!left("preflight/demo/T-1") && !left("preflight/other/T-1"));
+    assert!(left("preflight/demo/T-2/abc-1"), "a checkout is not this sweep's to remove");
+    assert!(left("preflight/demo/T-3"), "a call makes its checkout there");
+}
+
+#[tokio::test]
 async fn half_made_git_dirs_empty_task_folders_and_gate_roots() {
     let w = local::world();
     // A gate checkout's git directory is expected, so it is not an orphan.

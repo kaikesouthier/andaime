@@ -6,6 +6,9 @@ import { fitText, label } from './labels.ts';
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
+/** So many times the least distance the agents of a row stand apart at most, to use the width. */
+export const APART = 2.2;
+
 export interface Grid {
   readonly rows: number;
   readonly cols: number;

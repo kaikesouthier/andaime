@@ -162,6 +162,7 @@ impl Hub {
             draining,
             capabilities: s.capabilities.clone(),
             load: Load::default(),
+            short_since: None,
         };
         if let Some(old) = self.conns().insert(s.worker_id.clone(), conn) {
             old.cancel.cancel();
@@ -358,6 +359,7 @@ impl Hub {
                     c.capabilities.disk_free_mb = load.disk_free_mb;
                 }
                 c.load = load;
+                c.short_since = if load.short_of_disk() { c.short_since.or(Some(c.last_seen)) } else { None };
             }
             (old_short, c.load, heart)
         };

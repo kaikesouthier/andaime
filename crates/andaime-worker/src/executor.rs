@@ -103,7 +103,8 @@ pub struct Executor {
     /// Held while the journal is synced.
     syncing: tokio::sync::Mutex<()>,
     /// Held while a disk hygiene pass runs.
-    hygiene: tokio::sync::Mutex<()>,
+    /// One pass at a time, and when the last one with all there is ended.
+    hygiene: tokio::sync::Mutex<Option<std::time::Instant>>,
     #[cfg(test)]
     syncs: std::sync::atomic::AtomicU32,
     tasks: TaskTracker,

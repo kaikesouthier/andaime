@@ -241,6 +241,10 @@ pub struct Capabilities {
     /// `false`, and the controller never sends them cleanup calls.
     #[serde(default)]
     pub gate_cleanup: bool,
+    /// The worker understands the repo action `gate_checkouts`, which names its old gate checkouts. Older workers
+    /// send none: `false`.
+    #[serde(default)]
+    pub gate_listing: bool,
     /// The worker understands the repo actions `task_checkouts` and `tidy_checkouts`, with which the
     /// room of finished tasks is given back. Older workers send none: `false`.
     #[serde(default)]
@@ -323,17 +327,21 @@ pub struct Load {
 }
 
 impl Load {
-    /// Whether the workspace's disk is nearly full: of bytes or of files.
+    /// Whether the workspace's disk is nearly full: of bytes or of files. A worker starts no checkout, sandbox or
+    /// command then, and the controller sends it none: both go by this.
     #[must_use]
     pub fn short_of_disk(&self) -> bool {
         self.short_of_space() || self.short_of_files()
     }
 
-    /// Little space is left, as such and for the disk's size. A checkout with its packages takes
-    /// about half a gigabyte.
+    /// Little space is left, as such and for the disk's size. A checkout with its packages takes about half a
+    /// gigabyte, and a large disk has more calls at once that make one.
     fn short_of_space(&self) -> bool {
         const LITTLE_MB: u64 = 10 * 1024;
-        self.disk_free_mb < LITTLE_MB && self.disk_free_mb.saturating_mul(10) < self.disk_total_mb
+        let below = |mb: u64, share: u64| {
+            self.disk_free_mb < mb && self.disk_free_mb.saturating_mul(share) < self.disk_total_mb
+        };
+        below(LITTLE_MB, 5) || below(2 * LITTLE_MB, 10)
     }
 
     /// Few more files fit, as such and for the disk's size. Seen live: 60,000 small ones in each

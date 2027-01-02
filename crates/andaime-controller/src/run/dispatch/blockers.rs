@@ -1,7 +1,7 @@
 //! Why a task that is ready goes to nobody: a lease, no free agent, no worker, or its owner.
 
 use super::assign::{at_work, given_up_on_owner, initial_gate_wip, position_for, priority_of, takes};
-use crate::run::first::{urgency, urgent};
+use crate::run::first::urgency;
 use crate::run::flow::{FlowLimits, gate_bound};
 use crate::run::lease::{BlockerRef, Occupancy};
 use andaime_store::{AgentRow, AgentState, LeasePolicy, TaskRow, TaskState};
@@ -190,7 +190,7 @@ pub fn analyze_blockers_with_limits(
         idle_online,
         idle_offline,
         elsewhere: at_work(tasks),
-        limit: limits.wip_limit(),
+        limits,
         gate_wip: initial_gate_wip(tasks),
         now: andaime_store::now_ms(),
         holders: BTreeMap::new(),
@@ -227,7 +227,7 @@ struct Look<'a> {
     idle_offline: Vec<&'a AgentRow>,
     /// The agents at work on a task.
     elsewhere: HashSet<&'a str>,
-    limit: u32,
+    limits: &'a FlowLimits,
     gate_wip: u32,
     now: i64,
     holders: BTreeMap<String, LeaseHolder>,
@@ -249,8 +249,9 @@ impl Look<'_> {
         // A new Ready build task past the gate WIP cap is deferred before consuming an agent:
         // SentBack work already counts in the gate WIP and may always go back to its owner.
         let adds_wip = task.state == TaskState::Ready && gate_bound(task);
-        if adds_wip && self.gate_wip >= self.limit && !urgent(task) {
-            return Some(Blocker::GateWip { wip: self.gate_wip, limit: self.limit });
+        let limit = self.limits.wip_limit_for(task);
+        if adds_wip && self.gate_wip >= limit {
+            return Some(Blocker::GateWip { wip: self.gate_wip, limit });
         }
         let Some(at) = position_for(&self.idle_online, task, self.now, &self.elsewhere) else {
             return Some(self.nobody_fits(task));

@@ -79,6 +79,7 @@ fn sweep_sync(workspace: &Path, git_dirs: &Path, claims: &Claims, live: &LiveCal
         swept.empty_dirs = swept.empty_dirs.saturating_add(1);
     }
     sweep_empty_workspace(workspace, live, min_age, &mut swept);
+    sweep_empty_preflights(workspace, live, min_age, &mut swept);
     swept
 }
 
@@ -270,6 +271,25 @@ fn sweep_empty_workspace(workspace: &Path, live: &LiveCalls, min_age: Duration, 
             && std::fs::remove_dir(&agent_path).is_ok()
         {
             swept.empty_dirs = swept.empty_dirs.saturating_add(1);
+        }
+    }
+}
+
+/// Removes the tasks' folders under `preflight/<project>` whose checkouts are all gone. Seen live: 3,700 of them on
+/// one worker.
+fn sweep_empty_preflights(workspace: &Path, live: &LiveCalls, min_age: Duration, swept: &mut Swept) {
+    let folders = |of: &Path| -> Vec<std::path::PathBuf> {
+        let Ok(entries) = std::fs::read_dir(of) else { return Vec::new() };
+        entries.filter_map(Result::ok).map(|entry| entry.path()).filter(|path| real_dir(path)).collect()
+    };
+    for project in folders(&workspace.join("preflight")) {
+        for task in folders(&project) {
+            let Ok(rel) = task.strip_prefix(workspace) else { continue };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            // A folder that is not empty is not removed, whoever fills it in this moment.
+            if !live.overlaps(&rel) && old_enough(&task, min_age) && std::fs::remove_dir(&task).is_ok() {
+                swept.empty_dirs = swept.empty_dirs.saturating_add(1);
+            }
         }
     }
 }

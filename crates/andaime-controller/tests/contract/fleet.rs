@@ -48,6 +48,7 @@ fn capabilities() -> Capabilities {
         gate_cleanup: true,
         task_cleanup: true,
         task_cleanup_draining: true,
+        gate_listing: true,
         forgets_projects: true,
         build: BuildInfo {
             version: "0.1.0".into(),
@@ -100,6 +101,7 @@ pub(super) fn fleet() -> FleetData {
         capabilities: caps,
         load,
         disk_low: false,
+        short_secs: 0,
     };
     let (sha256, build) = ("ab".repeat(32), 1_766_390_000);
     let release = Release {

@@ -211,6 +211,33 @@ fn ready_tasks_separate_lease_gate_paused_working_and_gate_wip_deferral() {
 }
 
 #[test]
+fn work_that_may_pass_a_full_gate_asks_for_an_agent() {
+    let mut tasks: Vec<TaskRow> = (1..=4).map(|i| task(&format!("G-{i}"), TaskState::Gate, "build", "build")).collect();
+    let ready = |id: &str, priority: &str, mends: u32| {
+        let mut t = task(id, TaskState::Ready, "build", "build");
+        t.priority = priority.into();
+        t.data.mends = mends;
+        t
+    };
+    tasks.extend([ready("A", "improve", 0), ready("B", "path", 0), ready("C", "path", 0), ready("D", "normal", 1)]);
+    let s = FlowSnapshot::snapshot(
+        &tasks,
+        &[],
+        &HashSet::new(),
+        &HashSet::new(),
+        LeasePolicy::Legacy,
+        &FlowLimits { gate_wip_limit: 4, ..FlowLimits::default() },
+        &[],
+        &[config("build", "builder", 1)],
+        1_000_000,
+    );
+    let b = &s.clusters["build"];
+    assert_eq!(b.runnable, 3, "both on the path, of which one may begin now, and the repair");
+    assert_eq!(b.deferred_gate, 2, "the small work, and the second on the path");
+    assert_eq!((s.gate_wip_limit, s.gate_wip_headroom), (4, 0));
+}
+
+#[test]
 fn live_idle_excludes_busy_task_holding_retired_unplaced_and_paused_agents() {
     let busy: HashSet<String> = ["busy".to_owned()].into();
     assert!(live_idle_agent(&agent("ok", "build", AgentState::Idle, Some("w-1")), &busy));

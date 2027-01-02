@@ -44,6 +44,7 @@ pub(crate) fn handle(shared: &Arc<Shared>, msg: ControllerMsg) -> Result<Option<
                                 | "tidy_checkouts"
                                 | "clean_checkout"
                                 | "clean_gate"
+                                | "gate_checkouts"
                                 | "sweep_gates"
                                 | "forget"
                         )

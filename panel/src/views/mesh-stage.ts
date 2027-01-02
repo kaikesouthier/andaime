@@ -259,7 +259,7 @@ export function createMeshStage(opts: StageOptions): MeshStage {
   function applyLayout(l: Drawing, { hubs: who, selected }: Scene): void {
     const crowd = l.bands.reduce((sum, b) => sum + b.slots.length, 0) > CROWD_ABOVE;
     setAttrs(svg, { viewBox: `0 0 ${l.width} ${l.height}`, class: `mesh-svg${l.dense ? ' dense' : ''}${crowd ? ' crowd' : ''}${l.wide ? '' : ' narrow'}` });
-    const marked = l.bands.map((b) => ({ ...b, on: b.id === selected, wide: l.wide || !opts.apart }));
+    const marked = l.bands.map((b) => ({ ...b, on: b.id === selected }));
     bands.update(marked);
     labels.update(marked);
     coreLinks.update(l.overseer ? hubItems(l, who) : []);

@@ -35,7 +35,7 @@ pub use faults::{
 };
 pub(crate) use gone::gone_loop;
 pub use ops::WorkerOpError;
-pub(crate) use ops::doctor_loop;
+pub(crate) use ops::{doctor_loop, leftovers_loop};
 pub use renew::Rekeyed;
 pub use update::{Rollout, RolloutState, RolloutWorker, WorkerUpdate};
 
@@ -109,6 +109,9 @@ pub struct LiveWorker {
     /// A recent call found its disk full, before the next heartbeat confirms room again.
     #[serde(skip)]
     pub disk_low: bool,
+    /// For how long its heartbeats have said that its disk is short of room.
+    #[serde(skip)]
+    pub short_secs: u64,
 }
 
 impl LiveWorker {
@@ -136,6 +139,8 @@ struct Conn {
     draining: bool,
     capabilities: Capabilities,
     load: Load,
+    /// Since when its disk has been short of room, without a heartbeat in between that said otherwise.
+    short_since: Option<Instant>,
 }
 
 /// A call on its way: sent, and no result stored yet.
@@ -343,6 +348,7 @@ impl Hub {
                 capabilities: c.capabilities.clone(),
                 load: c.load,
                 disk_low: self.worker_disk_low(id),
+                short_secs: c.short_since.map_or(0, |since| now.duration_since(since).as_secs()),
             })
             .collect();
         workers.sort_by(|a, b| a.id.cmp(&b.id));
@@ -504,7 +510,8 @@ pub(crate) fn clears_tasks(tool: &str, input: &serde_json::Value) -> bool {
 /// Whether a call only gives back disk room: finished tasks or old gate checkouts.
 pub(crate) fn clears_space(tool: &str, input: &serde_json::Value) -> bool {
     let action = input.get("action").and_then(serde_json::Value::as_str);
-    clears_tasks(tool, input) || (tool == "repo" && matches!(action, Some("clean_gate" | "sweep_gates")))
+    clears_tasks(tool, input)
+        || (tool == "repo" && matches!(action, Some("clean_gate" | "gate_checkouts" | "sweep_gates")))
 }
 
 /// The name a worker gave, trimmed and cut, or its host name.

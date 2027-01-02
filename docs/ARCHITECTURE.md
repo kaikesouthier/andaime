@@ -192,6 +192,9 @@ The binary owns one `CancellationToken`, cancelled on SIGINT or SIGTERM.
   single-use token.
 - SQLite runs in WAL mode with `synchronous = FULL`, so a committed write survives power loss.
   Group commit pays for the fsync once per batch.
+- A call's `shell` command or output of 4 KB or more is kept packed, as a BLOB. What SQL reads
+  a field of stays plain text: the output of `look` and the input of every other tool
+  (`execs/packed.rs`).
 
 ### Observability
 
@@ -627,7 +630,8 @@ them goals.
   as the team has agents if that is more. With a plan: none while the first slice is built by its parts, then half the
   team (at least 8), and the same as without one once an outcome worked. While half of the open pieces came back from
   the gate twice, half as many. The gate counts the builders too: without a `gate_wip_limit` its limit grows by the
-  number of builders the project may have. While main holds only the brief and documents nothing worked yet, whatever
+  number of builders the project may have. Work that an outcome waits for (priority `path`) may pass that limit by a
+  quarter, so that small improvements that cannot land yet never keep it from beginning (`FlowLimits::wip_limit_for`). While main holds only the brief and documents nothing worked yet, whatever
   is remembered, and the plan is asked for its first slice.
   A project that began with a repository that had work in it (`Brief::stands`: more at its top than words and settings,
   seen once, when its brief is first laid) has its ground from its first day, with or without a plan: no outcome is built
@@ -2552,6 +2556,13 @@ what it built. It stays while the task is open.
   builds and caches, and untracked ELF crash dumps (removed as disposable). The removal is retried
   at once after stripping, so a checkout kept only by a crash dump goes in the same round. One
   that still holds other uncommitted work is tried again after six hours.
+- **The gate's checkouts** (`hub/ops/leftovers.rs`, `repo/checkouts.rs`, the store's `in_use.rs`). Whoever makes one has it
+  cleaned at its own end, and an attempt gives its own back once it is ready: it lands from its
+  branch, and may wait for hours. An end that never comes, because the controller or a session
+  stopped, would leave its checkout for good. So every half hour the controller asks each worker
+  for those nobody touched for six hours (`gate_checkouts`), or every five minutes for those of two
+  hours when it is short of disk, and removes what no running attempt, open batch or note of any
+  run names, whichever projects run. Workers that do not say `gate_listing` are not asked.
 - **The worker cleans by itself** (`disk_care.rs`, `executor/hygiene.rs`, `repo/hygiene.rs`).
   Every five minutes, and aggressively when the disk is below its headroom, it removes git
   directories whose work tree no longer exists (named by the work tree path's hash, protecting
@@ -2561,12 +2572,14 @@ what it built. It stays while the task is open.
   old files in the worker's own `.npm`, pip, uv, Go and Cargo caches under its data directory. It
   also compacts the exec journal on a short disk. `deploy/install-worker.sh` caps the systemd
   journal at 1 GiB (256 MiB runtime).
-- **A disk that is nearly full** has under 10 GiB and under a tenth free, or takes under 1.5 million
+- **A disk that is nearly full** has under 20 GiB and under a tenth free, or under 10 GiB and under a
+  fifth, or takes under 1.5 million
   more files and under an eighth of all it can: a disk formatted as ext4 takes only so many, however
   small they are. Heartbeats carry these numbers for the tighter of the workspace and data
   directories. New sessions, checkouts, master reads and gate work never start on such a worker,
   autoscaling and the pool count no room on it, and its idle agents move to a worker with room
-  while there is one; the panel says so and of which of the two it runs out (`worker_disk_low`).
+  while there is one; once it has stayed so for 20 minutes, the panel says so and of which of the two it runs out
+  (`worker_disk_low`).
   With every worker short of disk, agents wait (no checkout is tried and no task is paused for it)
   and go on by themselves once a heartbeat reports room again. Checks go to other workers, finished
   tasks are cleared after five minutes, and a write that fails because the disk is full (`fs_full`)

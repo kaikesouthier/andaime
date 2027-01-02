@@ -1,6 +1,6 @@
 //! An exec on its way: sent, put off, given up, finished, failed or past its time.
 
-use super::{EXEC_COLS, ExecRow, exec_from_row};
+use super::{EXEC_COLS, ExecRow, exec_from_row, packed};
 use crate::query::{query_all, query_one};
 use crate::{ExecState, Sql, Store, StoreError, now_ms};
 use andaime_core::ToolOutput;
@@ -108,13 +108,15 @@ impl Store {
         let id = id.to_owned();
         let state = if output.is_error { ExecState::Failed } else { ExecState::Done };
         let output = serde_json::to_string(output).map_err(|_| StoreError::Encode("the exec's output"))?;
+        let packed = packed::pack(&output);
         let duration_ms = i64::try_from(duration_ms).unwrap_or(i64::MAX);
         self.db
             .write(move |c| {
                 c.execute(
-                    "UPDATE execs SET state = ?2, output = ?3, duration_ms = ?4, done_at = ?5
+                    "UPDATE execs SET state = ?2, output = iif(tool = 'look', ?3, coalesce(?6, ?3)), duration_ms = ?4,
+                                      done_at = ?5
                      WHERE id = ?1 AND state IN ('queued', 'sent')",
-                    params![id, state, output, duration_ms, now_ms()],
+                    params![id, state, output, duration_ms, now_ms(), packed],
                 )
                 .ctx("finish an exec")
                 .map(|n| n > 0)

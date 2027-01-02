@@ -32,6 +32,7 @@ pub(super) use verdict::{
 use super::GateExec;
 use super::commit::GateCommitter;
 use super::metrics::GateMetrics;
+use super::settle::enqueue_dir_clean;
 use crate::run::{RunCtx, repo};
 use andaime_store::{GateAttemptRow, GateRow, TaskRow};
 use auditing::DIFF_BYTES;
@@ -98,9 +99,24 @@ async fn ready(site: &Site<'_>, done: Progress) -> Result<AttemptOutcome, Attemp
     let Progress { checks, tests, sample, main_test, timings } = done;
     let (store, id) = (&site.attempt.ctx.store, site.attempt.row.id);
     match store.attempt_ready(id, &checks, tests, sample, main_test.as_ref(), &timings).await {
-        Ok(true) => Ok(AttemptOutcome::Ready { checks, tests, sample, main_test, timings }),
+        Ok(true) => {
+            give_back(site.attempt.ctx, &site.attempt.row).await;
+            Ok(AttemptOutcome::Ready { checks, tests, sample, main_test, timings })
+        }
         Ok(false) => Err(superseded_not_running()),
         Err(e) => Err(AttemptOutcome::Infra(e.into())),
+    }
+}
+
+/// Has the checkouts of an attempt that is ready cleaned: it lands from its branch, by itself or in a batch with a
+/// checkout of its own. Seen live: 57 of them waited for hours with 1 to 1.5 GB each.
+async fn give_back(ctx: &RunCtx, row: &GateAttemptRow) {
+    let worker = row.worker_id.as_deref().unwrap_or_default();
+    let audit = repo::audit_dir(&ctx.settings.project, row.gate_id, row.attempt_no);
+    for dir in [&row.checkout_dir, &audit] {
+        if let Err(error) = enqueue_dir_clean(ctx, worker, dir).await {
+            tracing::warn!(worker, %dir, %error, "could not queue the checkout of a ready attempt for cleanup");
+        }
     }
 }
 

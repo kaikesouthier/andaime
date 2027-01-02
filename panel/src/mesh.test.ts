@@ -113,6 +113,16 @@ describe('mesh layout', () => {
     expect(problems(out).join('\n')).toMatch(/leaves/);
   });
 
+  it('spreads a small team over its band, never closer than a large one and never out of it', () => {
+    const l = layoutMesh(1400, [{ id: 'a', name: 'A', master: 2, n: 4 }, { id: 'b', name: 'B', master: 2, n: 12 }], ['control']);
+    for (const b of l.bands) {
+      const apart = (b.slots[1]?.x ?? 0) - (b.slots[0]?.x ?? 0);
+      expect(apart).toBeGreaterThan(l.s);
+      expect(apart).toBeLessThanOrEqual(l.s * 2.2 + 0.2);
+    }
+    expect(problems(l)).toEqual([]);
+  });
+
   it('copes with one cluster, an empty cluster, no agents and a tiny container', () => {
     for (const width of [100, MIN_WIDTH, 900]) {
       const l = layoutMesh(width, [{ id: 'a', name: 'A', master: 2, n: 0 }], ['control']);

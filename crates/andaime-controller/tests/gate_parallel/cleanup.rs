@@ -48,6 +48,22 @@ async fn parallel_cleanup_only_on_capable_workers_and_respects_busy_dir() {
     let _ = tokio::time::timeout(Duration::from_secs(10), handle).await;
 }
 
+/// It may wait for hours before it lands, and lands from its branch.
+#[tokio::test]
+async fn an_attempt_gives_its_checkouts_back_once_it_is_ready() {
+    let w = world(1, vec![worker_cfg("w-01", 4, true)]).await;
+    let (_, _, entry) = w.add_task("a", &["a.txt"], "a.txt", "a\n", "").await;
+    let mut gate = Gate::new(w.ctx.clone(), Arc::clone(&w.fake) as Arc<dyn GateExec>);
+    assert_eq!(gate.step().await.unwrap(), andaime_controller::run::gate::Step::Done);
+    let attempt = w.ctx.store.gate_attempts(entry).await.unwrap().remove(0);
+    let queue = w.ctx.store.meta(&format!("gate.dir_clean.{}", w.run_id)).await.unwrap().unwrap();
+    let queue: Value = serde_json::from_str(&queue).unwrap();
+    let dirs: Vec<&str> = queue.as_array().unwrap().iter().filter_map(|item| item["dir"].as_str()).collect();
+    for dir in [attempt.checkout_dir, format!("gate-audit/demo/{entry}.{}", attempt.attempt_no)] {
+        assert!(dirs.contains(&dir.as_str()), "{dir} in {dirs:?}");
+    }
+}
+
 #[tokio::test]
 async fn parallel_stale_gate_branch_late_push_is_cleaned_and_active_branch_kept() {
     let w = world(1, vec![worker_cfg("w-01", 4, true)]).await;
@@ -348,10 +364,10 @@ async fn parallel_cleanup_drains_older_runs_and_does_not_starve_behind_stuck_row
     let _ = tokio::time::timeout(Duration::from_secs(10), handle).await;
 }
 
-/// The worker does not take the path for a gate checkout. It never will, so it is asked once and
-/// the row leaves the queue.
+/// The worker does not take the path for a gate checkout. It never will, so the row leaves the queue once it was
+/// asked.
 #[tokio::test]
-async fn a_directory_the_worker_refuses_to_clean_is_asked_for_once() {
+async fn a_directory_the_worker_refuses_to_clean_is_not_asked_for_on_every_pass() {
     let w = world(1, vec![worker_cfg("w-01", 4, true)]).await;
     w.fake.clean_refused.store(true, Ordering::SeqCst);
     let (a, _, ga) = w.add_task("a", &["a.txt"], "a.txt", "a\n", "").await;
@@ -366,7 +382,10 @@ async fn a_directory_the_worker_refuses_to_clean_is_asked_for_once() {
     let asked = w.fake.clean_asked.lock().unwrap().clone();
     let once: HashSet<&String> = asked.iter().collect();
     assert!(once.len() >= 2, "the attempt's directory and the old gate checkout: {asked:?}");
-    assert_eq!(asked.len(), once.len(), "each path was asked for once: {asked:?}");
+    for path in once {
+        let times = asked.iter().filter(|p| *p == path).count();
+        assert!(times <= 2, "{path} is asked for when the attempt is ready and when it has ended, no more: {asked:?}");
+    }
     w.ctx.shutdown.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(10), handle).await;
 }

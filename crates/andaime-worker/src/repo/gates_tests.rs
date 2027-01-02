@@ -155,6 +155,23 @@ async fn sweep_gate_dirs_removes_old_new_root_dirs_and_never_touches_legacy_gate
 }
 
 #[tokio::test]
+async fn gate_checkouts_names_the_old_ones_nobody_uses() {
+    let w = local::world();
+    let dirs = ["gate-attempts/demo/1.0.a", "gate-main/demo/1.0.b", "gate-audit/demo/1.0", "preflight/demo/T-1/c"];
+    for dir in dirs.into_iter().chain(["gate/demo", "masters/demo/main", "agents/a/T-1", "preflight/demo/T-2"]) {
+        std::fs::create_dir_all(w.ctx.cwd.join(dir)).unwrap();
+    }
+    std::fs::write(w.ctx.cwd.join("gate-attempts/demo/note.txt"), "x").unwrap();
+    w.ctx.live.begin("exec-1", vec!["gate-main/demo/1.0.b/panel".to_owned()]);
+    let out = w.call(json!({"action": "gate_checkouts", "min_age_secs": 0})).await;
+    assert_eq!(out, json!({"dirs": ["gate-attempts/demo/1.0.a", "gate-audit/demo/1.0", "preflight/demo/T-1/c"]}));
+    w.ctx.live.end("exec-1");
+    let out = w.call(json!({"action": "gate_checkouts", "min_age_secs": 3600})).await;
+    assert_eq!(out, json!({"dirs": []}), "a new one is its maker's");
+    assert!(dirs.iter().all(|dir| w.ctx.cwd.join(dir).is_dir()), "it only looks");
+}
+
+#[tokio::test]
 async fn sweep_gates_action_removes_old_gate_dirs_skips_live_and_keeps_legacy() {
     let w = local::world();
     let old = ["gate-attempts/demo/old", "gate-main/demo/old", "preflight/demo/T-1/old"];

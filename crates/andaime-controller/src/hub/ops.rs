@@ -14,11 +14,13 @@
 //! it, so nobody would ask again, and the worker would stay drained.
 
 mod doctor;
+mod leftovers;
 mod repair;
 mod supervisors;
 
 pub(super) use doctor::Findings;
 pub(crate) use doctor::doctor_loop;
+pub(crate) use leftovers::leftovers_loop;
 pub(super) use repair::AUTO_REPAIR;
 
 use super::update::UPDATE;

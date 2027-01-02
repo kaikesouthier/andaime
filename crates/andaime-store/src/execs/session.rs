@@ -1,9 +1,10 @@
 //! What an agent's session has called.
 
-use super::optional_json;
+use super::packed;
 use crate::query::query_all;
-use crate::{Store, StoreError, json_column};
+use crate::{Store, StoreError};
 use rusqlite::params;
+use serde::Deserialize;
 use serde_json::Value;
 
 /// A finished call of an agent's session, without what it printed.
@@ -17,10 +18,16 @@ pub struct SessionCall {
     pub metadata: Value,
 }
 
+/// What [`SessionCall`] takes of an output.
+#[derive(Default, Deserialize)]
+struct Details {
+    #[serde(default)]
+    metadata: Value,
+}
+
 // The `+` keeps the index of the states out: with it SQLite reads every finished call of the file, which
 // took seconds each time, instead of the few whose ids are in the range.
-pub(super) const SESSION_CALLS: &str =
-    "SELECT tool, input, state = 'done', json_extract(output, '$.metadata') FROM execs
+pub(super) const SESSION_CALLS: &str = "SELECT tool, input, state = 'done', output FROM execs
      WHERE id >= ?1 AND id < ?2 AND +state IN ('done', 'failed') AND tool IN (SELECT value FROM json_each(?3))
      ORDER BY created_at, rowid";
 
@@ -51,9 +58,9 @@ impl Store {
                     |r| {
                         Ok(SessionCall {
                             tool: r.get(0)?,
-                            input: json_column(r, 1)?,
+                            input: packed::json(r, 1)?.unwrap_or_default(),
                             ok: r.get(2)?,
-                            metadata: optional_json(r, 3)?.unwrap_or_default(),
+                            metadata: packed::json::<Details>(r, 3)?.unwrap_or_default().metadata,
                         })
                     },
                     ("prepare a session's calls", "list a session's calls"),

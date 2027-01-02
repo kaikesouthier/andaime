@@ -40,6 +40,25 @@ async fn a_low_disk_refuses_a_heavy_call_but_not_a_small_write() {
 }
 
 #[tokio::test]
+async fn a_disk_that_stays_full_is_not_cleaned_for_every_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let ex = Executor::new(&dir.path().join("data"), &dir.path().join("ws")).unwrap().with_disk_probe(|_| space(500));
+    let old = dir.path().join("data/.npm/old");
+    let make_old = || {
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "x").unwrap();
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(10 * 24 * 3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+    };
+    make_old();
+    let refused = run_new(&ex, call("w1", "write", json!({"path": "made.txt", "content": "x"}))).await;
+    assert!(refused.is_error && !old.exists(), "the first call has the disk cleaned: {}", refused.content);
+    make_old();
+    let refused = run_new(&ex, call("w2", "write", json!({"path": "made.txt", "content": "x"}))).await;
+    assert!(refused.is_error && old.exists(), "the next one is told at once: {}", refused.content);
+}
+
+#[tokio::test]
 async fn cleanup_runs_first_when_the_disk_is_short_and_the_call_goes_on_once_it_has_room() {
     let dir = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));

@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- The seven agents that look at the finished product. Rendered by render.mjs to looks-*.png. -->
+<html lang="en">
+<meta charset="utf-8" />
+<title>looks</title>
+<link rel="stylesheet" href="art.css" />
+<link rel="stylesheet" href="drawing.css" />
+<style>
+  .canvas { height: 672px; }
+  .who { border-radius: 14px; padding: 15px 17px 16px; }
+  .who h2 { font-size: 19px; align-items: center; }
+  .who p { font-size: 15.5px; line-height: 1.36; margin-top: 6px; }
+  .who .sign { flex: none; width: 27px; height: 27px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+  .who .sign svg { width: 16px; height: 16px; }
+  .product { border-radius: 14px; padding: 0; overflow: hidden; }
+  .bar { height: 30px; border-bottom: 1.5px solid var(--line); display: flex; align-items: center; gap: 7px; padding: 0 13px; }
+  .bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+  .bar span { margin-left: 8px; color: var(--muted); font-size: 13px; }
+</style>
+<div class="canvas"></div>
+<script src="drawing.js"></script>
+<script>
+  Object.assign(ICONS, {
+    shield: '<path d="M12 3.5 19.5 6v6c0 4.6-3.2 7.5-7.5 8.5C7.7 19.5 4.5 16.6 4.5 12V6z"/>',
+    bolt: '<path d="M13 3 5 13.5h6L10.5 21 19 10.5h-6z"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5.5 5.5"/>',
+    person: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.200l3.5 2"/>',
+    book: '<path d="M5 4.500h10.500A3.5 3.5 0 0 1 19 8v11.500H8A3 3 0 0 1 5 16.500z"/><path d="M9 9h6M9 13h4"/>',
+    pen: '<path d="m4.5 19.5 1-4.500L16 4.500l3.5 3.500L9 18.500z"/>',
+  });
+  put('<h1>Then seven agents look for what no test asks</h1><p class="lede">Each takes the finished product in hand, with one question of its own.</p>');
+  const who = (x, y, sign, name, asks, w = 292, h = 104) => put(`<section class="card who" style="${at(x, y, w, h)}"><h2><span class="sign">${icon(sign, 2.3)}</span><span>${name}</span></h2><p>${asks}</p></section>`);
+  const L = 34, M = 354, R = 674;
+  for (const x of [17, 340, 660, 983]) pole(x, 124, 648);
+  who(L, 132, 'shield', 'Red team', 'Can I get at what is not mine?');
+  who(L, 254, 'bolt', 'Breaker', 'What if it stops in the middle of a write?');
+  who(L, 376, 'search', 'Inspector', 'Does what it says it did really happen?');
+  who(R, 132, 'person', 'Newcomer', 'I have never seen this. Do I get through?');
+  who(R, 254, 'clock', 'Speed tester', 'Still quick with a hundred times the data?');
+  who(R, 376, 'book', 'Fact checker', 'Is it true what it says about itself?');
+  who(M, 376, 'pen', 'Copy editor', 'Does every text read right, in every language?');
+
+  // The product, and two who look at it.
+  const row = (y, w, warm) => `<rect x="18" y="${y}" width="${w}" height="9" rx="4.5" fill="var(--${warm ? 'warm' : 'pole'})" opacity="${warm ? 1 : 0.8}"/>`;
+  put(`<section class="card product" style="${at(M, 132, 292, 226)}"><div class="bar"><i></i><i></i><i></i><span>the finished product</span></div><svg viewBox="0 0 292 194" width="289" height="192" style="display:block"><rect x="18" y="18" width="116" height="16" rx="5" fill="var(--block)"/>${row(48, 150)}${row(65, 122)}${row(82, 138, true)}<rect x="18" y="106" width="74" height="24" rx="7" fill="var(--block)" opacity=".85"/><rect x="190" y="18" width="82" height="112" rx="8" fill="var(--accent-soft)"/><path d="M18 180h256" stroke="var(--plank)" stroke-width="5" stroke-linecap="round"/>${figure('guide', { x: 166, y: 178, scale: 1.75, flip: true })}${figure('plan', { x: 214, y: 178, scale: 1.75 })}</svg></section>`);
+
+  // What comes of a find.
+  plank(8, 498, 984); plank(8, 606, 984);
+  const then = (x, title, text) => put(`<div style="${at(x, 525, 268)}"><h2 style="font-size:17.5px">${title}</h2><p style="color:var(--muted);font-size:15.5px;margin-top:3px">${text}</p></div>`);
+  then(L + 4, 'Something found?', 'What was tried must happen twice in a fresh copy.');
+  then(M + 22, 'It becomes a task', 'An agent mends it, and the change goes through the gate.');
+  then(R + 22, 'Then a second look', 'The same thing is tried in the same way.');
+  go(340, 556, 'right', true); go(660, 556, 'right');
+</script>
+</html>

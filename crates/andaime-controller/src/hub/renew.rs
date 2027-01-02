@@ -288,6 +288,7 @@ mod tests {
             draining: false,
             capabilities: Capabilities { cert_renewal, ..Capabilities::default() },
             load: Load::default(),
+            short_since: None,
         };
         hub.conns().insert(worker_id.to_owned(), conn);
         rx
